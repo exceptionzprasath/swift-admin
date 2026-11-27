@@ -356,6 +356,49 @@ export function LeaveCalendarPage({ isEmbedded = false }: { isEmbedded?: boolean
     }
   };
 
+  const handleApplyIndustryStandard = async () => {
+    // Standard Statutory Leaves:
+    // • Sick Leave: Frequency = Annual, Days = 12
+    // • Casual Leave: Frequency = Annual, Days = 12
+    // • Earned Leave: Working Days = 20, Leave Granted = 1
+    // Note: Only modifies EL, CL, and SL - all custom leaves remain intact.
+    const currentPolicies = company.leavePolicies || DEFAULT_LEAVE_POLICIES;
+    const updatedPolicies = {
+      ...currentPolicies,
+      CL: {
+        ...(currentPolicies.CL || DEFAULT_LEAVE_POLICIES.CL),
+        renewalCycle: "annual" as const,
+        cycleQuota: 12,
+      },
+      SL: {
+        ...(currentPolicies.SL || DEFAULT_LEAVE_POLICIES.SL),
+        renewalCycle: "annual" as const,
+        cycleQuota: 12,
+      },
+    };
+
+    const updatedLeaveTypes = (company.leaveTypes || []).map((lt) => {
+      const idLow = lt.id.toLowerCase();
+      if (idLow === "cl") return { ...lt, days: 12 };
+      if (idLow === "sl") return { ...lt, days: 12 };
+      return lt;
+    });
+
+    setCompany({
+      elWorkingDaysThreshold: 20,
+      elDaysEarnedPerCycle: 1,
+      leavePolicies: updatedPolicies,
+      leaveTypes: updatedLeaveTypes,
+    });
+
+    try {
+      await saveAllCompanySettings();
+      toast.success("Applied Industry Standard: Sick Leave (12 Annual), Casual Leave (12 Annual), Earned Leave (20 Working Days → 1 Leave)");
+    } catch (e: any) {
+      toast.error("Failed to save Industry Standard policies: " + (e?.message || e));
+    }
+  };
+
   // ==========================================
   // EMPLOYEE LEAVE BALANCES STATE
   // ==========================================
@@ -1601,26 +1644,38 @@ export function LeaveCalendarPage({ isEmbedded = false }: { isEmbedded?: boolean
                 Configure cycle quotas, renewal frequency, and rollover rules for standard and custom leaves.
               </p>
             </div>
-            <Button
-              type="button"
-              onClick={() => {
-                setCustomForm({
-                  name: "",
-                  code: "",
-                  paid: true,
-                  renewalCycle: "annual",
-                  cycleQuota: 10,
-                  rolloverEnabled: true,
-                  maxRolloverDays: "",
-                  prorateNewJoiners: true,
-                });
-                setAddCustomModalOpen(true);
-              }}
-              className="text-xs h-9 rounded-xl font-semibold gap-1.5 bg-primary text-primary-foreground shadow-xs self-start sm:self-auto"
-            >
-              <Plus className="h-4 w-4" />
-              <span>Add Custom Leave</span>
-            </Button>
+            <div className="flex items-center gap-2 flex-wrap self-start sm:self-auto">
+              <Button
+                type="button"
+                variant="outline"
+                onClick={handleApplyIndustryStandard}
+                className="text-xs h-9 rounded-xl font-semibold gap-1.5 border-border shadow-2xs hover:bg-muted"
+                title="Apply Industry Standard inputs for EL, CL, and SL"
+              >
+                <Sparkles className="h-4 w-4 text-amber-500" />
+                <span>Select Industry standard</span>
+              </Button>
+              <Button
+                type="button"
+                onClick={() => {
+                  setCustomForm({
+                    name: "",
+                    code: "",
+                    paid: true,
+                    renewalCycle: "annual",
+                    cycleQuota: 10,
+                    rolloverEnabled: true,
+                    maxRolloverDays: "",
+                    prorateNewJoiners: true,
+                  });
+                  setAddCustomModalOpen(true);
+                }}
+                className="text-xs h-9 rounded-xl font-semibold gap-1.5 bg-primary text-primary-foreground shadow-xs"
+              >
+                <Plus className="h-4 w-4" />
+                <span>Add Custom Leave</span>
+              </Button>
+            </div>
           </div>
 
           {/* SECTION: Standard Policies */}
