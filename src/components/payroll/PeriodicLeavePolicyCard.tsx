@@ -14,26 +14,35 @@ import {
   RotateCcw,
   Check,
   RefreshCw,
+  Trash2,
 } from "lucide-react";
 import { PolicyInfoTip } from "./PolicyInfoTip";
 
 interface PeriodicLeavePolicyCardProps {
-  leaveType: "CL" | "SL";
+  leaveType: string;
   title: string;
+  code?: string;
+  isCustom?: boolean;
+  paid?: boolean;
   description?: string;
   policy: PeriodicLeavePolicy;
   onUpdate: (updated: PeriodicLeavePolicy) => void;
   onSave?: () => Promise<void>;
-  onPreviewRun?: (type: "CL" | "SL") => void;
+  onPreviewRun?: (type: string) => void;
+  onDelete?: () => void;
 }
 
 export function PeriodicLeavePolicyCard({
   leaveType,
   title,
+  code,
+  isCustom,
+  paid,
   policy,
   onUpdate,
   onSave,
   onPreviewRun,
+  onDelete,
 }: PeriodicLeavePolicyCardProps) {
   const [saving, setSaving] = useState(false);
 
@@ -72,7 +81,30 @@ export function PeriodicLeavePolicyCard({
     <div className="rounded-2xl border border-border/60 bg-muted/15 p-6 space-y-5 shadow-2xs">
       {/* Card Header matching Wireframe */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <h3 className="text-base font-bold text-foreground tracking-tight">{title}</h3>
+        <div className="flex items-center gap-2.5 flex-wrap">
+          <h3 className="text-base font-bold text-foreground tracking-tight">{title}</h3>
+          {code && (
+            <span className="font-mono text-[10px] font-bold px-1.5 py-0.5 rounded-md bg-background border border-border text-foreground">
+              {code}
+            </span>
+          )}
+          {isCustom && (
+            <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-primary/10 text-primary border border-primary/20">
+              Custom
+            </span>
+          )}
+          {paid !== undefined && (
+            <span
+              className={`text-[10px] font-semibold px-2 py-0.5 rounded-full border ${
+                paid
+                  ? "bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border-emerald-500/30"
+                  : "bg-amber-500/10 text-amber-700 dark:text-amber-400 border-amber-500/30"
+              }`}
+            >
+              {paid ? "Paid" : "Unpaid"}
+            </span>
+          )}
+        </div>
 
         <div className="flex items-center gap-2">
           {onPreviewRun && (
@@ -98,6 +130,20 @@ export function PeriodicLeavePolicyCard({
             >
               {saving ? <RefreshCw className="h-3.5 w-3.5 animate-spin" /> : <Check className="h-3.5 w-3.5" />}
               <span>{saving ? "Saving..." : "Save Policy"}</span>
+            </Button>
+          )}
+
+          {onDelete && (
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              onClick={onDelete}
+              className="text-xs h-8 rounded-xl font-semibold gap-1.5 text-destructive hover:bg-destructive/10 hover:text-destructive px-2.5"
+              title="Delete custom policy"
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">Delete</span>
             </Button>
           )}
         </div>

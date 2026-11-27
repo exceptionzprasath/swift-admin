@@ -330,6 +330,8 @@ export type LeaveType = {
   /** Annual leave days entitlement (used for day-based leave types) */
   days: number;
   paid?: boolean;
+  code?: string;
+  isCustom?: boolean;
   /**
    * @deprecated Retained for legacy balance checks. New permission policies use PermissionType.
    */
@@ -481,6 +483,7 @@ export type PeriodicLeavePolicy = {
 export type LeavePoliciesConfig = {
   CL: PeriodicLeavePolicy;
   SL: PeriodicLeavePolicy;
+  [key: string]: PeriodicLeavePolicy;
 };
 
 export const DEFAULT_LEAVE_POLICIES: LeavePoliciesConfig = {
@@ -1511,7 +1514,7 @@ type State = {
   evaluateEarnedLeaveAccrual: (employeeId?: string) => { creditedCount: number; affectedEmployees: number };
   processYearEndLeaveRollover: () => { rolledOverEmployees: number; totalLapsedDays: number; totalCarriedDays: number };
   processPeriodicLeaveRenewals: (
-    targetType?: "CL" | "SL",
+    targetType?: "CL" | "SL" | string,
     forceDate?: string
   ) => {
     affectedEmployees: number;
@@ -4932,7 +4935,7 @@ export const useStore = create<State>()(
 
         return { rolledOverEmployees, totalLapsedDays, totalCarriedDays };
       },
-      processPeriodicLeaveRenewals: (targetType?: "CL" | "SL", forceDate?: string) => {
+      processPeriodicLeaveRenewals: (targetType?: "CL" | "SL" | string, forceDate?: string) => {
         const state = get();
         const company = state.company;
         const now = new Date();
@@ -4943,7 +4946,9 @@ export const useStore = create<State>()(
         const isoNow = now.toISOString();
 
         const policies = company.leavePolicies || DEFAULT_LEAVE_POLICIES;
-        const leaveTypesToProcess: ("CL" | "SL")[] = targetType ? [targetType] : ["CL", "SL"];
+        const leaveTypesToProcess: string[] = targetType
+          ? [targetType]
+          : Object.keys(policies);
 
         let affectedEmployees = 0;
         let totalCreditedDays = 0;
@@ -4953,10 +4958,11 @@ export const useStore = create<State>()(
         const newLedgerEntries: LeaveLedgerEntry[] = [];
 
         // Check each leave type eligibility
-        const typesEligible: { type: "CL" | "SL"; policy: PeriodicLeavePolicy; periodLabel: string }[] = [];
+        const typesEligible: { type: string; policy: PeriodicLeavePolicy; periodLabel: string }[] = [];
 
         for (const lt of leaveTypesToProcess) {
           const policy = policies[lt] || DEFAULT_LEAVE_POLICIES[lt];
+          if (!policy) continue;
           let isBoundary = false;
           let periodLabel = "";
 
@@ -5007,7 +5013,7 @@ export const useStore = create<State>()(
 
           for (const item of typesEligible) {
             const { type, policy, periodLabel } = item;
-            const previousBalance = empBalances[type] ?? (type === "CL" ? 10 : 8);
+            const previousBalance = empBalances[type] ?? (type === "CL" ? 10 : type === "SL" ? 8 : (policy.cycleQuota || 0));
             let cycleQuota = policy.cycleQuota;
 
             // Mid-cycle joiner proration

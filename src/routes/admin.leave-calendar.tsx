@@ -1,7 +1,7 @@
 import { cn } from "@/lib/utils";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useState, useMemo, useRef, useEffect } from "react";
-import { useStore, CompanyHoliday, HolidayType } from "@/lib/store";
+import { useStore, CompanyHoliday, HolidayType, LeaveType, PeriodicLeavePolicy } from "@/lib/store";
 import {
   CalendarDays, ChevronLeft, ChevronRight, Download, Upload, Plus,
   Search, Building2, CheckCircle2,
@@ -163,7 +163,198 @@ export function LeaveCalendarPage({ isEmbedded = false }: { isEmbedded?: boolean
   const [rolloverConfirmOpen, setRolloverConfirmOpen] = useState(false);
   const [confirmAutoTerminateOpen, setConfirmAutoTerminateOpen] = useState(false);
   const [renewalModalOpen, setRenewalModalOpen] = useState(false);
-  const [renewalModalType, setRenewalModalType] = useState<"ALL" | "CL" | "SL">("ALL");
+  const [renewalModalType, setRenewalModalType] = useState<string>("ALL");
+
+  // ==========================================
+  // CUSTOM LEAVE POLICIES STATE
+  // ==========================================
+  const [addCustomModalOpen, setAddCustomModalOpen] = useState(false);
+  const [customForm, setCustomForm] = useState<{
+    name: string;
+    code: string;
+    paid: boolean;
+    renewalCycle: "monthly" | "quarterly" | "half_yearly" | "annual";
+    cycleQuota: number;
+    rolloverEnabled: boolean;
+    maxRolloverDays: number | "";
+    prorateNewJoiners: boolean;
+  }>({
+    name: "",
+    code: "",
+    paid: true,
+    renewalCycle: "annual",
+    cycleQuota: 10,
+    rolloverEnabled: true,
+    maxRolloverDays: "",
+    prorateNewJoiners: true,
+  });
+
+  const [deleteCustomConfirm, setDeleteCustomConfirm] = useState<{
+    open: boolean;
+    customId: string;
+    code: string;
+    name: string;
+  } | null>(null);
+
+  const customLeaveList = useMemo(() => {
+    const standardKeys = ["cl", "sl", "el", "CL", "SL", "EL"];
+    const types = (company.leaveTypes || []).filter(
+      (lt) => lt.isCustom || (!standardKeys.includes(lt.id.toLowerCase()) && !standardKeys.includes(lt.code || ""))
+    );
+    const policyKeys = Object.keys(company.leavePolicies || {}).filter(
+      (k) => !["CL", "SL"].includes(k.toUpperCase())
+    );
+
+    const combined: Array<{
+      id: string;
+      name: string;
+      code: string;
+      paid?: boolean;
+      policy: PeriodicLeavePolicy;
+    }> = [];
+
+    types.forEach((lt) => {
+      const code = (lt.code || lt.id).toUpperCase();
+      const policy = company.leavePolicies?.[code] || {
+        renewalCycle: "annual",
+        cycleQuota: lt.days || 10,
+        rolloverEnabled: true,
+        prorateNewJoiners: true,
+      };
+      combined.push({
+        id: lt.id,
+        name: lt.name,
+        code,
+        paid: lt.paid !== false,
+        policy,
+      });
+    });
+
+    policyKeys.forEach((pk) => {
+      if (!combined.some((c) => c.code === pk.toUpperCase())) {
+        combined.push({
+          id: `custom_${pk.toLowerCase()}`,
+          name: `${pk} Policy`,
+          code: pk.toUpperCase(),
+          paid: true,
+          policy: company.leavePolicies![pk],
+        });
+      }
+    });
+
+    return combined;
+  }, [company.leaveTypes, company.leavePolicies]);
+
+  const generateCodeFromName = (name: string): string => {
+    const clean = name.trim().replace(/[^a-zA-Z0-9\s]/g, "");
+    const words = clean.split(/\s+/).filter(Boolean);
+    if (words.length === 0) return "";
+    if (words.length === 1) return words[0].slice(0, 4).toUpperCase();
+    return words.map((w) => w[0]).join("").slice(0, 5).toUpperCase();
+  };
+
+  const handleCreateCustomLeave = async () => {
+    const name = customForm.name.trim();
+    const code = customForm.code.trim().toUpperCase();
+
+    if (!name) {
+      toast.error("Please enter a leave policy name.");
+      return;
+    }
+    if (!code) {
+      toast.error("Please enter a leave short code.");
+      return;
+    }
+    if (["CL", "SL", "EL"].includes(code)) {
+      toast.error(`Code "${code}" is reserved for standard statutory leave.`);
+      return;
+    }
+    if (customLeaveList.some((c) => c.code === code)) {
+      toast.error(`A leave policy with code "${code}" already exists.`);
+      return;
+    }
+
+    const cycleFactor =
+      customForm.renewalCycle === "monthly" ? 12 :
+      customForm.renewalCycle === "quarterly" ? 4 :
+      customForm.renewalCycle === "half_yearly" ? 2 : 1;
+
+    const annualEquivalent = Math.round(customForm.cycleQuota * cycleFactor);
+
+    const newLt: LeaveType = {
+      id: `custom_${code.toLowerCase()}_${Date.now()}`,
+      code,
+      name,
+      days: annualEquivalent,
+      paid: customForm.paid,
+      isCustom: true,
+    };
+
+    const newPolicy: PeriodicLeavePolicy = {
+      renewalCycle: customForm.renewalCycle,
+      cycleQuota: customForm.cycleQuota,
+      rolloverEnabled: customForm.rolloverEnabled,
+      maxRolloverDays:
+        customForm.rolloverEnabled && customForm.maxRolloverDays !== "" && Number(customForm.maxRolloverDays) > 0
+          ? Number(customForm.maxRolloverDays)
+          : undefined,
+      prorateNewJoiners: customForm.prorateNewJoiners,
+    };
+
+    const nextLeaveTypes = [...(company.leaveTypes || []), newLt];
+    const nextPolicies = {
+      ...(company.leavePolicies || DEFAULT_LEAVE_POLICIES),
+      [code]: newPolicy,
+    };
+
+    setCompany({
+      leaveTypes: nextLeaveTypes,
+      leavePolicies: nextPolicies,
+    });
+
+    try {
+      await saveAllCompanySettings();
+      toast.success(`Custom leave policy "${name} (${code})" created successfully!`);
+      setAddCustomModalOpen(false);
+      setCustomForm({
+        name: "",
+        code: "",
+        paid: true,
+        renewalCycle: "annual",
+        cycleQuota: 10,
+        rolloverEnabled: true,
+        maxRolloverDays: "",
+        prorateNewJoiners: true,
+      });
+    } catch (e: any) {
+      toast.error("Failed to save custom leave: " + (e?.message || e));
+    }
+  };
+
+  const handleDeleteCustomLeave = async () => {
+    if (!deleteCustomConfirm) return;
+    const { customId, code, name } = deleteCustomConfirm;
+
+    const nextLeaveTypes = (company.leaveTypes || []).filter(
+      (lt) => lt.code?.toUpperCase() !== code && lt.id !== customId
+    );
+    const nextPolicies = { ...(company.leavePolicies || DEFAULT_LEAVE_POLICIES) };
+    delete nextPolicies[code];
+
+    setCompany({
+      leaveTypes: nextLeaveTypes,
+      leavePolicies: nextPolicies,
+    });
+
+    try {
+      await saveAllCompanySettings();
+      toast.success(`Custom leave policy "${name}" deleted.`);
+    } catch (e: any) {
+      toast.error("Failed to delete custom leave: " + (e?.message || e));
+    } finally {
+      setDeleteCustomConfirm(null);
+    }
+  };
 
   // ==========================================
   // EMPLOYEE LEAVE BALANCES STATE
@@ -1402,239 +1593,394 @@ export function LeaveCalendarPage({ isEmbedded = false }: { isEmbedded?: boolean
       {/* TAB 3: LEAVE POLICY TYPES & EARNED LEAVE SETTINGS */}
       {activeTab === "leave-policy" && (
         <div className="space-y-6 max-w-5xl">
+          {/* Header Action Bar */}
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-2 border-b border-border/60">
+            <div>
+              <h2 className="text-base sm:text-lg font-bold text-foreground">Leave Policy Configurations</h2>
+              <p className="text-xs text-muted-foreground">
+                Configure cycle quotas, renewal frequency, and rollover rules for standard and custom leaves.
+              </p>
+            </div>
+            <Button
+              type="button"
+              onClick={() => {
+                setCustomForm({
+                  name: "",
+                  code: "",
+                  paid: true,
+                  renewalCycle: "annual",
+                  cycleQuota: 10,
+                  rolloverEnabled: true,
+                  maxRolloverDays: "",
+                  prorateNewJoiners: true,
+                });
+                setAddCustomModalOpen(true);
+              }}
+              className="text-xs h-9 rounded-xl font-semibold gap-1.5 bg-primary text-primary-foreground shadow-xs self-start sm:self-auto"
+            >
+              <Plus className="h-4 w-4" />
+              <span>Add Custom Leave</span>
+            </Button>
+          </div>
 
-          {/* Earned Leave (EL) Policy Card */}
-          <div className="rounded-2xl border border-border/60 bg-muted/15 p-6 space-y-5 shadow-2xs">
-            {/* Card Header matching Wireframe */}
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <h3 className="text-base font-bold text-foreground tracking-tight">Earned Leave Policy</h3>
-
-              <div className="flex items-center gap-2">
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={() => {
-                    const res = evaluateEarnedLeaveAccrual();
-                    if (res.affectedEmployees > 0) {
-                      toast.success(`Accrued +${res.creditedCount} EL days across ${res.affectedEmployees} employees!`);
-                    } else {
-                      toast.info("All employee working day counters are currently evaluated.");
-                    }
-                  }}
-                  className="text-xs h-8 rounded-xl font-semibold gap-1.5 shrink-0 shadow-xs"
-                >
-                  <RefreshCw className="h-3.5 w-3.5 text-primary" />
-                  <span>Evaluate & Accrue Now</span>
-                </Button>
-
-                <Button
-                  onClick={async () => {
-                    setSavingELPolicy(true);
-                    try {
-                      await saveAllCompanySettings();
-                      toast.success("Earned Leave policy saved successfully!");
-                    } catch (e: any) {
-                      toast.error("Failed to save EL policy: " + (e?.message || e));
-                    } finally {
-                      setSavingELPolicy(false);
-                    }
-                  }}
-                  disabled={savingELPolicy}
-                  className="text-xs h-8 rounded-xl font-semibold gap-1.5 bg-primary text-primary-foreground shadow-xs px-4"
-                >
-                  {savingELPolicy ? <RefreshCw className="h-3.5 w-3.5 animate-spin" /> : <Check className="h-3.5 w-3.5" />}
-                  <span>{savingELPolicy ? "Saving..." : "Save Policy"}</span>
-                </Button>
-              </div>
+          {/* SECTION: Standard Policies */}
+          <div className="space-y-4">
+            <div className="flex items-center gap-2">
+              <span className="text-xs font-bold uppercase tracking-wider text-muted-foreground">Standard Statutory Leaves</span>
+              <Badge variant="outline" className="text-[10px] font-mono">3 Policies</Badge>
             </div>
 
-            {/* Row 1: Days Per Cycle & Allocation Accrual */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 sm:gap-8 items-center pt-1">
-              <div className="flex items-center gap-3">
-                <Input
-                  type="number"
-                  min={1}
-                  value={company.elWorkingDaysThreshold ?? 20}
-                  onChange={(e) =>
-                    setCompany({ elWorkingDaysThreshold: Math.max(1, +e.target.value || 20) })
-                  }
-                  className="w-32 h-10 text-sm bg-background border-border rounded-xl font-medium"
-                />
-                <span className="text-sm font-medium text-foreground">Qualifying Working Days</span>
-              </div>
+            {/* 1. Earned Leave (EL) Policy Card */}
+            <div className="rounded-2xl border border-border/60 bg-muted/15 p-6 space-y-5 shadow-2xs">
+              {/* Card Header matching Wireframe */}
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="flex items-center gap-2">
+                  <h3 className="text-base font-bold text-foreground tracking-tight">Earned Leave Policy</h3>
+                  <Badge variant="outline" className="font-mono text-[10px] font-bold px-1.5 py-0">
+                    EL
+                  </Badge>
+                  <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full border bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border-emerald-500/30">
+                    Paid
+                  </span>
+                </div>
 
-              <div className="flex items-center gap-3">
-                <Input
-                  type="number"
-                  step="0.5"
-                  min={0.5}
-                  value={company.elDaysEarnedPerCycle ?? 2}
-                  onChange={(e) =>
-                    setCompany({ elDaysEarnedPerCycle: Math.max(0.5, +e.target.value || 2) })
-                  }
-                  className="w-32 h-10 text-sm bg-background border-border rounded-xl font-medium"
-                />
-                <span className="text-sm font-medium text-foreground">Days Credited Per Cycle</span>
-                <PolicyInfoTip
-                  title="Earned Leave - Working-Day Accrual Rule"
-                  description={
-                    <div className="space-y-1">
-                      <p>Credits EL automatically after an employee completes qualifying working days.</p>
-                      <p>
-                        <strong>Helper Rule:</strong> For every{" "}
-                        <strong>{company.elWorkingDaysThreshold ?? 20}</strong> actual working days completed
-                        (excluding Sundays, roster week-offs, holiday Saturdays, and public holidays),{" "}
-                        <strong>{company.elDaysEarnedPerCycle ?? 2}</strong> Earned Leave day(s) will be credited to
-                        the employee&apos;s EL balance.
-                      </p>
-                    </div>
-                  }
-                />
-              </div>
-            </div>
+                <div className="flex items-center gap-2">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => {
+                      const res = evaluateEarnedLeaveAccrual();
+                      if (res.affectedEmployees > 0) {
+                        toast.success(`Accrued +${res.creditedCount} EL days across ${res.affectedEmployees} employees!`);
+                      } else {
+                        toast.info("All employee working day counters are currently evaluated.");
+                      }
+                    }}
+                    className="text-xs h-8 rounded-xl font-semibold gap-1.5 shrink-0 shadow-xs"
+                  >
+                    <RefreshCw className="h-3.5 w-3.5 text-primary" />
+                    <span>Evaluate & Accrue Now</span>
+                  </Button>
 
-            {/* Row 2: [ Toggle ] Rollover / Carry Forward Policy (i) */}
-            <div className="flex items-center gap-3 pt-1">
-              <Switch
-                checked={company.elCarryForwardEnabled !== false}
-                onCheckedChange={(checked) => setCompany({ elCarryForwardEnabled: checked })}
-              />
-              <span className="text-sm font-medium text-foreground">Carry Forward Policy</span>
-              <PolicyInfoTip
-                title="Earned Leave - Carry Forward Policy"
-                description={
-                  company.elCarryForwardEnabled !== false
-                    ? `At year-end reset, remaining EL balance is carried forward up to ${company.elMaxCarryForwardDays ?? 20} days. Any excess balance above the cap expires unless encashed.`
-                    : "All unused Earned Leave balances expire at year-end. Employees start the new leave year with 0 EL."
-                }
-              />
-            </div>
-
-            {/* Row 3: [ Input ] Days Cap */}
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div className="flex items-center gap-3">
-                <Input
-                  type="number"
-                  min={0}
-                  placeholder="No Cap"
-                  disabled={company.elCarryForwardEnabled === false}
-                  value={company.elMaxCarryForwardDays ?? 20}
-                  onChange={(e) =>
-                    setCompany({ elMaxCarryForwardDays: Math.max(0, +e.target.value || 0) })
-                  }
-                  className="w-32 h-10 text-sm bg-background border-border rounded-xl font-medium disabled:opacity-50"
-                />
-                <span className="text-sm font-medium text-foreground">Days Cap</span>
+                  <Button
+                    onClick={async () => {
+                      setSavingELPolicy(true);
+                      try {
+                        await saveAllCompanySettings();
+                        toast.success("Earned Leave policy saved successfully!");
+                      } catch (e: any) {
+                        toast.error("Failed to save EL policy: " + (e?.message || e));
+                      } finally {
+                        setSavingELPolicy(false);
+                      }
+                    }}
+                    disabled={savingELPolicy}
+                    className="text-xs h-8 rounded-xl font-semibold gap-1.5 bg-primary text-primary-foreground shadow-xs px-4"
+                  >
+                    {savingELPolicy ? <RefreshCw className="h-3.5 w-3.5 animate-spin" /> : <Check className="h-3.5 w-3.5" />}
+                    <span>{savingELPolicy ? "Saving..." : "Save Policy"}</span>
+                  </Button>
+                </div>
               </div>
 
-              <Button
-                type="button"
-                variant="destructive"
-                size="sm"
-                onClick={() => setRolloverConfirmOpen(true)}
-                className="text-xs h-8 rounded-xl font-semibold gap-1.5 self-start sm:self-auto"
-              >
-                <RotateCcw className="h-3.5 w-3.5" />
-                <span>{company.elCarryForwardEnabled !== false ? "Run Year-End Rollover" : "Run Year-End Reset"}</span>
-              </Button>
-            </div>
-
-            {/* Row 4: [ Toggle ] Leave Encashment Policy (i) */}
-            <div className="flex items-center gap-3 pt-1">
-              <Switch
-                checked={company.elEncashmentEnabled !== false}
-                onCheckedChange={(checked) => setCompany({ elEncashmentEnabled: checked })}
-              />
-              <span className="text-sm font-medium text-foreground">Leave Encashment Policy</span>
-              <PolicyInfoTip
-                title="Earned Leave - Encashment Policy"
-                description="Allows employees to encash unused EL for direct monetary payout in monthly payroll based on their daily encashment rate."
-              />
-            </div>
-
-            {/* Row 5: Encashment sub-options (when enabled) */}
-            {company.elEncashmentEnabled !== false && (
+              {/* Row 1: Days Per Cycle & Allocation Accrual */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 sm:gap-8 items-center pt-1">
                 <div className="flex items-center gap-3">
-                  <Select
-                    value={company.elEncashmentCalculationBase || "basic_plus_da"}
-                    onValueChange={(val: any) => setCompany({ elEncashmentCalculationBase: val })}
-                  >
-                    <SelectTrigger className="w-48 h-10 text-sm bg-background border-border rounded-xl">
-                      <SelectValue placeholder="Select Basis" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="basic_plus_da">Basic + DA (Statutory standard)</SelectItem>
-                      <SelectItem value="gross_salary">Gross Salary (Fixed Monthly CTC)</SelectItem>
-                    </SelectContent>
-                  </Select>
-                  <span className="text-sm font-medium text-foreground">Rate Basis</span>
+                  <Input
+                    type="number"
+                    min={1}
+                    value={company.elWorkingDaysThreshold ?? 20}
+                    onChange={(e) =>
+                      setCompany({ elWorkingDaysThreshold: Math.max(1, +e.target.value || 20) })
+                    }
+                    className="w-32 h-10 text-sm bg-background border-border rounded-xl font-medium"
+                  />
+                  <span className="text-sm font-medium text-foreground">Qualifying Working Days</span>
                 </div>
 
                 <div className="flex items-center gap-3">
                   <Input
                     type="number"
-                    min={0}
-                    value={company.elEncashmentMinBalanceRequired ?? 0}
+                    step="0.5"
+                    min={0.5}
+                    value={company.elDaysEarnedPerCycle ?? 2}
                     onChange={(e) =>
-                      setCompany({
-                        elEncashmentMinBalanceRequired: Math.max(0, +e.target.value || 0),
-                      })
+                      setCompany({ elDaysEarnedPerCycle: Math.max(0.5, +e.target.value || 2) })
                     }
                     className="w-32 h-10 text-sm bg-background border-border rounded-xl font-medium"
                   />
-                  <span className="text-sm font-medium text-foreground">Min Balance Required</span>
+                  <span className="text-sm font-medium text-foreground">Days Credited Per Cycle</span>
+                  <PolicyInfoTip
+                    title="Earned Leave - Working-Day Accrual Rule"
+                    description={
+                      <div className="space-y-1">
+                        <p>Credits EL automatically after an employee completes qualifying working days.</p>
+                        <p>
+                          <strong>Helper Rule:</strong> For every{" "}
+                          <strong>{company.elWorkingDaysThreshold ?? 20}</strong> actual working days completed
+                          (excluding Sundays, roster week-offs, holiday Saturdays, and public holidays),{" "}
+                          <strong>{company.elDaysEarnedPerCycle ?? 2}</strong> Earned Leave day(s) will be credited to
+                          the employee&apos;s EL balance.
+                        </p>
+                      </div>
+                    }
+                  />
                 </div>
+              </div>
+
+              {/* Row 2: [ Toggle ] Rollover / Carry Forward Policy (i) */}
+              <div className="flex items-center gap-3 pt-1">
+                <Switch
+                  checked={company.elCarryForwardEnabled !== false}
+                  onCheckedChange={(checked) => setCompany({ elCarryForwardEnabled: checked })}
+                />
+                <span className="text-sm font-medium text-foreground">Carry Forward Policy</span>
+                <PolicyInfoTip
+                  title="Earned Leave - Carry Forward Policy"
+                  description={
+                    company.elCarryForwardEnabled !== false
+                      ? `At year-end reset, remaining EL balance is carried forward up to ${company.elMaxCarryForwardDays ?? 20} days. Any excess balance above the cap expires unless encashed.`
+                      : "All unused Earned Leave balances expire at year-end. Employees start the new leave year with 0 EL."
+                  }
+                />
+              </div>
+
+              {/* Row 3: [ Input ] Days Cap */}
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="flex items-center gap-3">
+                  <Input
+                    type="number"
+                    min={0}
+                    placeholder="No Cap"
+                    disabled={company.elCarryForwardEnabled === false}
+                    value={company.elMaxCarryForwardDays ?? 20}
+                    onChange={(e) =>
+                      setCompany({ elMaxCarryForwardDays: Math.max(0, +e.target.value || 0) })
+                    }
+                    className="w-32 h-10 text-sm bg-background border-border rounded-xl font-medium disabled:opacity-50"
+                  />
+                  <span className="text-sm font-medium text-foreground">Days Cap</span>
+                </div>
+
+                <Button
+                  type="button"
+                  variant="destructive"
+                  size="sm"
+                  onClick={() => setRolloverConfirmOpen(true)}
+                  className="text-xs h-8 rounded-xl font-semibold gap-1.5 self-start sm:self-auto"
+                >
+                  <RotateCcw className="h-3.5 w-3.5" />
+                  <span>{company.elCarryForwardEnabled !== false ? "Run Year-End Rollover" : "Run Year-End Reset"}</span>
+                </Button>
+              </div>
+
+              {/* Row 4: [ Toggle ] Leave Encashment Policy (i) */}
+              <div className="flex items-center gap-3 pt-1">
+                <Switch
+                  checked={company.elEncashmentEnabled !== false}
+                  onCheckedChange={(checked) => setCompany({ elEncashmentEnabled: checked })}
+                />
+                <span className="text-sm font-medium text-foreground">Leave Encashment Policy</span>
+                <PolicyInfoTip
+                  title="Earned Leave - Encashment Policy"
+                  description="Allows employees to encash unused EL for direct monetary payout in monthly payroll based on their daily encashment rate."
+                />
+              </div>
+
+              {/* Row 5: Encashment sub-options (when enabled) */}
+              {company.elEncashmentEnabled !== false && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 sm:gap-8 items-center pt-1">
+                  <div className="flex items-center gap-3">
+                    <Select
+                      value={company.elEncashmentCalculationBase || "basic_plus_da"}
+                      onValueChange={(val: any) => setCompany({ elEncashmentCalculationBase: val })}
+                    >
+                      <SelectTrigger className="w-48 h-10 text-sm bg-background border-border rounded-xl">
+                        <SelectValue placeholder="Select Basis" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="basic_plus_da">Basic + DA (Statutory standard)</SelectItem>
+                        <SelectItem value="gross_salary">Gross Salary (Fixed Monthly CTC)</SelectItem>
+                      </SelectContent>
+                    </Select>
+                    <span className="text-sm font-medium text-foreground">Rate Basis</span>
+                  </div>
+
+                  <div className="flex items-center gap-3">
+                    <Input
+                      type="number"
+                      min={0}
+                      value={company.elEncashmentMinBalanceRequired ?? 0}
+                      onChange={(e) =>
+                        setCompany({
+                          elEncashmentMinBalanceRequired: Math.max(0, +e.target.value || 0),
+                        })
+                      }
+                      className="w-32 h-10 text-sm bg-background border-border rounded-xl font-medium"
+                    />
+                    <span className="text-sm font-medium text-foreground">Min Balance Required</span>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* 2. Casual Leave (CL) Policy Card */}
+            <PeriodicLeavePolicyCard
+              leaveType="CL"
+              title="Casual Leave Policy"
+              code="CL"
+              paid={true}
+              policy={company.leavePolicies?.CL || DEFAULT_LEAVE_POLICIES.CL}
+              onUpdate={(updated) =>
+                setCompany({
+                  leavePolicies: {
+                    ...(company.leavePolicies || DEFAULT_LEAVE_POLICIES),
+                    CL: updated,
+                  },
+                })
+              }
+              onSave={async () => {
+                await saveAllCompanySettings();
+                toast.success("Casual Leave policy saved successfully!");
+              }}
+              onPreviewRun={(type) => {
+                setRenewalModalType(type);
+                setRenewalModalOpen(true);
+              }}
+            />
+
+            {/* 3. Sick Leave (SL) Policy Card */}
+            <PeriodicLeavePolicyCard
+              leaveType="SL"
+              title="Sick Leave Policy"
+              code="SL"
+              paid={true}
+              policy={company.leavePolicies?.SL || DEFAULT_LEAVE_POLICIES.SL}
+              onUpdate={(updated) =>
+                setCompany({
+                  leavePolicies: {
+                    ...(company.leavePolicies || DEFAULT_LEAVE_POLICIES),
+                    SL: updated,
+                  },
+                })
+              }
+              onSave={async () => {
+                await saveAllCompanySettings();
+                toast.success("Sick Leave policy saved successfully!");
+              }}
+              onPreviewRun={(type) => {
+                setRenewalModalType(type);
+                setRenewalModalOpen(true);
+              }}
+            />
+          </div>
+
+          {/* SECTION: Custom Policies */}
+          <div className="space-y-4 pt-4 border-t border-border/60">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <span className="text-xs font-bold uppercase tracking-wider text-muted-foreground">Custom Company Leaves</span>
+                <Badge variant="outline" className="text-[10px] font-mono">{customLeaveList.length} Active</Badge>
+              </div>
+
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={() => {
+                  setCustomForm({
+                    name: "",
+                    code: "",
+                    paid: true,
+                    renewalCycle: "annual",
+                    cycleQuota: 10,
+                    rolloverEnabled: true,
+                    maxRolloverDays: "",
+                    prorateNewJoiners: true,
+                  });
+                  setAddCustomModalOpen(true);
+                }}
+                className="text-xs h-7 rounded-lg font-semibold gap-1"
+              >
+                <Plus className="h-3 w-3" />
+                <span>Add Custom Policy</span>
+              </Button>
+            </div>
+
+            {customLeaveList.length === 0 ? (
+              <div className="rounded-2xl border border-dashed border-border/80 bg-muted/10 p-8 text-center space-y-3">
+                <div className="h-10 w-10 mx-auto rounded-xl bg-primary/10 text-primary flex items-center justify-center">
+                  <Tag className="h-5 w-5" />
+                </div>
+                <div>
+                  <h4 className="text-sm font-bold text-foreground">No Custom Leave Policies Configured</h4>
+                  <p className="text-xs text-muted-foreground max-w-md mx-auto mt-1">
+                    Add custom company leaves like Maternity Leave, Paternity Leave, Comp Off, or Bereavement Leave with custom quotas and rollover rules.
+                  </p>
+                </div>
+                <Button
+                  type="button"
+                  size="sm"
+                  onClick={() => {
+                    setCustomForm({
+                      name: "",
+                      code: "",
+                      paid: true,
+                      renewalCycle: "annual",
+                      cycleQuota: 10,
+                      rolloverEnabled: true,
+                      maxRolloverDays: "",
+                      prorateNewJoiners: true,
+                    });
+                    setAddCustomModalOpen(true);
+                  }}
+                  className="text-xs font-semibold rounded-xl gap-1.5 bg-primary text-primary-foreground shadow-xs"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  <span>Add Custom Leave</span>
+                </Button>
+              </div>
+            ) : (
+              <div className="space-y-5">
+                {customLeaveList.map((custom) => (
+                  <PeriodicLeavePolicyCard
+                    key={custom.code}
+                    leaveType={custom.code}
+                    title={`${custom.name} Policy`}
+                    code={custom.code}
+                    isCustom={true}
+                    paid={custom.paid}
+                    policy={custom.policy}
+                    onUpdate={(updated) => {
+                      setCompany({
+                        leavePolicies: {
+                          ...(company.leavePolicies || DEFAULT_LEAVE_POLICIES),
+                          [custom.code]: updated,
+                        },
+                      });
+                    }}
+                    onSave={async () => {
+                      await saveAllCompanySettings();
+                      toast.success(`${custom.name} policy saved successfully!`);
+                    }}
+                    onPreviewRun={(type) => {
+                      setRenewalModalType(type);
+                      setRenewalModalOpen(true);
+                    }}
+                    onDelete={() => {
+                      setDeleteCustomConfirm({
+                        open: true,
+                        customId: custom.id,
+                        code: custom.code,
+                        name: custom.name,
+                      });
+                    }}
+                  />
+                ))}
               </div>
             )}
           </div>
-
-          {/* 3. Casual Leave (CL) Policy Card */}
-          <PeriodicLeavePolicyCard
-            leaveType="CL"
-            title="Casual Leave Policy"
-            policy={company.leavePolicies?.CL || DEFAULT_LEAVE_POLICIES.CL}
-            onUpdate={(updated) =>
-              setCompany({
-                leavePolicies: {
-                  ...(company.leavePolicies || DEFAULT_LEAVE_POLICIES),
-                  CL: updated,
-                },
-              })
-            }
-            onSave={async () => {
-              await saveAllCompanySettings();
-              toast.success("Casual Leave policy saved successfully!");
-            }}
-            onPreviewRun={(type) => {
-              setRenewalModalType(type);
-              setRenewalModalOpen(true);
-            }}
-          />
-
-          {/* 4. Sick Leave (SL) Policy Card */}
-          <PeriodicLeavePolicyCard
-            leaveType="SL"
-            title="Sick Leave Policy"
-            policy={company.leavePolicies?.SL || DEFAULT_LEAVE_POLICIES.SL}
-            onUpdate={(updated) =>
-              setCompany({
-                leavePolicies: {
-                  ...(company.leavePolicies || DEFAULT_LEAVE_POLICIES),
-                  SL: updated,
-                },
-              })
-            }
-            onSave={async () => {
-              await saveAllCompanySettings();
-              toast.success("Sick Leave policy saved successfully!");
-            }}
-            onPreviewRun={(type) => {
-              setRenewalModalType(type);
-              setRenewalModalOpen(true);
-            }}
-          />
         </div>
       )}
 
@@ -2470,6 +2816,235 @@ export function LeaveCalendarPage({ isEmbedded = false }: { isEmbedded?: boolean
         onOpenChange={setRenewalModalOpen}
         defaultType={renewalModalType}
       />
+
+      {/* ADD CUSTOM LEAVE MODAL */}
+      <Dialog open={addCustomModalOpen} onOpenChange={setAddCustomModalOpen}>
+        <DialogContent className="max-w-lg p-6 rounded-3xl border border-border shadow-2xl">
+          <DialogHeader className="pb-3 border-b border-border/60">
+            <div className="flex items-center gap-3">
+              <div className="h-10 w-10 rounded-2xl bg-gradient-brand text-white flex items-center justify-center font-bold shadow-soft shrink-0">
+                <Plus className="h-5 w-5" />
+              </div>
+              <div>
+                <DialogTitle className="text-base font-bold">Add Custom Leave Policy</DialogTitle>
+                <DialogDescription className="text-xs text-muted-foreground">
+                  Define custom leave rules (such as Maternity, Paternity, Comp Off, or Bereavement Leave) with automated cycle renewal.
+                </DialogDescription>
+              </div>
+            </div>
+          </DialogHeader>
+
+          <div className="space-y-4 py-2">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="space-y-1.5">
+                <Label className="text-xs font-semibold">Leave Name *</Label>
+                <Input
+                  placeholder="e.g. Maternity Leave"
+                  value={customForm.name}
+                  onChange={(e) => {
+                    const name = e.target.value;
+                    const autoCode = generateCodeFromName(name);
+                    setCustomForm((prev) => ({
+                      ...prev,
+                      name,
+                      code: prev.code === "" || prev.code === generateCodeFromName(prev.name) ? autoCode : prev.code,
+                    }));
+                  }}
+                  className="h-9 text-xs rounded-xl"
+                />
+              </div>
+
+              <div className="space-y-1.5">
+                <Label className="text-xs font-semibold">Short Code *</Label>
+                <Input
+                  placeholder="e.g. ML"
+                  maxLength={6}
+                  value={customForm.code}
+                  onChange={(e) =>
+                    setCustomForm((prev) => ({
+                      ...prev,
+                      code: e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ""),
+                    }))
+                  }
+                  className="h-9 text-xs rounded-xl font-mono uppercase"
+                />
+              </div>
+            </div>
+
+            <div className="flex items-center justify-between p-3 rounded-xl border border-border/70 bg-muted/20">
+              <div className="space-y-0.5">
+                <Label className="text-xs font-semibold">Paid Leave</Label>
+                <p className="text-[11px] text-muted-foreground">
+                  Employees receive full pay for days taken under this policy.
+                </p>
+              </div>
+              <Switch
+                checked={customForm.paid}
+                onCheckedChange={(checked) => setCustomForm((prev) => ({ ...prev, paid: checked }))}
+              />
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="space-y-1.5">
+                <Label className="text-xs font-semibold">Days Per Cycle *</Label>
+                <Input
+                  type="number"
+                  step="0.5"
+                  min="0.5"
+                  value={customForm.cycleQuota}
+                  onChange={(e) =>
+                    setCustomForm((prev) => ({
+                      ...prev,
+                      cycleQuota: Math.max(0.5, +e.target.value || 1),
+                    }))
+                  }
+                  className="h-9 text-xs rounded-xl"
+                />
+              </div>
+
+              <div className="space-y-1.5">
+                <Label className="text-xs font-semibold">Allocation Frequency</Label>
+                <Select
+                  value={customForm.renewalCycle}
+                  onValueChange={(val: any) =>
+                    setCustomForm((prev) => ({ ...prev, renewalCycle: val }))
+                  }
+                >
+                  <SelectTrigger className="h-9 text-xs rounded-xl bg-background border-border">
+                    <SelectValue placeholder="Select Frequency" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="monthly">Monthly</SelectItem>
+                    <SelectItem value="quarterly">Quarterly</SelectItem>
+                    <SelectItem value="half_yearly">Half-Yearly</SelectItem>
+                    <SelectItem value="annual">Annual</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+            </div>
+
+            <div className="space-y-3 pt-2 border-t border-border/60">
+              <div className="flex items-center justify-between">
+                <div className="space-y-0.5">
+                  <Label className="text-xs font-semibold">Rollover Policy</Label>
+                  <p className="text-[11px] text-muted-foreground">
+                    Allow remaining days to carry forward to the next cycle.
+                  </p>
+                </div>
+                <Switch
+                  checked={customForm.rolloverEnabled}
+                  onCheckedChange={(checked) =>
+                    setCustomForm((prev) => ({ ...prev, rolloverEnabled: checked }))
+                  }
+                />
+              </div>
+
+              {customForm.rolloverEnabled && (
+                <div className="flex items-center gap-3 pl-1">
+                  <Input
+                    type="number"
+                    min="0"
+                    placeholder="No Cap"
+                    value={customForm.maxRolloverDays}
+                    onChange={(e) =>
+                      setCustomForm((prev) => ({
+                        ...prev,
+                        maxRolloverDays: e.target.value ? Math.max(0, +e.target.value) : "",
+                      }))
+                    }
+                    className="w-32 h-9 text-xs rounded-xl"
+                  />
+                  <span className="text-xs font-medium text-muted-foreground">Days Cap (optional)</span>
+                </div>
+              )}
+
+              <div className="flex items-center justify-between pt-1">
+                <div className="space-y-0.5">
+                  <Label className="text-xs font-semibold">Mid-Cycle Joiner Proration</Label>
+                  <p className="text-[11px] text-muted-foreground">
+                    Prorate quota for employees joining mid-quarter or mid-year.
+                  </p>
+                </div>
+                <Switch
+                  checked={customForm.prorateNewJoiners}
+                  onCheckedChange={(checked) =>
+                    setCustomForm((prev) => ({ ...prev, prorateNewJoiners: checked }))
+                  }
+                />
+              </div>
+            </div>
+          </div>
+
+          <DialogFooter className="gap-2 sm:gap-0 pt-2 border-t border-border/60">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => setAddCustomModalOpen(false)}
+              className="text-xs h-8 rounded-xl font-semibold"
+            >
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              onClick={handleCreateCustomLeave}
+              className="text-xs h-8 rounded-xl font-semibold gap-1.5 bg-primary text-primary-foreground shadow-xs"
+            >
+              <Check className="h-3.5 w-3.5" />
+              <span>Create Leave Policy</span>
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* DELETE CUSTOM LEAVE CONFIRMATION MODAL */}
+      <Dialog
+        open={!!deleteCustomConfirm}
+        onOpenChange={(open) => !open && setDeleteCustomConfirm(null)}
+      >
+        <DialogContent className="max-w-md p-6 rounded-3xl border border-border shadow-2xl">
+          <DialogHeader>
+            <div className="flex items-center gap-3">
+              <div className="h-10 w-10 rounded-2xl bg-destructive/10 text-destructive flex items-center justify-center font-bold shadow-soft shrink-0">
+                <Trash2 className="h-5 w-5" />
+              </div>
+              <div>
+                <DialogTitle className="text-base font-bold">Delete Custom Leave Policy</DialogTitle>
+                <DialogDescription className="text-xs text-muted-foreground">
+                  Are you sure you want to delete <b>{deleteCustomConfirm?.name} ({deleteCustomConfirm?.code})</b>?
+                </DialogDescription>
+              </div>
+            </div>
+          </DialogHeader>
+
+          <p className="text-xs text-muted-foreground py-2">
+            This will permanently remove the automated renewal policy and card for this leave type. Existing employee historical requests and ledger transactions will not be deleted.
+          </p>
+
+          <DialogFooter className="gap-2 sm:gap-0">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => setDeleteCustomConfirm(null)}
+              className="text-xs h-8 rounded-xl font-semibold"
+            >
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              variant="destructive"
+              size="sm"
+              onClick={handleDeleteCustomLeave}
+              className="text-xs h-8 rounded-xl font-semibold gap-1.5"
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+              <span>Delete Policy</span>
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

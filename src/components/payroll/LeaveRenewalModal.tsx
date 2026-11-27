@@ -1,4 +1,4 @@
-import { useState, useMemo } from "react";
+import { useState, useMemo, useEffect } from "react";
 import { useStore } from "@/lib/store";
 import {
   Dialog,
@@ -8,6 +8,13 @@ import {
   DialogDescription,
   DialogFooter,
 } from "@/components/ui/dialog";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
@@ -28,7 +35,7 @@ import { toast } from "sonner";
 interface LeaveRenewalModalProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  defaultType?: "CL" | "SL" | "ALL";
+  defaultType?: "CL" | "SL" | "ALL" | string;
 }
 
 export function LeaveRenewalModal({
@@ -43,7 +50,12 @@ export function LeaveRenewalModal({
     saveAllCompanySettings,
   } = useStore();
 
-  const [targetType, setTargetType] = useState<"ALL" | "CL" | "SL">(defaultType);
+  const [targetType, setTargetType] = useState<string>(defaultType);
+
+  useEffect(() => {
+    setTargetType(defaultType);
+  }, [defaultType, open]);
+
   const [selectedDate, setSelectedDate] = useState<string>(() =>
     new Date().toISOString().slice(0, 10)
   );
@@ -60,8 +72,8 @@ export function LeaveRenewalModal({
     const month = targetDate.getMonth() + 1;
     const year = targetDate.getFullYear();
 
-    const typesToEval: ("CL" | "SL")[] =
-      targetType === "ALL" ? ["CL", "SL"] : [targetType];
+    const typesToEval: string[] =
+      targetType === "ALL" ? Object.keys(policies) : [targetType];
 
     let totalCredited = 0;
     let totalRolledOver = 0;
@@ -73,7 +85,8 @@ export function LeaveRenewalModal({
     activeEmps.forEach((emp) => {
       typesToEval.forEach((lt) => {
         const policy = policies[lt];
-        const prevBal = emp.leaveBalances?.[lt] ?? (lt === "CL" ? 10 : 8);
+        if (!policy) return;
+        const prevBal = emp.leaveBalances?.[lt] ?? (lt === "CL" ? 10 : lt === "SL" ? 8 : (policy.cycleQuota || 0));
         let quota = policy.cycleQuota;
 
         if (policy.prorateNewJoiners !== false && emp.doj) {
@@ -189,35 +202,28 @@ export function LeaveRenewalModal({
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 p-3.5 rounded-2xl border border-border bg-muted/20">
             <div className="space-y-1.5">
               <Label className="text-xs font-semibold">Select Leave Type to Renew</Label>
-              <div className="flex items-center gap-2">
-                <Button
-                  type="button"
-                  size="sm"
-                  variant={targetType === "ALL" ? "default" : "outline"}
-                  onClick={() => setTargetType("ALL")}
-                  className="text-xs h-8 rounded-xl font-semibold flex-1"
-                >
-                  Both (CL &amp; SL)
-                </Button>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant={targetType === "CL" ? "default" : "outline"}
-                  onClick={() => setTargetType("CL")}
-                  className="text-xs h-8 rounded-xl font-semibold flex-1"
-                >
-                  Casual (CL)
-                </Button>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant={targetType === "SL" ? "default" : "outline"}
-                  onClick={() => setTargetType("SL")}
-                  className="text-xs h-8 rounded-xl font-semibold flex-1"
-                >
-                  Sick (SL)
-                </Button>
-              </div>
+              <Select value={targetType} onValueChange={(val: string) => setTargetType(val)}>
+                <SelectTrigger className="h-8 text-xs rounded-xl bg-background border-border font-medium">
+                  <SelectValue placeholder="Select Policy" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="ALL">All Periodic Policies</SelectItem>
+                  <SelectItem value="CL">Casual Leave (CL)</SelectItem>
+                  <SelectItem value="SL">Sick Leave (SL)</SelectItem>
+                  {Object.keys(company.leavePolicies || {})
+                    .filter((k) => k !== "CL" && k !== "SL")
+                    .map((k) => {
+                      const matchedLt = (company.leaveTypes || []).find(
+                        (lt) => lt.code?.toUpperCase() === k.toUpperCase()
+                      );
+                      return (
+                        <SelectItem key={k} value={k}>
+                          {matchedLt?.name ? `${matchedLt.name} (${k})` : `Custom (${k})`}
+                        </SelectItem>
+                      );
+                    })}
+                </SelectContent>
+              </Select>
             </div>
 
             <div className="space-y-1.5">
