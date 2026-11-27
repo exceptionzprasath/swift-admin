@@ -1808,7 +1808,16 @@ function RegistrationWizard({ onDone, draftId }: { onDone: () => void; draftId?:
       }
     }
 
-    const emp = addEmployee({ ...form, faceRegistered: !!form.photoDataUrl || form.faceRegistered });
+    const selectedShiftObj = (company.shifts || []).find((s) => s.id === form.shiftId);
+    const shiftString = selectedShiftObj ? `${selectedShiftObj.name} Shift (${selectedShiftObj.start} - ${selectedShiftObj.end})` : form.shift;
+    const emp = addEmployee({
+      ...form,
+      shift: shiftString,
+      shiftStart: selectedShiftObj?.start || form.shiftStart,
+      shiftEnd: selectedShiftObj?.end || form.shiftEnd,
+      graceTime: selectedShiftObj?.graceTime || form.graceTime,
+      faceRegistered: !!form.photoDataUrl || form.faceRegistered,
+    });
     ensureJourney(emp.id);
     const p = computePayroll({ company, employee: emp, daysWorked: company.workingDaysPerMonth, otHours: 0, incentive: 0, shiftDays: 0, loan: 0, advance: 0, bonus: 0 });
     generateAppointmentPDF(company, emp, p);
@@ -5754,7 +5763,16 @@ function EditEmployeeDialog({ employee, open, onClose }: { employee: Employee | 
       }
     }
 
-    updateEmployee(employee.id, { ...form, faceRegistered: !!form.photoDataUrl || form.faceRegistered });
+    const selectedShiftObj = (company.shifts || []).find((s) => s.id === form.shiftId);
+    const shiftString = selectedShiftObj ? `${selectedShiftObj.name} Shift (${selectedShiftObj.start} - ${selectedShiftObj.end})` : form.shift;
+    updateEmployee(employee.id, {
+      ...form,
+      shift: shiftString,
+      shiftStart: selectedShiftObj?.start || form.shiftStart,
+      shiftEnd: selectedShiftObj?.end || form.shiftEnd,
+      graceTime: selectedShiftObj?.graceTime || form.graceTime,
+      faceRegistered: !!form.photoDataUrl || form.faceRegistered,
+    });
     toast.success(`${form.name} updated successfully`);
     onClose();
   };

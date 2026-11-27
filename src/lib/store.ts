@@ -716,6 +716,9 @@ export type Employee = {
   bankAcc?: string;
   bankIfsc?: string;
   shiftId?: string;
+  shift?: string;
+  shiftStart?: string;
+  shiftEnd?: string;
   faceRegistered?: boolean;
   status: "active" | "suspended" | "relieved" | "releived" | "terminated" | "inactive" | "frozen" | "freezed" | "notice_period" | "notice";
   statusDate?: string;
