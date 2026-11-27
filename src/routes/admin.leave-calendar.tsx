@@ -1403,281 +1403,192 @@ export function LeaveCalendarPage({ isEmbedded = false }: { isEmbedded?: boolean
       {activeTab === "leave-policy" && (
         <div className="space-y-6 max-w-5xl">
 
-          {/* Earned Leave (EL) Policy Engine */}
-          <Card className="rounded-2xl border-primary/25 bg-gradient-to-br from-card via-card to-primary/5 shadow-xs">
-            <CardHeader className="pb-3 border-b border-border/60">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <div className="flex items-center gap-2.5">
-                  <div className="h-8 w-8 rounded-lg bg-primary/10 text-primary flex items-center justify-center font-bold shadow-xs">
-                    <Coins className="h-4 w-4" />
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <CardTitle className="text-sm font-bold">Earned Leave (EL) Policy Engine</CardTitle>
-                    <Badge variant="outline" className="bg-primary/10 text-primary border-primary/20 text-[9px] font-semibold">
-                      Automated Engine
-                    </Badge>
-                  </div>
-                </div>
-              </div>
-            </CardHeader>
+          {/* Earned Leave (EL) Policy Card */}
+          <div className="rounded-2xl border border-border/60 bg-muted/15 p-6 space-y-5 shadow-2xs">
+            {/* Card Header matching Wireframe */}
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <h3 className="text-base font-bold text-foreground tracking-tight">Earned Leave Policy</h3>
 
-            <CardContent className="p-5 space-y-4">
-              {/* BOX 1: Working-Day Accrual Rule */}
-              <div className="p-3.5 rounded-xl border border-border bg-card/60 space-y-3">
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-2">
-                    <Clock className="h-4 w-4 text-primary" />
-                    <Label className="text-xs font-bold text-foreground">
-                      Working-Day Accrual Rule
-                    </Label>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <span className="text-[11px] font-semibold text-muted-foreground">
-                      {company.elAccrualEnabled !== false ? "Enabled" : "Disabled"}
-                    </span>
-                    <Switch
-                      checked={company.elAccrualEnabled !== false}
-                      onCheckedChange={(checked) => setCompany({ elAccrualEnabled: checked })}
-                    />
-                    <PolicyInfoTip
-                      title="Working-Day Accrual Rule"
-                      description={
-                        <div className="space-y-1">
-                          <p>Credits EL automatically after an employee completes qualifying working days.</p>
-                          <p>
-                            <strong>Helper Rule:</strong> For every{" "}
-                            <strong>{company.elWorkingDaysThreshold ?? 20}</strong> actual working days completed
-                            (excluding Sundays, roster week-offs, holiday Saturdays, and public holidays),{" "}
-                            <strong>{company.elDaysEarnedPerCycle ?? 2}</strong> Earned Leave day(s) will be credited to
-                            the employee&apos;s EL balance.
-                          </p>
-                        </div>
-                      }
-                    />
-                  </div>
-                </div>
+              <div className="flex items-center gap-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => {
+                    const res = evaluateEarnedLeaveAccrual();
+                    if (res.affectedEmployees > 0) {
+                      toast.success(`Accrued +${res.creditedCount} EL days across ${res.affectedEmployees} employees!`);
+                    } else {
+                      toast.info("All employee working day counters are currently evaluated.");
+                    }
+                  }}
+                  className="text-xs h-8 rounded-xl font-semibold gap-1.5 shrink-0 shadow-xs"
+                >
+                  <RefreshCw className="h-3.5 w-3.5 text-primary" />
+                  <span>Evaluate & Accrue Now</span>
+                </Button>
 
-                {company.elAccrualEnabled !== false && (
-                  <div className="space-y-3 pt-2 border-t border-border/60">
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                      <div className="space-y-1">
-                        <Label className="text-xs font-medium">Qualifying Working Days Required</Label>
-                        <div className="flex items-center gap-2">
-                          <Input
-                            type="number"
-                            min={1}
-                            value={company.elWorkingDaysThreshold ?? 20}
-                            onChange={(e) =>
-                              setCompany({ elWorkingDaysThreshold: Math.max(1, +e.target.value || 20) })
-                            }
-                            className="text-xs h-8 w-32 font-semibold"
-                          />
-                          <span className="text-xs text-muted-foreground whitespace-nowrap">Days</span>
-                        </div>
-                      </div>
-
-                      <div className="space-y-1">
-                        <Label className="text-xs font-medium">Earned Leave Days Credited</Label>
-                        <div className="flex items-center gap-2">
-                          <Input
-                            type="number"
-                            step="0.5"
-                            min={0.5}
-                            value={company.elDaysEarnedPerCycle ?? 2}
-                            onChange={(e) =>
-                              setCompany({ elDaysEarnedPerCycle: Math.max(0.5, +e.target.value || 2) })
-                            }
-                            className="text-xs h-8 w-32 font-semibold"
-                          />
-                          <span className="text-xs text-muted-foreground whitespace-nowrap">Days</span>
-                        </div>
-                      </div>
-                    </div>
-
-                    <div className="flex justify-end pt-1">
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        onClick={() => {
-                          const res = evaluateEarnedLeaveAccrual();
-                          if (res.affectedEmployees > 0) {
-                            toast.success(`Accrued +${res.creditedCount} EL days across ${res.affectedEmployees} employees!`);
-                          } else {
-                            toast.info("All employee working day counters are currently evaluated.");
-                          }
-                        }}
-                        className="h-7 text-[11px] font-semibold gap-1.5"
-                      >
-                        <RefreshCw className="h-3 w-3" />
-                        <span>Evaluate & Accrue Now</span>
-                      </Button>
-                    </div>
-                  </div>
-                )}
-              </div>
-
-              {/* BOX 2: Year-End Leave Carry Forward Rule */}
-              <div className="p-3.5 rounded-xl border border-border bg-card/60 space-y-3">
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-2">
-                    <CalendarDays className="h-4 w-4 text-emerald-600" />
-                    <Label className="text-xs font-bold text-foreground">
-                      Year-End Carry Forward Rule
-                    </Label>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <span className="text-[11px] font-semibold text-muted-foreground">
-                      {company.elCarryForwardEnabled !== false ? "Enabled" : "Disabled"}
-                    </span>
-                    <Switch
-                      checked={company.elCarryForwardEnabled !== false}
-                      onCheckedChange={(checked) => setCompany({ elCarryForwardEnabled: checked })}
-                    />
-                    <PolicyInfoTip
-                      title="Year-End Carry Forward Rule"
-                      description={
-                        company.elCarryForwardEnabled !== false
-                          ? `At year-end reset, remaining EL balance is carried forward up to ${company.elMaxCarryForwardDays ?? 20} days. Any excess balance above the cap expires unless encashed.`
-                          : "All unused Earned Leave balances expire at year-end. Employees start the new leave year with 0 EL."
-                      }
-                    />
-                  </div>
-                </div>
-
-                <div className="pt-2 border-t border-border/60">
-                  {company.elCarryForwardEnabled !== false ? (
-                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                      <div className="space-y-1">
-                        <Label className="text-xs font-medium">Maximum Carry Forward Cap</Label>
-                        <div className="flex items-center gap-2">
-                          <Input
-                            type="number"
-                            min={0}
-                            value={company.elMaxCarryForwardDays ?? 20}
-                            onChange={(e) =>
-                              setCompany({ elMaxCarryForwardDays: Math.max(0, +e.target.value || 0) })
-                            }
-                            className="text-xs h-8 w-28 font-semibold"
-                          />
-                          <span className="text-xs text-muted-foreground whitespace-nowrap">Days Cap</span>
-                        </div>
-                      </div>
-
-                      <Button
-                        type="button"
-                        variant="destructive"
-                        size="sm"
-                        onClick={() => setRolloverConfirmOpen(true)}
-                        className="h-7 text-xs rounded-lg font-bold gap-1.5 self-end sm:self-auto"
-                      >
-                        <RotateCcw className="h-3 w-3" />
-                        <span>Run Year-End Rollover</span>
-                      </Button>
-                    </div>
-                  ) : (
-                    <div className="flex items-center justify-between gap-3">
-                      <span className="text-xs text-amber-600 dark:text-amber-400 font-medium">
-                        Unused EL expires at year-end (resets to 0)
-                      </span>
-                      <Button
-                        type="button"
-                        variant="destructive"
-                        size="sm"
-                        onClick={() => setRolloverConfirmOpen(true)}
-                        className="h-7 text-xs rounded-lg font-bold"
-                      >
-                        Run Year-End Reset
-                      </Button>
-                    </div>
-                  )}
-                </div>
-              </div>
-
-              {/* BOX 3: Leave Encashment Policy */}
-              <div className="p-3.5 rounded-xl border border-border bg-card/60 space-y-3">
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-2">
-                    <IndianRupee className="h-4 w-4 text-amber-600" />
-                    <Label className="text-xs font-bold text-foreground">
-                      Leave Encashment Policy
-                    </Label>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <span className="text-[11px] font-semibold text-muted-foreground">
-                      {company.elEncashmentEnabled !== false ? "Enabled" : "Disabled"}
-                    </span>
-                    <Switch
-                      checked={company.elEncashmentEnabled !== false}
-                      onCheckedChange={(checked) => setCompany({ elEncashmentEnabled: checked })}
-                    />
-                    <PolicyInfoTip
-                      title="Leave Encashment Policy"
-                      description="Allows employees to encash unused EL for direct monetary payout in monthly payroll based on their daily encashment rate."
-                    />
-                  </div>
-                </div>
-
-                {company.elEncashmentEnabled !== false && (
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-border/60">
-                    <div className="space-y-1">
-                      <Label className="text-xs font-medium">Daily Encashment Rate Basis</Label>
-                      <select
-                        value={company.elEncashmentCalculationBase || "basic_plus_da"}
-                        onChange={(e) =>
-                          setCompany({ elEncashmentCalculationBase: e.target.value as any })
-                        }
-                        className="w-full text-xs h-8 rounded-md border border-input bg-background px-2.5 py-1 font-medium shadow-xs"
-                      >
-                        <option value="basic_plus_da">Basic + DA (Statutory standard)</option>
-                        <option value="gross_salary">Gross Salary (Fixed Monthly CTC)</option>
-                      </select>
-                    </div>
-
-                    <div className="space-y-1">
-                      <Label className="text-xs font-medium">Minimum EL Balance Required</Label>
-                      <div className="flex items-center gap-2">
-                        <Input
-                          type="number"
-                          min={0}
-                          value={company.elEncashmentMinBalanceRequired ?? 0}
-                          onChange={(e) =>
-                            setCompany({
-                              elEncashmentMinBalanceRequired: Math.max(0, +e.target.value || 0),
-                            })
-                          }
-                          className="text-xs h-8 w-28 font-semibold"
-                        />
-                        <span className="text-xs text-muted-foreground whitespace-nowrap">Days</span>
-                      </div>
-                    </div>
-                  </div>
-                )}
-              </div>
-
-              {/* Save EL Settings Button */}
-              <div className="flex items-center justify-end pt-2 border-t border-border/60">
                 <Button
                   onClick={async () => {
                     setSavingELPolicy(true);
                     try {
                       await saveAllCompanySettings();
-                      toast.success("Earned Leave (EL) settings saved successfully!");
+                      toast.success("Earned Leave policy saved successfully!");
                     } catch (e: any) {
-                      toast.error("Failed to save EL settings: " + (e?.message || e));
+                      toast.error("Failed to save EL policy: " + (e?.message || e));
                     } finally {
                       setSavingELPolicy(false);
                     }
                   }}
                   disabled={savingELPolicy}
-                  className="gap-2 bg-primary text-primary-foreground font-semibold px-5 h-8 rounded-xl shadow-xs text-xs"
+                  className="text-xs h-8 rounded-xl font-semibold gap-1.5 bg-primary text-primary-foreground shadow-xs px-4"
                 >
                   {savingELPolicy ? <RefreshCw className="h-3.5 w-3.5 animate-spin" /> : <Check className="h-3.5 w-3.5" />}
-                  <span>{savingELPolicy ? "Saving..." : "Save EL Settings"}</span>
+                  <span>{savingELPolicy ? "Saving..." : "Save Policy"}</span>
                 </Button>
               </div>
-            </CardContent>
-          </Card>
+            </div>
+
+            {/* Row 1: Days Per Cycle & Allocation Accrual */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 sm:gap-8 items-center pt-1">
+              <div className="flex items-center gap-3">
+                <Input
+                  type="number"
+                  min={1}
+                  value={company.elWorkingDaysThreshold ?? 20}
+                  onChange={(e) =>
+                    setCompany({ elWorkingDaysThreshold: Math.max(1, +e.target.value || 20) })
+                  }
+                  className="w-32 h-10 text-sm bg-background border-border rounded-xl font-medium"
+                />
+                <span className="text-sm font-medium text-foreground">Qualifying Working Days</span>
+              </div>
+
+              <div className="flex items-center gap-3">
+                <Input
+                  type="number"
+                  step="0.5"
+                  min={0.5}
+                  value={company.elDaysEarnedPerCycle ?? 2}
+                  onChange={(e) =>
+                    setCompany({ elDaysEarnedPerCycle: Math.max(0.5, +e.target.value || 2) })
+                  }
+                  className="w-32 h-10 text-sm bg-background border-border rounded-xl font-medium"
+                />
+                <span className="text-sm font-medium text-foreground">Days Credited Per Cycle</span>
+                <PolicyInfoTip
+                  title="Earned Leave - Working-Day Accrual Rule"
+                  description={
+                    <div className="space-y-1">
+                      <p>Credits EL automatically after an employee completes qualifying working days.</p>
+                      <p>
+                        <strong>Helper Rule:</strong> For every{" "}
+                        <strong>{company.elWorkingDaysThreshold ?? 20}</strong> actual working days completed
+                        (excluding Sundays, roster week-offs, holiday Saturdays, and public holidays),{" "}
+                        <strong>{company.elDaysEarnedPerCycle ?? 2}</strong> Earned Leave day(s) will be credited to
+                        the employee&apos;s EL balance.
+                      </p>
+                    </div>
+                  }
+                />
+              </div>
+            </div>
+
+            {/* Row 2: [ Toggle ] Rollover / Carry Forward Policy (i) */}
+            <div className="flex items-center gap-3 pt-1">
+              <Switch
+                checked={company.elCarryForwardEnabled !== false}
+                onCheckedChange={(checked) => setCompany({ elCarryForwardEnabled: checked })}
+              />
+              <span className="text-sm font-medium text-foreground">Carry Forward Policy</span>
+              <PolicyInfoTip
+                title="Earned Leave - Carry Forward Policy"
+                description={
+                  company.elCarryForwardEnabled !== false
+                    ? `At year-end reset, remaining EL balance is carried forward up to ${company.elMaxCarryForwardDays ?? 20} days. Any excess balance above the cap expires unless encashed.`
+                    : "All unused Earned Leave balances expire at year-end. Employees start the new leave year with 0 EL."
+                }
+              />
+            </div>
+
+            {/* Row 3: [ Input ] Days Cap */}
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="flex items-center gap-3">
+                <Input
+                  type="number"
+                  min={0}
+                  placeholder="No Cap"
+                  disabled={company.elCarryForwardEnabled === false}
+                  value={company.elMaxCarryForwardDays ?? 20}
+                  onChange={(e) =>
+                    setCompany({ elMaxCarryForwardDays: Math.max(0, +e.target.value || 0) })
+                  }
+                  className="w-32 h-10 text-sm bg-background border-border rounded-xl font-medium disabled:opacity-50"
+                />
+                <span className="text-sm font-medium text-foreground">Days Cap</span>
+              </div>
+
+              <Button
+                type="button"
+                variant="destructive"
+                size="sm"
+                onClick={() => setRolloverConfirmOpen(true)}
+                className="text-xs h-8 rounded-xl font-semibold gap-1.5 self-start sm:self-auto"
+              >
+                <RotateCcw className="h-3.5 w-3.5" />
+                <span>{company.elCarryForwardEnabled !== false ? "Run Year-End Rollover" : "Run Year-End Reset"}</span>
+              </Button>
+            </div>
+
+            {/* Row 4: [ Toggle ] Leave Encashment Policy (i) */}
+            <div className="flex items-center gap-3 pt-1">
+              <Switch
+                checked={company.elEncashmentEnabled !== false}
+                onCheckedChange={(checked) => setCompany({ elEncashmentEnabled: checked })}
+              />
+              <span className="text-sm font-medium text-foreground">Leave Encashment Policy</span>
+              <PolicyInfoTip
+                title="Earned Leave - Encashment Policy"
+                description="Allows employees to encash unused EL for direct monetary payout in monthly payroll based on their daily encashment rate."
+              />
+            </div>
+
+            {/* Row 5: Encashment sub-options (when enabled) */}
+            {company.elEncashmentEnabled !== false && (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 sm:gap-8 items-center pt-1">
+                <div className="flex items-center gap-3">
+                  <Select
+                    value={company.elEncashmentCalculationBase || "basic_plus_da"}
+                    onValueChange={(val: any) => setCompany({ elEncashmentCalculationBase: val })}
+                  >
+                    <SelectTrigger className="w-48 h-10 text-sm bg-background border-border rounded-xl">
+                      <SelectValue placeholder="Select Basis" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="basic_plus_da">Basic + DA (Statutory standard)</SelectItem>
+                      <SelectItem value="gross_salary">Gross Salary (Fixed Monthly CTC)</SelectItem>
+                    </SelectContent>
+                  </Select>
+                  <span className="text-sm font-medium text-foreground">Rate Basis</span>
+                </div>
+
+                <div className="flex items-center gap-3">
+                  <Input
+                    type="number"
+                    min={0}
+                    value={company.elEncashmentMinBalanceRequired ?? 0}
+                    onChange={(e) =>
+                      setCompany({
+                        elEncashmentMinBalanceRequired: Math.max(0, +e.target.value || 0),
+                      })
+                    }
+                    className="w-32 h-10 text-sm bg-background border-border rounded-xl font-medium"
+                  />
+                  <span className="text-sm font-medium text-foreground">Min Balance Required</span>
+                </div>
+              </div>
+            )}
+          </div>
 
           {/* 3. Casual Leave (CL) Policy Card */}
           <PeriodicLeavePolicyCard

@@ -69,7 +69,7 @@ export function PeriodicLeavePolicyCard({
   };
 
   return (
-    <div className="rounded-2xl border border-border/80 bg-muted/30 p-6 space-y-5 shadow-xs">
+    <div className="rounded-2xl border border-border/60 bg-muted/15 p-6 space-y-5 shadow-2xs">
       {/* Card Header matching Wireframe */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <h3 className="text-base font-bold text-foreground tracking-tight">{title}</h3>
