@@ -80,7 +80,7 @@ export function LeaveRenewalModal({
           const dojDate = new Date(emp.doj);
           const diffMs = targetDate.getTime() - dojDate.getTime();
           const diffDays = Math.floor(diffMs / (1000 * 60 * 60 * 24));
-          const cycleLength = policy.renewalCycle === "quarterly" ? 90 : policy.renewalCycle === "half_yearly" ? 182 : 365;
+          const cycleLength = policy.renewalCycle === "monthly" ? 30 : policy.renewalCycle === "quarterly" ? 90 : policy.renewalCycle === "half_yearly" ? 182 : 365;
           if (diffDays >= 0 && diffDays < cycleLength) {
             const fraction = Math.max(0.2, (cycleLength - diffDays) / cycleLength);
             quota = Math.round(quota * fraction * 2) / 2;

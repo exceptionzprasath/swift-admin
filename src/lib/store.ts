@@ -471,8 +471,8 @@ export type Notice = {
 };
 
 export type PeriodicLeavePolicy = {
-  renewalCycle: "quarterly" | "half_yearly" | "annual";
-  cycleQuota: number; // default: 3 for quarterly, 6 for half_yearly, 12 for annual
+  renewalCycle: "monthly" | "quarterly" | "half_yearly" | "annual";
+  cycleQuota: number; // default: 1 for monthly, 3 for quarterly, 6 for half_yearly, 12 for annual
   rolloverEnabled: boolean; // default: true
   maxRolloverDays?: number; // optional cap
   prorateNewJoiners?: boolean; // default: true
@@ -4960,7 +4960,11 @@ export const useStore = create<State>()(
           let isBoundary = false;
           let periodLabel = "";
 
-          if (policy.renewalCycle === "quarterly") {
+          if (policy.renewalCycle === "monthly") {
+            isBoundary = true;
+            const monthNames = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+            periodLabel = `${monthNames[month - 1]} ${year} Monthly Renewal`;
+          } else if (policy.renewalCycle === "quarterly") {
             if ([1, 4, 7, 10].includes(month) || forceDate) {
               isBoundary = true;
               const qtr = Math.floor((month - 1) / 3) + 1;
@@ -5011,7 +5015,7 @@ export const useStore = create<State>()(
               const dojDate = new Date(emp.doj);
               const diffMs = targetDate.getTime() - dojDate.getTime();
               const diffDays = Math.floor(diffMs / (1000 * 60 * 60 * 24));
-              const cycleLengthDays = policy.renewalCycle === "quarterly" ? 90 : policy.renewalCycle === "half_yearly" ? 182 : 365;
+              const cycleLengthDays = policy.renewalCycle === "monthly" ? 30 : policy.renewalCycle === "quarterly" ? 90 : policy.renewalCycle === "half_yearly" ? 182 : 365;
               if (diffDays >= 0 && diffDays < cycleLengthDays) {
                 const fraction = Math.max(0.2, (cycleLengthDays - diffDays) / cycleLengthDays);
                 cycleQuota = Math.round(cycleQuota * fraction * 2) / 2;

@@ -37,9 +37,10 @@ export function PeriodicLeavePolicyCard({
 }: PeriodicLeavePolicyCardProps) {
   const [saving, setSaving] = useState(false);
 
-  const handleCycleChange = (cycle: "quarterly" | "half_yearly" | "annual") => {
+  const handleCycleChange = (cycle: "monthly" | "quarterly" | "half_yearly" | "annual") => {
     let defaultQuota = policy.cycleQuota;
-    if (cycle === "quarterly") defaultQuota = 3;
+    if (cycle === "monthly") defaultQuota = 1;
+    else if (cycle === "quarterly") defaultQuota = 3;
     else if (cycle === "half_yearly") defaultQuota = 6;
     else if (cycle === "annual") defaultQuota = 12;
 
@@ -61,6 +62,7 @@ export function PeriodicLeavePolicyCard({
   };
 
   const cycleDates: Record<string, string> = {
+    monthly: "1st of every month",
     quarterly: "Jan 1, Apr 1, Jul 1, Oct 1",
     half_yearly: "Jan 1 & Jul 1",
     annual: "Jan 1",
@@ -125,12 +127,13 @@ export function PeriodicLeavePolicyCard({
         <div className="flex items-center gap-3">
           <Select
             value={policy.renewalCycle}
-            onValueChange={(val: "quarterly" | "half_yearly" | "annual") => handleCycleChange(val)}
+            onValueChange={(val: "monthly" | "quarterly" | "half_yearly" | "annual") => handleCycleChange(val)}
           >
             <SelectTrigger className="w-44 h-10 text-sm bg-background border-border rounded-xl">
               <SelectValue placeholder="Select Frequency" />
             </SelectTrigger>
             <SelectContent>
+              <SelectItem value="monthly">Monthly</SelectItem>
               <SelectItem value="quarterly">Quarterly</SelectItem>
               <SelectItem value="half_yearly">Half-Yearly</SelectItem>
               <SelectItem value="annual">Annual</SelectItem>
