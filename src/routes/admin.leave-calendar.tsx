@@ -1682,8 +1682,7 @@ export function LeaveCalendarPage({ isEmbedded = false }: { isEmbedded?: boolean
           {/* 3. Casual Leave (CL) Policy Card */}
           <PeriodicLeavePolicyCard
             leaveType="CL"
-            title="Casual Leave (CL) Policy"
-            description="Configure periodic allocation frequency (quarterly, half-yearly, annual), rollover carry-forward rules, and new joiner proration."
+            title="Casual Leave Policy"
             policy={company.leavePolicies?.CL || DEFAULT_LEAVE_POLICIES.CL}
             onUpdate={(updated) =>
               setCompany({
@@ -1695,7 +1694,7 @@ export function LeaveCalendarPage({ isEmbedded = false }: { isEmbedded?: boolean
             }
             onSave={async () => {
               await saveAllCompanySettings();
-              toast.success("Casual Leave (CL) policy saved successfully!");
+              toast.success("Casual Leave policy saved successfully!");
             }}
             onPreviewRun={(type) => {
               setRenewalModalType(type);
@@ -1706,8 +1705,7 @@ export function LeaveCalendarPage({ isEmbedded = false }: { isEmbedded?: boolean
           {/* 4. Sick Leave (SL) Policy Card */}
           <PeriodicLeavePolicyCard
             leaveType="SL"
-            title="Sick Leave (SL) Policy"
-            description="Configure periodic allocation frequency (quarterly, half-yearly, annual), rollover carry-forward rules, and new joiner proration."
+            title="Sick Leave Policy"
             policy={company.leavePolicies?.SL || DEFAULT_LEAVE_POLICIES.SL}
             onUpdate={(updated) =>
               setCompany({
@@ -1719,7 +1717,7 @@ export function LeaveCalendarPage({ isEmbedded = false }: { isEmbedded?: boolean
             }
             onSave={async () => {
               await saveAllCompanySettings();
-              toast.success("Sick Leave (SL) policy saved successfully!");
+              toast.success("Sick Leave policy saved successfully!");
             }}
             onPreviewRun={(type) => {
               setRenewalModalType(type);
