@@ -4362,11 +4362,47 @@ export const useStore = create<State>()(
             approvalSteps: updatedSteps,
           };
 
+          // Deduct leave balance from employee record upon approval
+          let updatedTargetEmp: Employee | null = null;
+          const typeStr = String(targetLeave.type || "").toUpperCase();
+          if (!typeStr.includes("LOP") && !typeStr.includes("LOSS") && !typeStr.includes("PERMISSION") && !typeStr.includes("SHORT")) {
+            let leaveKey = "CL";
+            if (typeStr.includes("SICK") || typeStr.includes("SL")) {
+              leaveKey = "SL";
+            } else if (typeStr.includes("EARNED") || typeStr.includes("EL")) {
+              leaveKey = "EL";
+            } else if (typeStr.includes("CASUAL") || typeStr.includes("CL")) {
+              leaveKey = "CL";
+            } else if (typeStr.includes("(") && typeStr.includes(")")) {
+              const match = typeStr.match(/\(([^)]+)\)/);
+              if (match) leaveKey = match[1].trim().toUpperCase();
+            }
+
+            const numDays = parseFloat(String(targetLeave.days || "1").replace(/[^\d.]/g, "")) || 1;
+            const emp = get().employees.find(
+              (e) => e.id === targetLeave.employeeId || (e.empCode && e.empCode === targetLeave.employeeId) || (e.name && e.name.toLowerCase() === targetLeave.employeeName?.toLowerCase())
+            );
+
+            if (emp && numDays > 0) {
+              const currentBal = emp.leaveBalances?.[leaveKey] ?? (leaveKey === "CL" ? 12 : leaveKey === "SL" ? 8 : 15);
+              const newBal = Math.max(0, currentBal - numDays);
+              updatedTargetEmp = {
+                ...emp,
+                leaveBalances: {
+                  ...(emp.leaveBalances || {}),
+                  [leaveKey]: newBal,
+                },
+              };
+            }
+          }
+
           set((s) => ({
             leaves: s.leaves.map((l) => (l.id === leaveId ? updatedLeave : l)),
+            employees: updatedTargetEmp ? s.employees.map((e) => (e.id === updatedTargetEmp!.id ? updatedTargetEmp! : e)) : s.employees,
           }));
           if (tenantId && !get().demoMode) {
             syncItem("leaves", updatedLeave);
+            if (updatedTargetEmp) syncItem("employees", updatedTargetEmp);
           }
           return;
         }
@@ -4432,11 +4468,49 @@ export const useStore = create<State>()(
           approvalSteps: updatedSteps,
         };
 
+        // If final level reached and approved, deduct leave balance from employee record
+        let updatedTargetEmp: Employee | null = null;
+        if (finalStatus === "Approved") {
+          const typeStr = String(targetLeave.type || "").toUpperCase();
+          if (!typeStr.includes("LOP") && !typeStr.includes("LOSS") && !typeStr.includes("PERMISSION") && !typeStr.includes("SHORT")) {
+            let leaveKey = "CL";
+            if (typeStr.includes("SICK") || typeStr.includes("SL")) {
+              leaveKey = "SL";
+            } else if (typeStr.includes("EARNED") || typeStr.includes("EL")) {
+              leaveKey = "EL";
+            } else if (typeStr.includes("CASUAL") || typeStr.includes("CL")) {
+              leaveKey = "CL";
+            } else if (typeStr.includes("(") && typeStr.includes(")")) {
+              const match = typeStr.match(/\(([^)]+)\)/);
+              if (match) leaveKey = match[1].trim().toUpperCase();
+            }
+
+            const numDays = parseFloat(String(targetLeave.days || "1").replace(/[^\d.]/g, "")) || 1;
+            const emp = get().employees.find(
+              (e) => e.id === targetLeave.employeeId || (e.empCode && e.empCode === targetLeave.employeeId) || (e.name && e.name.toLowerCase() === targetLeave.employeeName?.toLowerCase())
+            );
+
+            if (emp && numDays > 0) {
+              const currentBal = emp.leaveBalances?.[leaveKey] ?? (leaveKey === "CL" ? 12 : leaveKey === "SL" ? 8 : 15);
+              const newBal = Math.max(0, currentBal - numDays);
+              updatedTargetEmp = {
+                ...emp,
+                leaveBalances: {
+                  ...(emp.leaveBalances || {}),
+                  [leaveKey]: newBal,
+                },
+              };
+            }
+          }
+        }
+
         set((s) => ({
           leaves: s.leaves.map((l) => (l.id === leaveId ? updatedLeave : l)),
+          employees: updatedTargetEmp ? s.employees.map((e) => (e.id === updatedTargetEmp!.id ? updatedTargetEmp! : e)) : s.employees,
         }));
         if (tenantId && !get().demoMode) {
           syncItem("leaves", updatedLeave);
+          if (updatedTargetEmp) syncItem("employees", updatedTargetEmp);
         }
       },
       addRequest: async (r) => {
