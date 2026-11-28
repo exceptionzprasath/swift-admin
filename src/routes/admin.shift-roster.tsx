@@ -342,13 +342,14 @@ export function ShiftRosterPage({ isEmbedded = false }: { isEmbedded?: boolean }
   const handleOpenNewShift = () => {
     const defaultStart = "09:00 AM";
     const defaultEnd = "06:00 PM";
+    const span = getClockSpanHours(defaultStart, defaultEnd);
     setEditingShiftId(null);
     setShiftForm({
       name: "",
       code: "",
       start: defaultStart,
       end: defaultEnd,
-      workingHours: company.workingHoursPerDay ?? 8,
+      workingHours: Math.min(company.workingHoursPerDay ?? 8, span),
       workingDaysPerMonth: company.workingDaysPerMonth ?? 26,
       isSaturdayWorking: true,
       isSundayWorking: false,
@@ -364,13 +365,16 @@ export function ShiftRosterPage({ isEmbedded = false }: { isEmbedded?: boolean }
   };
 
   const handleEditShift = (s: ShiftType) => {
+    const formattedStart = formatTo12Hour(s.start);
+    const formattedEnd = formatTo12Hour(s.end);
+    const span = getClockSpanHours(formattedStart, formattedEnd);
     setEditingShiftId(s.id);
     setShiftForm({
       name: s.name,
       code: s.code || "",
-      start: formatTo12Hour(s.start),
-      end: formatTo12Hour(s.end),
-      workingHours: s.workingHours ?? company.workingHoursPerDay ?? 8,
+      start: formattedStart,
+      end: formattedEnd,
+      workingHours: Math.min(s.workingHours ?? company.workingHoursPerDay ?? 8, span),
       workingDaysPerMonth: s.workingDaysPerMonth ?? company.workingDaysPerMonth ?? 26,
       isSaturdayWorking: s.isSaturdayWorking !== undefined ? s.isSaturdayWorking : true,
       isSundayWorking: s.isSundayWorking !== undefined ? s.isSundayWorking : false,
@@ -393,6 +397,15 @@ export function ShiftRosterPage({ isEmbedded = false }: { isEmbedded?: boolean }
     }
     if (!shiftForm.start || !shiftForm.end) {
       toast.error("Please specify both shift start and end times.");
+      return;
+    }
+
+    const shiftSpan = getClockSpanHours(shiftForm.start, shiftForm.end);
+    const enteredWorkHours = shiftForm.workingHours !== undefined ? +shiftForm.workingHours : (company.workingHoursPerDay ?? 8);
+    if (enteredWorkHours > shiftSpan) {
+      toast.error(
+        `Standard hours (${enteredWorkHours}h) cannot be more than the set work time (${shiftSpan}h from ${shiftForm.start} to ${shiftForm.end}).`
+      );
       return;
     }
 
@@ -1489,9 +1502,11 @@ export function ShiftRosterPage({ isEmbedded = false }: { isEmbedded?: boolean }
                 <TimePicker12Hour
                   value={shiftForm.start || "09:00 AM"}
                   onChange={(newStart) => {
+                    const newSpan = getClockSpanHours(newStart, shiftForm.end || "06:00 PM");
                     setShiftForm((prev) => ({
                       ...prev,
                       start: newStart,
+                      workingHours: prev.workingHours && prev.workingHours > newSpan ? newSpan : prev.workingHours,
                     }));
                   }}
                 />
@@ -1502,54 +1517,83 @@ export function ShiftRosterPage({ isEmbedded = false }: { isEmbedded?: boolean }
                 <TimePicker12Hour
                   value={shiftForm.end || "06:00 PM"}
                   onChange={(newEnd) => {
+                    const newSpan = getClockSpanHours(shiftForm.start || "09:00 AM", newEnd);
                     setShiftForm((prev) => ({
                       ...prev,
                       end: newEnd,
+                      workingHours: prev.workingHours && prev.workingHours > newSpan ? newSpan : prev.workingHours,
                     }));
                   }}
                 />
               </div>
             </div>
 
-            <div className="grid grid-cols-2 gap-3">
-              <div className="space-y-1">
-                <Label className="text-xs">Standard Work Hours / Day</Label>
-                <Input
-                  type="number"
-                  step="0.5"
-                  min="1"
-                  max="24"
-                  placeholder={String(company.workingHoursPerDay ?? 8)}
-                  value={shiftForm.workingHours ?? ""}
-                  onChange={(e) =>
-                    setShiftForm({
-                      ...shiftForm,
-                      workingHours: e.target.value ? +e.target.value : undefined,
-                    })
-                  }
-                  className="text-xs"
-                />
-              </div>
+            {/* Standard Work Hours & Target Work Days */}
+            {(() => {
+              const currentSpan = getClockSpanHours(shiftForm.start || "09:00 AM", shiftForm.end || "06:00 PM");
+              const isOverSpan = (shiftForm.workingHours ?? (company.workingHoursPerDay ?? 8)) > currentSpan;
 
-              <div className="space-y-1">
-                <Label className="text-xs">Target Work Days / Month</Label>
-                <Input
-                  type="number"
-                  step="1"
-                  min="1"
-                  max="31"
-                  placeholder={String(company.workingDaysPerMonth ?? 26)}
-                  value={shiftForm.workingDaysPerMonth ?? ""}
-                  onChange={(e) =>
-                    setShiftForm({
-                      ...shiftForm,
-                      workingDaysPerMonth: e.target.value ? +e.target.value : undefined,
-                    })
-                  }
-                  className="text-xs"
-                />
-              </div>
-            </div>
+              return (
+                <div className="grid grid-cols-2 gap-3">
+                  <div className="space-y-1">
+                    <div className="flex items-center justify-between">
+                      <Label className="text-xs">Standard Work Hours / Day</Label>
+                      <span className="text-[10px] text-muted-foreground font-mono">
+                        Max: {currentSpan}h
+                      </span>
+                    </div>
+                    <Input
+                      type="number"
+                      step="0.5"
+                      min="1"
+                      max={currentSpan}
+                      placeholder={String(Math.min(company.workingHoursPerDay ?? 8, currentSpan))}
+                      value={shiftForm.workingHours ?? ""}
+                      onChange={(e) => {
+                        const val = e.target.value ? +e.target.value : undefined;
+                        if (val !== undefined && val > currentSpan) {
+                          toast.warning(`Standard hours cannot be more than the set work time (${currentSpan}h).`);
+                          setShiftForm((prev) => ({
+                            ...prev,
+                            workingHours: currentSpan,
+                          }));
+                        } else {
+                          setShiftForm((prev) => ({
+                            ...prev,
+                            workingHours: val,
+                          }));
+                        }
+                      }}
+                      className={cn("text-xs", isOverSpan && "border-destructive text-destructive focus-visible:ring-destructive")}
+                    />
+                    {isOverSpan && (
+                      <p className="text-[10px] text-destructive font-medium">
+                        Standard hours cannot exceed set work time ({currentSpan} hrs).
+                      </p>
+                    )}
+                  </div>
+
+                  <div className="space-y-1">
+                    <Label className="text-xs">Target Work Days / Month</Label>
+                    <Input
+                      type="number"
+                      step="1"
+                      min="1"
+                      max="31"
+                      placeholder={String(company.workingDaysPerMonth ?? 26)}
+                      value={shiftForm.workingDaysPerMonth ?? ""}
+                      onChange={(e) =>
+                        setShiftForm({
+                          ...shiftForm,
+                          workingDaysPerMonth: e.target.value ? +e.target.value : undefined,
+                        })
+                      }
+                      className="text-xs"
+                    />
+                  </div>
+                </div>
+              );
+            })()}
 
             {/* Saturday & Sunday Working Day Toggles */}
             <div className="grid grid-cols-2 gap-3 p-3 rounded-xl border border-border/70 bg-muted/20">
