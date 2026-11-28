@@ -59,8 +59,138 @@ function getColorConfig(colorKey?: string) {
   return PRESET_COLORS.find((c) => c.value === colorKey) || PRESET_COLORS[0];
 }
 
+export function formatTo12Hour(timeStr?: string): string {
+  if (!timeStr) return "09:00 AM";
+  const cleaned = timeStr.trim();
+  if (/am|pm/i.test(cleaned)) return cleaned.toUpperCase();
+  const [hStr, mStr] = cleaned.split(":");
+  let h = parseInt(hStr, 10);
+  const m = parseInt(mStr || "0", 10);
+  if (isNaN(h)) return timeStr;
+  const meridiem = h >= 12 ? "PM" : "AM";
+  h = h % 12;
+  if (h === 0) h = 12;
+  return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")} ${meridiem}`;
+}
+
+function parse12HourTime(val?: string): { hour: string; minute: string; period: "AM" | "PM" } {
+  if (!val) return { hour: "09", minute: "00", period: "AM" };
+  const cleaned = val.trim();
+  const ampmMatch = cleaned.match(/^(\d{1,2}):(\d{2})\s*(am|pm)?$/i);
+  if (ampmMatch) {
+    let h = parseInt(ampmMatch[1], 10);
+    const m = ampmMatch[2].padStart(2, "0");
+    let period: "AM" | "PM" = (ampmMatch[3]?.toUpperCase() as "AM" | "PM") || "AM";
+    if (!ampmMatch[3]) {
+      if (h >= 12) {
+        period = "PM";
+        if (h > 12) h -= 12;
+      } else {
+        period = "AM";
+        if (h === 0) h = 12;
+      }
+    }
+    if (h === 0) h = 12;
+    return { hour: String(h).padStart(2, "0"), minute: m, period };
+  }
+  return { hour: "09", minute: "00", period: "AM" };
+}
+
+interface TimePicker12HourProps {
+  value: string;
+  onChange: (val: string) => void;
+}
+
+function TimePicker12Hour({ value, onChange }: TimePicker12HourProps) {
+  const { hour, minute, period } = parse12HourTime(value);
+
+  const hours = ["01", "02", "03", "04", "05", "06", "07", "08", "09", "10", "11", "12"];
+  const defaultMinutes = ["00", "05", "10", "15", "20", "25", "30", "35", "40", "45", "50", "55"];
+  const minutes = Array.from(new Set([...defaultMinutes, minute])).sort(
+    (a, b) => parseInt(a, 10) - parseInt(b, 10)
+  );
+
+  return (
+    <div className="flex items-center gap-1.5">
+      {/* Hour Selector */}
+      <Select
+        value={hour}
+        onValueChange={(newH) => onChange(`${newH}:${minute} ${period}`)}
+      >
+        <SelectTrigger className="h-8 text-xs font-semibold w-16 px-2 bg-background">
+          <SelectValue placeholder="HH" />
+        </SelectTrigger>
+        <SelectContent className="max-h-56">
+          {hours.map((h) => (
+            <SelectItem key={h} value={h} className="text-xs font-mono font-medium">
+              {h}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+
+      <span className="font-bold text-muted-foreground text-xs">:</span>
+
+      {/* Minute Selector */}
+      <Select
+        value={minute}
+        onValueChange={(newM) => onChange(`${hour}:${newM} ${period}`)}
+      >
+        <SelectTrigger className="h-8 text-xs font-semibold w-16 px-2 bg-background">
+          <SelectValue placeholder="MM" />
+        </SelectTrigger>
+        <SelectContent className="max-h-56">
+          {minutes.map((m) => (
+            <SelectItem key={m} value={m} className="text-xs font-mono font-medium">
+              {m}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+
+      {/* AM / PM Segmented Toggle */}
+      <div className="flex rounded-lg border border-border p-0.5 bg-muted/50 h-8 items-center shrink-0">
+        <button
+          type="button"
+          onClick={() => onChange(`${hour}:${minute} AM`)}
+          className={cn(
+            "px-2.5 py-1 text-[11px] font-bold rounded-md transition-all cursor-pointer h-7 flex items-center justify-center",
+            period === "AM"
+              ? "bg-primary text-primary-foreground shadow-2xs"
+              : "text-muted-foreground hover:text-foreground"
+          )}
+        >
+          AM
+        </button>
+        <button
+          type="button"
+          onClick={() => onChange(`${hour}:${minute} PM`)}
+          className={cn(
+            "px-2.5 py-1 text-[11px] font-bold rounded-md transition-all cursor-pointer h-7 flex items-center justify-center",
+            period === "PM"
+              ? "bg-primary text-primary-foreground shadow-2xs"
+              : "text-muted-foreground hover:text-foreground"
+          )}
+        >
+          PM
+        </button>
+      </div>
+    </div>
+  );
+}
+
 function getShiftIcon(startStr: string) {
-  const hour = parseInt(startStr?.split(":")[0] || "9", 10);
+  if (!startStr) return Clock;
+  let hour = 9;
+  const match = startStr.trim().match(/^(\d{1,2}):(\d{2})\s*(am|pm)?$/i);
+  if (match) {
+    hour = parseInt(match[1], 10);
+    const meridiem = match[3]?.toUpperCase();
+    if (meridiem === "PM" && hour < 12) hour += 12;
+    if (meridiem === "AM" && hour === 12) hour = 0;
+  } else {
+    hour = parseInt(startStr?.split(":")[0] || "9", 10);
+  }
   if (hour >= 5 && hour < 12) return Sunrise;
   if (hour >= 12 && hour < 17) return Sun;
   if (hour >= 17 && hour < 21) return Sunset;
@@ -185,13 +315,24 @@ export function ShiftRosterPage({ isEmbedded = false }: { isEmbedded?: boolean }
     return map;
   }, [roster]);
 
-  // Helper: Calculate duration between start and end times (handles overnight shifts)
+  // Helper: Calculate duration between start and end times (handles overnight shifts & 12h/24h)
   const getClockSpanHours = (start?: string, end?: string): number => {
     if (!start || !end) return 0;
-    const [sH, sM] = start.split(":").map((v) => parseInt(v, 10) || 0);
-    const [eH, eM] = end.split(":").map((v) => parseInt(v, 10) || 0);
-    let sTotal = sH * 60 + sM;
-    let eTotal = eH * 60 + eM;
+    const toMinutes = (timeStr: string) => {
+      const match = timeStr.trim().match(/^(\d{1,2}):(\d{2})\s*(am|pm)?$/i);
+      if (!match) {
+        const [h, m] = timeStr.split(":").map((v) => parseInt(v, 10) || 0);
+        return h * 60 + m;
+      }
+      let h = parseInt(match[1], 10);
+      const m = parseInt(match[2], 10);
+      const meridiem = match[3]?.toUpperCase();
+      if (meridiem === "PM" && h < 12) h += 12;
+      if (meridiem === "AM" && h === 12) h = 0;
+      return h * 60 + m;
+    };
+    let sTotal = toMinutes(start);
+    let eTotal = toMinutes(end);
     let diff = eTotal - sTotal;
     if (diff <= 0) diff += 1440;
     return Math.round((diff / 60) * 10) / 10;
@@ -199,16 +340,15 @@ export function ShiftRosterPage({ isEmbedded = false }: { isEmbedded?: boolean }
 
   // Handlers for Shift Master
   const handleOpenNewShift = () => {
-    const defaultStart = "09:00";
-    const defaultEnd = "18:00";
-    const span = getClockSpanHours(defaultStart, defaultEnd);
+    const defaultStart = "09:00 AM";
+    const defaultEnd = "06:00 PM";
     setEditingShiftId(null);
     setShiftForm({
       name: "",
       code: "",
       start: defaultStart,
       end: defaultEnd,
-      workingHours: span === 9 ? 8 : span,
+      workingHours: company.workingHoursPerDay ?? 8,
       workingDaysPerMonth: company.workingDaysPerMonth ?? 26,
       isSaturdayWorking: true,
       isSundayWorking: false,
@@ -216,7 +356,7 @@ export function ShiftRosterPage({ isEmbedded = false }: { isEmbedded?: boolean }
       graceTime: "15",
       afternoonGraceTime: "15",
       allowHalfDayLogin: true,
-      halfDayLoginTime: "12:00",
+      halfDayLoginTime: "12:00 PM",
       color: "indigo",
       description: "",
     });
@@ -228,8 +368,8 @@ export function ShiftRosterPage({ isEmbedded = false }: { isEmbedded?: boolean }
     setShiftForm({
       name: s.name,
       code: s.code || "",
-      start: s.start,
-      end: s.end,
+      start: formatTo12Hour(s.start),
+      end: formatTo12Hour(s.end),
       workingHours: s.workingHours ?? company.workingHoursPerDay ?? 8,
       workingDaysPerMonth: s.workingDaysPerMonth ?? company.workingDaysPerMonth ?? 26,
       isSaturdayWorking: s.isSaturdayWorking !== undefined ? s.isSaturdayWorking : true,
@@ -238,7 +378,7 @@ export function ShiftRosterPage({ isEmbedded = false }: { isEmbedded?: boolean }
       graceTime: s.graceTime || "15",
       afternoonGraceTime: s.afternoonGraceTime || "15",
       allowHalfDayLogin: s.allowHalfDayLogin !== false,
-      halfDayLoginTime: s.halfDayLoginTime || "12:00",
+      halfDayLoginTime: formatTo12Hour(s.halfDayLoginTime || "12:00 PM"),
       color: s.color || "indigo",
       description: s.description || "",
     });
@@ -637,7 +777,7 @@ export function ShiftRosterPage({ isEmbedded = false }: { isEmbedded?: boolean }
               return (
                 <div key={s.id} className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border ${c.bg} ${c.text} ${c.border} font-medium`}>
                   <span className="h-2 w-2 rounded-full" style={{ backgroundColor: c.solid }} />
-                  <span>{s.name} ({s.start}–{s.end})</span>
+                  <span>{s.name} ({formatTo12Hour(s.start)}–{formatTo12Hour(s.end)})</span>
                 </div>
               );
             })}
@@ -848,7 +988,7 @@ export function ShiftRosterPage({ isEmbedded = false }: { isEmbedded?: boolean }
                                   <span className={`text-xs font-bold ${c.text} truncate`}>{shiftObj?.name || "Shift"}</span>
                                 </div>
                                 <div className="text-[10px] text-muted-foreground mt-0.5 font-medium">
-                                  ⏰ {shiftObj?.start} – {shiftObj?.end}
+                                  ⏰ {formatTo12Hour(shiftObj?.start)} – {formatTo12Hour(shiftObj?.end)}
                                 </div>
                                 <div className="text-[9px] text-muted-foreground">
                                   Grace: {assignment?.graceTime || shiftObj?.graceTime || "15"}m
@@ -907,7 +1047,7 @@ export function ShiftRosterPage({ isEmbedded = false }: { isEmbedded?: boolean }
                             )}
                           </CardTitle>
                           <CardDescription className="text-xs mt-0.5">
-                            ⏰ {s.start} – {s.end}
+                            ⏰ {formatTo12Hour(s.start)} – {formatTo12Hour(s.end)}
                           </CardDescription>
                         </div>
                       </div>
@@ -1346,41 +1486,27 @@ export function ShiftRosterPage({ isEmbedded = false }: { isEmbedded?: boolean }
             <div className="grid grid-cols-2 gap-3">
               <div className="space-y-1">
                 <Label className="text-xs">Shift Start Time *</Label>
-                <Input
-                  type="time"
-                  value={shiftForm.start || "09:00"}
-                  onChange={(e) => {
-                    const newStart = e.target.value;
-                    const span = getClockSpanHours(newStart, shiftForm.end || "18:00");
-                    const autoWorkHours = span === 9 ? 8 : span;
+                <TimePicker12Hour
+                  value={shiftForm.start || "09:00 AM"}
+                  onChange={(newStart) => {
                     setShiftForm((prev) => ({
                       ...prev,
                       start: newStart,
-                      workingHours: autoWorkHours,
                     }));
                   }}
-                  required
-                  className="text-xs"
                 />
               </div>
 
               <div className="space-y-1">
                 <Label className="text-xs">Shift End Time *</Label>
-                <Input
-                  type="time"
-                  value={shiftForm.end || "18:00"}
-                  onChange={(e) => {
-                    const newEnd = e.target.value;
-                    const span = getClockSpanHours(shiftForm.start || "09:00", newEnd);
-                    const autoWorkHours = span === 9 ? 8 : span;
+                <TimePicker12Hour
+                  value={shiftForm.end || "06:00 PM"}
+                  onChange={(newEnd) => {
                     setShiftForm((prev) => ({
                       ...prev,
                       end: newEnd,
-                      workingHours: autoWorkHours,
                     }));
                   }}
-                  required
-                  className="text-xs"
                 />
               </div>
             </div>
@@ -1591,7 +1717,7 @@ export function ShiftRosterPage({ isEmbedded = false }: { isEmbedded?: boolean }
                     <SelectItem value="off">🏖️ Weekly Off / Holiday</SelectItem>
                     {shifts.map((s) => (
                       <SelectItem key={s.id} value={s.id}>
-                        {s.name} ({s.start} – {s.end}) {s.code ? `[${s.code}]` : ""}
+                        {s.name} ({formatTo12Hour(s.start)} – {formatTo12Hour(s.end)}) {s.code ? `[${s.code}]` : ""}
                       </SelectItem>
                     ))}
                   </SelectContent>
@@ -1778,7 +1904,7 @@ export function ShiftRosterPage({ isEmbedded = false }: { isEmbedded?: boolean }
                     <SelectItem value="off">🏖️ Mark as Weekly Off</SelectItem>
                     {shifts.map((s) => (
                       <SelectItem key={s.id} value={s.id}>
-                        {s.name} ({s.start} – {s.end})
+                        {s.name} ({formatTo12Hour(s.start)} – {formatTo12Hour(s.end)})
                       </SelectItem>
                     ))}
                   </SelectContent>
@@ -1968,7 +2094,7 @@ function BulkRosterUploadDialog({
             <div className="flex flex-wrap gap-1.5 items-center">
               {shifts.map((s) => (
                 <Badge key={s.id} variant="outline" className="text-[11px] bg-background">
-                  <span className="font-mono font-bold mr-1 text-primary">{s.code || s.name}</span>: {s.start} - {s.end}
+                  <span className="font-mono font-bold mr-1 text-primary">{s.code || s.name}</span>: {formatTo12Hour(s.start)} - {formatTo12Hour(s.end)}
                 </Badge>
               ))}
               <Badge variant="outline" className="text-[11px] bg-background border-dashed text-muted-foreground">
