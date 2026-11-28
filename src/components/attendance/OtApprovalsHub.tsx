@@ -28,7 +28,6 @@ import {
   DialogFooter,
 } from "@/components/ui/dialog";
 import { Label } from "@/components/ui/label";
-import { EmploymentTypeBadge } from "@/components/employment-type-badge";
 import { RestDayWorkApprovalHub } from "./RestDayWorkApprovalHub";
 import { cn } from "@/lib/utils";
 import {
@@ -808,20 +807,19 @@ export const OtApprovalsHub: React.FC<OtApprovalsHubProps> = ({
                         className="rounded-md cursor-pointer"
                       />
                     </th>
-                    <th className="px-3.5 py-3.5">OT Date &amp; Day</th>
+                    <th className="px-3.5 py-3.5">Date</th>
                     <th className="px-3.5 py-3.5">Employee</th>
                     <th className="px-3.5 py-3.5">Shift &amp; Actual Punch</th>
-                    <th className="px-3.5 py-3.5">Worked &amp; Overtime</th>
+                    <th className="px-3.5 py-3.5">Worked</th>
                     <th className="px-3.5 py-3.5 text-center">Approved OT Hours</th>
                     <th className="px-3.5 py-3.5">Est. OT Pay</th>
-                    <th className="px-3.5 py-3.5">Status</th>
-                    <th className="px-3.5 py-3.5 text-right">Approval Actions</th>
+                    <th className="px-3.5 py-3.5 text-center">Status / Action</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-border/60">
                   {filteredRecords.length === 0 ? (
                     <tr>
-                      <td colSpan={9} className="text-center py-16 text-muted-foreground">
+                      <td colSpan={8} className="text-center py-16 text-muted-foreground">
                         <div className="flex flex-col items-center justify-center gap-2">
                           <Clock className="h-8 w-8 text-muted-foreground/40 stroke-1" />
                           <p className="font-semibold text-sm text-foreground">No overtime records found</p>
@@ -845,6 +843,10 @@ export const OtApprovalsHub: React.FC<OtApprovalsHubProps> = ({
                         day: "numeric",
                         month: "short",
                         year: "numeric",
+                      });
+
+                      const dayName = new Date(item.dateStr + "T12:00:00Z").toLocaleDateString("en-US", {
+                        weekday: "long",
                       });
 
                       const initials = (item.emp.name || "E")
@@ -875,26 +877,19 @@ export const OtApprovalsHub: React.FC<OtApprovalsHubProps> = ({
                             />
                           </td>
 
-                          {/* OT Date & Day */}
+                          {/* Date & Day */}
                           <td className="px-3.5 py-3.5">
-                            <div className="flex items-center gap-2">
-                              <div className="h-8 w-8 rounded-xl bg-primary/10 text-primary flex flex-col items-center justify-center shrink-0 border border-primary/20">
-                                <span className="text-[10px] font-bold leading-none uppercase">
-                                  {item.dayOfWeek}
-                                </span>
+                            <div>
+                              <div className="font-semibold text-foreground text-xs">
+                                {formattedDate}
                               </div>
-                              <div>
-                                <div className="font-bold text-foreground text-xs">
-                                  {formattedDate}
-                                </div>
-                                <div className="text-[10px] text-muted-foreground font-mono">
-                                  {item.dateStr}
-                                  {item.isRestDayWork && (
-                                    <span className="text-indigo-600 dark:text-indigo-400 font-semibold ml-1">
-                                      • Rest Day
-                                    </span>
-                                  )}
-                                </div>
+                              <div className="text-[11px] text-muted-foreground capitalize mt-0.5">
+                                {dayName}
+                                {item.isRestDayWork && (
+                                  <span className="text-indigo-600 dark:text-indigo-400 font-semibold ml-1.5">
+                                    • Rest Day
+                                  </span>
+                                )}
                               </div>
                             </div>
                           </td>
@@ -906,18 +901,11 @@ export const OtApprovalsHub: React.FC<OtApprovalsHubProps> = ({
                                 {initials}
                               </div>
                               <div>
-                                <div className="font-bold text-foreground flex items-center gap-1.5">
-                                  <span>{item.emp.name}</span>
-                                  {item.emp.employmentType && (
-                                    <EmploymentTypeBadge type={item.emp.employmentType} />
-                                  )}
+                                <div className="font-bold text-foreground text-xs">
+                                  {item.emp.name}
                                 </div>
-                                <div className="text-[11px] text-muted-foreground flex items-center gap-1.5 mt-0.5">
-                                  <span className="font-mono bg-muted/60 px-1 py-0.2 rounded text-[10px]">
-                                    {item.emp.empCode}
-                                  </span>
-                                  <span>•</span>
-                                  <span>{item.emp.department || "General"}</span>
+                                <div className="text-[11px] text-muted-foreground mt-0.5">
+                                  {item.emp.department || "General"}
                                 </div>
                               </div>
                             </div>
@@ -930,9 +918,6 @@ export const OtApprovalsHub: React.FC<OtApprovalsHubProps> = ({
                                 <Badge variant="outline" className="text-[10px] font-medium py-0 px-1.5">
                                   {item.shiftName}
                                 </Badge>
-                                <span className="text-[10px] text-muted-foreground font-mono">
-                                  ({item.shiftTimings})
-                                </span>
                               </div>
                               <div className="flex items-center gap-1.5 text-xs font-mono font-medium text-foreground">
                                 <span className={item.checkIn !== "—" ? "text-emerald-700 dark:text-emerald-400 font-semibold" : "text-muted-foreground"}>
@@ -946,18 +931,10 @@ export const OtApprovalsHub: React.FC<OtApprovalsHubProps> = ({
                             </div>
                           </td>
 
-                          {/* Worked & Overtime */}
+                          {/* Worked */}
                           <td className="px-3.5 py-3.5">
-                            <div className="space-y-1">
-                              <div className="text-[11px] text-muted-foreground">
-                                Total: <strong className="text-foreground">{item.workedHours} hrs</strong>
-                              </div>
-                              <div>
-                                <span className="inline-flex items-center gap-1 font-bold text-amber-700 dark:text-amber-300 bg-amber-500/15 border border-amber-500/30 px-2 py-0.5 rounded-md text-xs">
-                                  <Clock className="h-3 w-3 text-amber-600 dark:text-amber-400" />
-                                  <span>+{item.rawOtHours}h OT</span>
-                                </span>
-                              </div>
+                            <div className="font-semibold text-foreground text-xs">
+                              {item.workedHours} hrs
                             </div>
                           </td>
 
@@ -994,79 +971,76 @@ export const OtApprovalsHub: React.FC<OtApprovalsHubProps> = ({
                             </div>
                           </td>
 
-                          {/* Status */}
-                          <td className="px-3.5 py-3.5">
-                            {item.status === "approved" ? (
-                              <Badge className="bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/30 gap-1 text-[11px] font-semibold">
-                                <Check className="h-3 w-3" />
-                                Approved
-                              </Badge>
-                            ) : item.status === "rejected" ? (
-                              <Badge className="bg-rose-500/15 text-rose-700 dark:text-rose-300 border-rose-500/30 gap-1 text-[11px] font-semibold">
-                                <X className="h-3 w-3" />
-                                Declined
-                              </Badge>
-                            ) : (
-                              <Badge className="bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/30 gap-1 text-[11px] font-semibold">
-                                <Clock className="h-3 w-3" />
-                                Pending
-                              </Badge>
-                            )}
-                          </td>
+                          {/* Integrated Status & Approval Action */}
+                          <td className="px-3.5 py-3.5 text-center">
+                            <div className="flex items-center justify-center gap-1.5">
+                              {item.status === "pending" ? (
+                                <>
+                                  {/* Approve - Tick only */}
+                                  <Button
+                                    size="icon"
+                                    onClick={() => handleApproveDate(item)}
+                                    className="h-7 w-7 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white shadow-2xs cursor-pointer"
+                                    title="Approve Overtime"
+                                  >
+                                    <Check className="h-4 w-4" />
+                                  </Button>
 
-                          {/* Actions */}
-                          <td className="px-3.5 py-3.5 text-right">
-                            <div className="flex items-center justify-end gap-1.5">
-                              {/* Inspect details button */}
+                                  {/* Decline - Cross only */}
+                                  <Button
+                                    size="icon"
+                                    variant="outline"
+                                    onClick={() => handleRejectDate(item)}
+                                    className="h-7 w-7 rounded-lg border-rose-400/50 text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/30 shadow-2xs cursor-pointer"
+                                    title="Decline Overtime"
+                                  >
+                                    <X className="h-4 w-4" />
+                                  </Button>
+                                </>
+                              ) : item.status === "approved" ? (
+                                <>
+                                  <Badge className="bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/30 gap-1 text-[11px] font-semibold py-1 px-2.5">
+                                    <Check className="h-3 w-3" />
+                                    <span>Approved</span>
+                                  </Badge>
+                                  <Button
+                                    size="icon"
+                                    variant="ghost"
+                                    onClick={() => handleResetDate(item)}
+                                    className="h-6 w-6 text-muted-foreground hover:text-foreground rounded-lg cursor-pointer"
+                                    title="Reset to Pending"
+                                  >
+                                    <RotateCcw className="h-3 w-3" />
+                                  </Button>
+                                </>
+                              ) : (
+                                <>
+                                  <Badge className="bg-rose-500/15 text-rose-700 dark:text-rose-300 border-rose-500/30 gap-1 text-[11px] font-semibold py-1 px-2.5">
+                                    <X className="h-3 w-3" />
+                                    <span>Declined</span>
+                                  </Badge>
+                                  <Button
+                                    size="icon"
+                                    variant="ghost"
+                                    onClick={() => handleResetDate(item)}
+                                    className="h-6 w-6 text-muted-foreground hover:text-foreground rounded-lg cursor-pointer"
+                                    title="Reset to Pending"
+                                  >
+                                    <RotateCcw className="h-3 w-3" />
+                                  </Button>
+                                </>
+                              )}
+
+                              {/* Inspect Details */}
                               <Button
                                 variant="ghost"
-                                size="sm"
+                                size="icon"
                                 onClick={() => setInspectTarget(item)}
-                                className="h-7 w-7 p-0 text-muted-foreground hover:text-foreground rounded-lg cursor-pointer"
+                                className="h-7 w-7 text-muted-foreground hover:text-foreground rounded-lg cursor-pointer ml-0.5"
                                 title="Inspect Punch & Biometrics"
                               >
                                 <Eye className="h-3.5 w-3.5" />
                               </Button>
-
-                              {/* Approve Button */}
-                              {item.status !== "approved" && (
-                                <Button
-                                  size="sm"
-                                  onClick={() => handleApproveDate(item)}
-                                  className="h-7 px-2 text-xs rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-semibold gap-1 shadow-2xs cursor-pointer"
-                                  title="Approve Overtime for this date"
-                                >
-                                  <Check className="h-3 w-3" />
-                                  <span>Approve</span>
-                                </Button>
-                              )}
-
-                              {/* Decline Button */}
-                              {item.status !== "rejected" && (
-                                <Button
-                                  size="sm"
-                                  variant="outline"
-                                  onClick={() => handleRejectDate(item)}
-                                  className="h-7 px-2 text-xs rounded-lg border-rose-400/50 text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/30 font-semibold gap-1 cursor-pointer"
-                                  title="Decline Overtime for this date"
-                                >
-                                  <X className="h-3 w-3" />
-                                  <span>Decline</span>
-                                </Button>
-                              )}
-
-                              {/* Reset Button */}
-                              {item.status !== "pending" && (
-                                <Button
-                                  size="sm"
-                                  variant="ghost"
-                                  onClick={() => handleResetDate(item)}
-                                  className="h-7 w-7 p-0 text-muted-foreground hover:text-foreground rounded-lg cursor-pointer"
-                                  title="Reset to Pending"
-                                >
-                                  <RotateCcw className="h-3 w-3" />
-                                </Button>
-                              )}
                             </div>
                           </td>
                         </tr>
