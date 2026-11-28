@@ -115,7 +115,11 @@ export function generateBulkLeaveBalancesTemplateCSV(
       if (k.code === "EL") return emp.leaveBalances?.EL ?? 15;
       if (k.code === "CL") return emp.leaveBalances?.CL ?? 10;
       if (k.code === "SL") return emp.leaveBalances?.SL ?? 8;
-      return emp.leaveBalances?.[k.code] ?? 0;
+      const customDefault =
+        company?.leavePolicies?.[k.code]?.cycleQuota ??
+        company?.leaveTypes?.find((lt) => (lt.code || lt.id).toUpperCase() === k.code)?.days ??
+        0;
+      return emp.leaveBalances?.[k.code] ?? customDefault;
     });
 
     return [empCode, empName, dept, workingDays, ...leaveVals].map(escapeCell).join(",");
@@ -277,7 +281,8 @@ export function parseBulkLeaveBalancesCSV(
       idx = getColIdx(["sickleavesl", "sickleave", "sl", "medicalleave"]);
     } else {
       const labelClean = k.label.toLowerCase().replace(/[^a-z0-9]/g, "");
-      idx = getColIdx([labelClean, codeClean]);
+      const nameOnly = k.label.replace(/\s*\([^)]*\)/g, "").toLowerCase().replace(/[^a-z0-9]/g, "");
+      idx = getColIdx([labelClean, nameOnly, codeClean]);
     }
 
     if (idx !== -1) {
@@ -334,6 +339,11 @@ export function parseBulkLeaveBalancesCSV(
 
     // Resolve balances for each leave key
     leaveKeys.forEach((k) => {
+      const customDefault =
+        company?.leavePolicies?.[k.code]?.cycleQuota ??
+        company?.leaveTypes?.find((lt) => (lt.code || lt.id).toUpperCase() === k.code)?.days ??
+        0;
+
       const curVal = matchedEmp
         ? (k.code === "EL"
             ? (matchedEmp.leaveBalances?.EL ?? 15)
@@ -341,7 +351,7 @@ export function parseBulkLeaveBalancesCSV(
             ? (matchedEmp.leaveBalances?.CL ?? 10)
             : k.code === "SL"
             ? (matchedEmp.leaveBalances?.SL ?? 8)
-            : (matchedEmp.leaveBalances?.[k.code] ?? 0))
+            : (matchedEmp.leaveBalances?.[k.code] ?? customDefault))
         : 0;
 
       currentBalances[k.code] = curVal;

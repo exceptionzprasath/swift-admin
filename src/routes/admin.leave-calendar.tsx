@@ -416,7 +416,8 @@ export function LeaveCalendarPage({ isEmbedded = false }: { isEmbedded?: boolean
     cl: number;
     sl: number;
     workingDays: number;
-  }>({ el: 15, cl: 10, sl: 8, workingDays: 0 });
+    customBalances: Record<string, number>;
+  }>({ el: 15, cl: 10, sl: 8, workingDays: 0, customBalances: {} });
 
   // ==========================================
   // OFFICE HOLIDAY CALENDAR STATE
@@ -636,6 +637,7 @@ export function LeaveCalendarPage({ isEmbedded = false }: { isEmbedded?: boolean
   }, [employees, company.elWorkingDaysThreshold]);
 
   const handleExportLeaveCSV = () => {
+    const customHeaders = customLeaveList.map((cl) => `"${cl.name} (${cl.code})"`);
     const headers = [
       "Employee Code",
       "Employee Name",
@@ -645,19 +647,34 @@ export function LeaveCalendarPage({ isEmbedded = false }: { isEmbedded?: boolean
       "Qualifying Working Days Counter",
       "Casual Leave (CL)",
       "Sick Leave (SL)",
+      ...customHeaders,
       "Total Available Paid Leaves",
     ];
-    const rows = filteredEmpLeaves.map((e) => [
-      e.empCode || "",
-      `"${e.name}"`,
-      `"${e.department || ""}"`,
-      `"${e.designation || ""}"`,
-      e.leaveBalances?.EL ?? 15,
-      e.qualifyingWorkingDaysCounter ?? 0,
-      e.leaveBalances?.CL ?? 10,
-      e.leaveBalances?.SL ?? 8,
-      (e.leaveBalances?.EL ?? 15) + (e.leaveBalances?.CL ?? 10) + (e.leaveBalances?.SL ?? 8),
-    ]);
+    const rows = filteredEmpLeaves.map((e) => {
+      const el = e.leaveBalances?.EL ?? 15;
+      const cl = e.leaveBalances?.CL ?? 10;
+      const sl = e.leaveBalances?.SL ?? 8;
+      const customVals = customLeaveList.map(
+        (c) => e.leaveBalances?.[c.code] ?? c.policy.cycleQuota ?? 0
+      );
+      const customPaidTotal = customLeaveList
+        .filter((c) => c.paid !== false)
+        .reduce((sum, c) => sum + (e.leaveBalances?.[c.code] ?? c.policy.cycleQuota ?? 0), 0);
+      const totalPaid = el + cl + sl + customPaidTotal;
+
+      return [
+        e.empCode || "",
+        `"${e.name}"`,
+        `"${e.department || ""}"`,
+        `"${e.designation || ""}"`,
+        el,
+        e.qualifyingWorkingDaysCounter ?? 0,
+        cl,
+        sl,
+        ...customVals,
+        totalPaid,
+      ];
+    });
     const csvContent =
       "data:text/csv;charset=utf-8," +
       [headers.join(","), ...rows.map((r) => r.join(","))].join("\n");
@@ -1606,10 +1623,14 @@ export function LeaveCalendarPage({ isEmbedded = false }: { isEmbedded?: boolean
                   <thead className="bg-muted/40 text-muted-foreground uppercase text-[10px] tracking-wider border-b border-border/60">
                     <tr>
                       <th className="py-3 px-4 font-semibold">Employee</th>
-                      <th className="py-3 px-3 font-semibold">Department & Role</th>
                       <th className="py-3 px-3 font-semibold">Earned Leave (EL)</th>
                       <th className="py-3 px-3 font-semibold">Casual Leave (CL)</th>
                       <th className="py-3 px-3 font-semibold">Sick Leave (SL)</th>
+                      {customLeaveList.map((cl) => (
+                        <th key={cl.code} className="py-3 px-3 font-semibold">
+                          {cl.name} ({cl.code})
+                        </th>
+                      ))}
                       <th className="py-3 px-3 font-semibold">Total Paid Available</th>
                       <th className="py-3 px-4 font-semibold text-right">Actions</th>
                     </tr>
@@ -1617,7 +1638,7 @@ export function LeaveCalendarPage({ isEmbedded = false }: { isEmbedded?: boolean
                   <tbody className="divide-y divide-border/60">
                     {filteredEmpLeaves.length === 0 ? (
                       <tr>
-                        <td colSpan={7} className="py-12 text-center text-muted-foreground">
+                        <td colSpan={6 + customLeaveList.length} className="py-12 text-center text-muted-foreground">
                           <Users className="h-8 w-8 mx-auto mb-2 opacity-30" />
                           <p className="text-sm font-medium">No matching employees found</p>
                           <p className="text-xs">Try clearing the search query or department filter</p>
@@ -1628,7 +1649,10 @@ export function LeaveCalendarPage({ isEmbedded = false }: { isEmbedded?: boolean
                         const el = emp.leaveBalances?.EL ?? 15;
                         const cl = emp.leaveBalances?.CL ?? 10;
                         const sl = emp.leaveBalances?.SL ?? 8;
-                        const totalPaid = el + cl + sl;
+                        const customPaidTotal = customLeaveList
+                          .filter((c) => c.paid !== false)
+                          .reduce((sum, c) => sum + (emp.leaveBalances?.[c.code] ?? c.policy.cycleQuota ?? 0), 0);
+                        const totalPaid = el + cl + sl + customPaidTotal;
                         const threshold = company.elWorkingDaysThreshold ?? 20;
                         const cycleDays = emp.qualifyingWorkingDaysCounter ?? 0;
 
@@ -1653,21 +1677,10 @@ export function LeaveCalendarPage({ isEmbedded = false }: { isEmbedded?: boolean
                                       {emp.empCode}
                                     </Badge>
                                   </div>
-                                  <p className="text-[10px] text-muted-foreground truncate max-w-[180px]">
-                                    {emp.email}
+                                  <p className="text-[10px] text-muted-foreground truncate max-w-[180px] font-medium">
+                                    {emp.department || "General"}
                                   </p>
                                 </div>
-                              </div>
-                            </td>
-
-                            <td className="py-3 px-3">
-                              <div className="space-y-0.5">
-                                <Badge variant="secondary" className="text-[10px] font-medium">
-                                  {emp.department || "General"}
-                                </Badge>
-                                <p className="text-[10px] text-muted-foreground">
-                                  {emp.designation || "Staff Member"}
-                                </p>
                               </div>
                             </td>
 
@@ -1694,6 +1707,20 @@ export function LeaveCalendarPage({ isEmbedded = false }: { isEmbedded?: boolean
                               </Badge>
                             </td>
 
+                            {customLeaveList.map((c) => {
+                              const bal = emp.leaveBalances?.[c.code] ?? c.policy.cycleQuota ?? 0;
+                              return (
+                                <td key={c.code} className="py-3 px-3">
+                                  <Badge
+                                    variant="outline"
+                                    className="bg-purple-500/10 text-purple-700 dark:text-purple-400 border-purple-500/30 font-bold px-2 py-0.5"
+                                  >
+                                    {bal} Days
+                                  </Badge>
+                                </td>
+                              );
+                            })}
+
                             <td className="py-3 px-3">
                               <Badge className="bg-foreground text-background font-bold px-2.5 py-0.5 shadow-xs">
                                 {totalPaid} Days
@@ -1705,12 +1732,17 @@ export function LeaveCalendarPage({ isEmbedded = false }: { isEmbedded?: boolean
                                 size="sm"
                                 variant="outline"
                                 onClick={() => {
+                                  const customInit: Record<string, number> = {};
+                                  customLeaveList.forEach((c) => {
+                                    customInit[c.code] = emp.leaveBalances?.[c.code] ?? c.policy.cycleQuota ?? 0;
+                                  });
                                   setAdjustingEmp(emp);
                                   setAdjustForm({
                                     el: emp.leaveBalances?.EL ?? 15,
                                     cl: emp.leaveBalances?.CL ?? 10,
                                     sl: emp.leaveBalances?.SL ?? 8,
                                     workingDays: emp.qualifyingWorkingDaysCounter ?? 0,
+                                    customBalances: customInit,
                                   });
                                 }}
                                 className="h-8 text-xs font-semibold rounded-xl gap-1"
@@ -3112,6 +3144,36 @@ export function LeaveCalendarPage({ isEmbedded = false }: { isEmbedded?: boolean
                 Progress towards next cycle (+{company.elDaysEarnedPerCycle ?? 2} EL upon reaching {company.elWorkingDaysThreshold ?? 20} qualifying days).
               </p>
             </div>
+
+            {customLeaveList.length > 0 && (
+              <div className="space-y-2 pt-2 border-t border-border/60">
+                <Label className="text-xs font-semibold text-foreground">Custom Leave Policies</Label>
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+                  {customLeaveList.map((cl) => (
+                    <div key={cl.code} className="space-y-1">
+                      <Label className="text-[11px] font-semibold text-purple-600 dark:text-purple-400 truncate block">
+                        {cl.name} ({cl.code})
+                      </Label>
+                      <Input
+                        type="number"
+                        step="0.5"
+                        min="0"
+                        value={adjustForm.customBalances[cl.code] ?? 0}
+                        onChange={(e) => {
+                          const val = Math.max(0, +e.target.value || 0);
+                          setAdjustForm((p) => ({
+                            ...p,
+                            customBalances: { ...p.customBalances, [cl.code]: val },
+                          }));
+                        }}
+                        className="text-xs h-9 text-center font-bold"
+                      />
+                      <span className="text-[10px] text-muted-foreground block text-center">Days</span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
 
           <DialogFooter className="gap-2 sm:gap-0">
@@ -3120,7 +3182,7 @@ export function LeaveCalendarPage({ isEmbedded = false }: { isEmbedded?: boolean
             </Button>
             <Button
               size="sm"
-              onClick={() => {
+              onClick={async () => {
                 if (!adjustingEmp) return;
                 updateEmployee(adjustingEmp.id, {
                   leaveBalances: {
@@ -3128,9 +3190,11 @@ export function LeaveCalendarPage({ isEmbedded = false }: { isEmbedded?: boolean
                     EL: Math.max(0, adjustForm.el),
                     CL: Math.max(0, adjustForm.cl),
                     SL: Math.max(0, adjustForm.sl),
+                    ...adjustForm.customBalances,
                   },
                   qualifyingWorkingDaysCounter: Math.max(0, adjustForm.workingDays),
                 });
+                await saveAllCompanySettings();
                 toast.success(`Updated leave balances for ${adjustingEmp.name}`);
                 setAdjustingEmp(null);
               }}
