@@ -9,6 +9,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { EmploymentTypeBadge } from "@/components/employment-type-badge";
 import { Switch } from "@/components/ui/switch";
 import {
+  Check,
   CheckCircle2,
   XCircle,
   X,
@@ -478,14 +479,13 @@ export const RestDayWorkApprovalHub: React.FC<RestDayWorkApprovalHubProps> = ({
                 <th className="p-3.5">Employee</th>
                 <th className="p-3.5">Check-In / Out</th>
                 <th className="p-3.5">Approved Hours</th>
-                <th className="p-3.5">Status</th>
-                <th className="p-3.5 text-right">Approval Actions</th>
+                <th className="p-3.5 text-center">Status / Action</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-border">
               {filteredRecords.length === 0 ? (
                 <tr>
-                  <td colSpan={6} className="p-10 text-center text-muted-foreground">
+                  <td colSpan={5} className="p-10 text-center text-muted-foreground">
                     <div className="flex flex-col items-center gap-2">
                       <Sparkles className="h-7 w-7 text-muted-foreground/50" />
                       <div className="font-semibold text-sm text-foreground">No Rest Day Work Records Found</div>
@@ -545,75 +545,79 @@ export const RestDayWorkApprovalHub: React.FC<RestDayWorkApprovalHubProps> = ({
                         </div>
                       </td>
 
-                      <td className="p-3.5 whitespace-nowrap">
-                        {status === "approved" ? (
-                          <Badge
-                            variant="outline"
-                            className="bg-emerald-500/10 text-emerald-600 border-emerald-500/30 font-semibold text-[11px]"
-                          >
-                            ✓ Approved ({rec.restDayApprovedHours ?? workedHours}h)
-                          </Badge>
-                        ) : status === "rejected" ? (
-                          <Badge
-                            variant="outline"
-                            className="bg-rose-500/10 text-rose-600 border-rose-500/30 font-semibold text-[11px]"
-                          >
-                            ✕ Declined
-                          </Badge>
-                        ) : (
-                          <Badge
-                            variant="outline"
-                            className="bg-amber-500/15 text-amber-700 dark:text-amber-400 border-amber-500/30 font-semibold text-[11px] animate-pulse"
-                          >
-                            ⏳ Pending Approval
-                          </Badge>
-                        )}
-                      </td>
+                      {/* Integrated Status & Approval Action */}
+                      <td className="p-3.5 text-center whitespace-nowrap">
+                        <div className="flex items-center justify-center gap-1.5">
+                          {status === "pending" ? (
+                            <>
+                              {/* Approve - Tick only */}
+                              <Button
+                                size="icon"
+                                onClick={() => handleApproveSingle(rec, emp, workedHours)}
+                                className="h-7 w-7 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white shadow-2xs cursor-pointer"
+                                title="Approve Rest Day Work"
+                              >
+                                <Check className="h-4 w-4" />
+                              </Button>
 
-                      <td className="p-3.5 text-right whitespace-nowrap">
-                        <div className="flex items-center justify-end gap-1.5">
-                          {status !== "approved" && (
-                            <Button
-                              size="sm"
-                              onClick={() => handleApproveSingle(rec, emp, workedHours)}
-                              className="h-8 px-3 text-xs rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-semibold gap-1"
-                            >
-                              <CheckCircle2 className="h-3.5 w-3.5" />
-                              <span>Approve</span>
-                            </Button>
-                          )}
-
-                          {status !== "rejected" && (
-                            <Button
-                              size="sm"
-                              variant="outline"
-                              onClick={() => handleRejectSingle(rec, emp)}
-                              className="h-8 px-3 text-xs rounded-lg border-rose-500/30 text-rose-600 hover:bg-rose-500/10 font-semibold gap-1"
-                            >
-                              <XCircle className="h-3.5 w-3.5" />
-                              <span>Decline</span>
-                            </Button>
-                          )}
-
-                          {status !== "pending" && (
-                            <Button
-                              size="sm"
-                              variant="ghost"
-                              onClick={() => handleResetToPending(rec, emp)}
-                              title="Reset to Pending"
-                              className="h-8 w-8 p-0 rounded-lg text-muted-foreground hover:text-foreground"
-                            >
-                              <RotateCcw className="h-3.5 w-3.5" />
-                            </Button>
+                              {/* Decline - Cross only */}
+                              <Button
+                                size="icon"
+                                variant="outline"
+                                onClick={() => handleRejectSingle(rec, emp)}
+                                className="h-7 w-7 rounded-lg border-rose-400/50 text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/30 shadow-2xs cursor-pointer"
+                                title="Decline Rest Day Work"
+                              >
+                                <X className="h-4 w-4" />
+                              </Button>
+                            </>
+                          ) : status === "approved" ? (
+                            <>
+                              <Badge
+                                variant="outline"
+                                className="bg-emerald-500/10 text-emerald-600 border-emerald-500/30 font-semibold text-[11px] py-1 px-2.5 gap-1"
+                              >
+                                <Check className="h-3 w-3" />
+                                <span>Approved ({rec.restDayApprovedHours ?? workedHours}h)</span>
+                              </Badge>
+                              <Button
+                                size="icon"
+                                variant="ghost"
+                                onClick={() => handleResetToPending(rec, emp)}
+                                className="h-6 w-6 text-muted-foreground hover:text-foreground rounded-lg cursor-pointer"
+                                title="Reset to Pending"
+                              >
+                                <RotateCcw className="h-3 w-3" />
+                              </Button>
+                            </>
+                          ) : (
+                            <>
+                              <Badge
+                                variant="outline"
+                                className="bg-rose-500/10 text-rose-600 border-rose-500/30 font-semibold text-[11px] py-1 px-2.5 gap-1"
+                              >
+                                <X className="h-3 w-3" />
+                                <span>Declined</span>
+                              </Badge>
+                              <Button
+                                size="icon"
+                                variant="ghost"
+                                onClick={() => handleResetToPending(rec, emp)}
+                                className="h-6 w-6 text-muted-foreground hover:text-foreground rounded-lg cursor-pointer"
+                                title="Reset to Pending"
+                              >
+                                <RotateCcw className="h-3 w-3" />
+                              </Button>
+                            </>
                           )}
 
                           {onInspectRecord && (
                             <Button
-                              size="sm"
+                              size="icon"
                               variant="ghost"
                               onClick={() => onInspectRecord({ emp, rec, date: dateStr })}
+                              className="h-7 w-7 text-primary hover:text-primary/80 rounded-lg cursor-pointer ml-0.5"
                               title="Inspect Biometric / GPS Log"
-                              className="h-8 w-8 p-0 rounded-lg text-primary"
                             >
                               <Eye className="h-3.5 w-3.5" />
                             </Button>
