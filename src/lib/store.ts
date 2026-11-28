@@ -1061,6 +1061,11 @@ export type AttendanceRecord = {
   restDayApprovedBy?: string;
   restDayApprovedAt?: string;
   restDayRejectionReason?: string;
+  otStatus?: "pending" | "approved" | "rejected";
+  otApprovedHours?: number;
+  otApprovedBy?: string;
+  otApprovedAt?: string;
+  otRejectionReason?: string;
   latePenaltyApplied?: "permission_deducted" | "half_day_converted" | "uncovered_excess";
   permissionMinutesDeducted?: number;
   paidDayCredit?: number;
@@ -1451,6 +1456,9 @@ type State = {
   upsertAttendance: (r: AttendanceRecord) => void;
   approveRestDayWork: (attendanceId: string, approvedHours?: number, approvedBy?: string) => Promise<void>;
   rejectRestDayWork: (attendanceId: string, reason?: string, rejectedBy?: string) => Promise<void>;
+  approveOtRecord: (attendanceId: string, approvedHours?: number, approvedBy?: string) => Promise<void>;
+  rejectOtRecord: (attendanceId: string, reason?: string, rejectedBy?: string) => Promise<void>;
+  resetOtRecord: (attendanceId: string) => Promise<void>;
   addPayroll: (p: PayrollRun) => void;
   lockPayrollMonth: (month: string, locked: boolean) => void;
   verifyPayrollLockPassword: (password: string) => Promise<{ success: boolean; error?: string }>;
@@ -3728,6 +3736,66 @@ export const useStore = create<State>()(
             console.warn("[Store] Error calling reject-rest-day API:", err);
             syncItem("attendance", { tenantId, ...updated });
           }
+        }
+      },
+      approveOtRecord: async (attendanceId, approvedHours, approvedBy = "Admin") => {
+        const tenantId = useAuth.getState().activeTenantId;
+        const currentAtt = get().attendance.find((a) => a.id === attendanceId);
+        if (!currentAtt) return;
+        const finalHours = approvedHours !== undefined ? approvedHours : (currentAtt.otHours || 0);
+        const updated: AttendanceRecord = {
+          ...currentAtt,
+          otStatus: "approved",
+          otApprovedHours: finalHours,
+          otApprovedBy: approvedBy,
+          otApprovedAt: new Date().toISOString(),
+          updatedAt: new Date().toISOString(),
+        };
+        set((s) => ({
+          attendance: s.attendance.map((a) => (a.id === attendanceId ? updated : a)),
+        }));
+        if (tenantId && !get().demoMode) {
+          syncItem("attendance", { tenantId, ...updated });
+        }
+      },
+      rejectOtRecord: async (attendanceId, reason = "Declined by Admin", rejectedBy = "Admin") => {
+        const tenantId = useAuth.getState().activeTenantId;
+        const currentAtt = get().attendance.find((a) => a.id === attendanceId);
+        if (!currentAtt) return;
+        const updated: AttendanceRecord = {
+          ...currentAtt,
+          otStatus: "rejected",
+          otApprovedHours: 0,
+          otRejectionReason: reason,
+          otApprovedBy: rejectedBy,
+          otApprovedAt: new Date().toISOString(),
+          updatedAt: new Date().toISOString(),
+        };
+        set((s) => ({
+          attendance: s.attendance.map((a) => (a.id === attendanceId ? updated : a)),
+        }));
+        if (tenantId && !get().demoMode) {
+          syncItem("attendance", { tenantId, ...updated });
+        }
+      },
+      resetOtRecord: async (attendanceId) => {
+        const tenantId = useAuth.getState().activeTenantId;
+        const currentAtt = get().attendance.find((a) => a.id === attendanceId);
+        if (!currentAtt) return;
+        const updated: AttendanceRecord = {
+          ...currentAtt,
+          otStatus: "pending",
+          otApprovedHours: undefined,
+          otRejectionReason: undefined,
+          otApprovedBy: undefined,
+          otApprovedAt: undefined,
+          updatedAt: new Date().toISOString(),
+        };
+        set((s) => ({
+          attendance: s.attendance.map((a) => (a.id === attendanceId ? updated : a)),
+        }));
+        if (tenantId && !get().demoMode) {
+          syncItem("attendance", { tenantId, ...updated });
         }
       },
       addPayroll: (p) => {

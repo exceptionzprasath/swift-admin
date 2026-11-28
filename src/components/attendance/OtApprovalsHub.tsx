@@ -1,11 +1,10 @@
-import React, { useMemo, useState, useEffect } from "react";
+import React, { useMemo, useState } from "react";
 import {
   useStore,
   isActiveEmployee,
   type AttendanceRecord,
   type Employee,
   type ShiftType,
-  type PayrollRun,
 } from "@/lib/store";
 import { useAuth } from "@/lib/auth";
 import { Button } from "@/components/ui/button";
@@ -46,11 +45,15 @@ import {
   Eye,
   CheckCheck,
   IndianRupee,
-  Layers,
   Sparkles,
-  FileCheck,
   RotateCcw,
   SlidersHorizontal,
+  MapPin,
+  ScanFace,
+  CheckCircle2,
+  XCircle,
+  ArrowRight,
+  FileCheck2,
 } from "lucide-react";
 import { toast } from "sonner";
 
@@ -62,23 +65,26 @@ interface OtApprovalsHubProps {
   onInspectRecord?: (data: { emp: Employee; rec?: AttendanceRecord; date: string }) => void;
 }
 
-interface DailyOtItem {
-  date: string;
+export interface DateWiseOtRecord {
+  id: string; // AttendanceRecord.id
+  rec: AttendanceRecord;
+  emp: Employee;
+  dateStr: string; // "YYYY-MM-DD"
+  dayOfWeek: string;
   checkIn: string;
   checkOut: string;
-  status: string;
+  shiftName: string;
+  shiftTimings: string;
   workedHours: number;
-  otHours: number;
-}
-
-interface OtRecordItem {
-  emp: Employee;
   rawOtHours: number;
   otApprovedHours: number;
-  otStatus: "pending" | "approved" | "rejected";
-  dailyOtRecords: DailyOtItem[];
   hourlyRate: number;
   estimatedOtPay: number;
+  status: "pending" | "approved" | "rejected";
+  approvedBy?: string;
+  approvedAt?: string;
+  rejectionReason?: string;
+  isRestDayWork?: boolean;
 }
 
 export const OtApprovalsHub: React.FC<OtApprovalsHubProps> = ({
@@ -94,6 +100,9 @@ export const OtApprovalsHub: React.FC<OtApprovalsHubProps> = ({
     currentUser,
     setCompany,
     saveAllCompanySettings,
+    approveOtRecord,
+    rejectOtRecord,
+    resetOtRecord,
   } = useStore();
   const { user } = useAuth();
 
@@ -111,38 +120,18 @@ export const OtApprovalsHub: React.FC<OtApprovalsHubProps> = ({
     return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
   });
 
-  // Local monthly overrides state for OT approvals
-  const [monthlyOverrides, setMonthlyOverrides] = useState<Record<string, any>>({});
-
-  // Rehydrate overrides from payrolls in store
-  useEffect(() => {
-    if (payrolls && payrolls.length > 0) {
-      setMonthlyOverrides((prev) => {
-        let changed = false;
-        const next = { ...prev };
-        payrolls.forEach((p) => {
-          if (p.overrideData) {
-            const key = `${p.month}_${p.employeeId}`;
-            if (!next[key]) {
-              next[key] = p.overrideData;
-              changed = true;
-            }
-          }
-        });
-        return changed ? next : prev;
-      });
-    }
-  }, [payrolls]);
-
   // Filters for Overtime Sub-Tab
   const [searchQuery, setSearchQuery] = useState("");
   const [departmentFilter, setDepartmentFilter] = useState("all");
   const [statusFilter, setStatusFilter] = useState<"all" | "pending" | "approved" | "rejected">("all");
   const [dateFilter, setDateFilter] = useState("");
-  const [selectedEmpIds, setSelectedEmpIds] = useState<string[]>([]);
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
 
-  // Breakdown Modal Target
-  const [breakdownTarget, setBreakdownTarget] = useState<OtRecordItem | null>(null);
+  // Per-record custom edited hours state: map of attendanceId -> hours
+  const [customHoursMap, setCustomHoursMap] = useState<Record<string, number>>({});
+
+  // Inspect Modal Target
+  const [inspectTarget, setInspectTarget] = useState<DateWiseOtRecord | null>(null);
 
   // Departments list
   const departments = useMemo(() => {
@@ -153,9 +142,9 @@ export const OtApprovalsHub: React.FC<OtApprovalsHubProps> = ({
     return Array.from(set).sort();
   }, [employees]);
 
-  // Compute Overtime Records for selectedMonth
-  const otRecords = useMemo(() => {
-    const list: OtRecordItem[] = [];
+  // Compute DATE-WISE Overtime Records for selectedMonth
+  const dateWiseOtRecords = useMemo(() => {
+    const list: DateWiseOtRecord[] = [];
     const otMult = company.otMultiplier || 2;
 
     employees.forEach((emp) => {
@@ -177,8 +166,6 @@ export const OtApprovalsHub: React.FC<OtApprovalsHubProps> = ({
           (a.employeeName && emp.name && a.employeeName.trim().toLowerCase() === emp.name.trim().toLowerCase());
         return matchesEmp && a.date.startsWith(selectedMonth);
       });
-
-      const dailyOtRecords: DailyOtItem[] = [];
 
       monthAtt.forEach((a) => {
         let dayOt = 0;
@@ -214,73 +201,131 @@ export const OtApprovalsHub: React.FC<OtApprovalsHubProps> = ({
               }
             }
           } catch {}
+        } else if (a.hoursWorked) {
+          workedH = Number(a.hoursWorked) || 0;
+          if (a.otHours === undefined || a.otHours === null) {
+            dayOt = workedH > stdH ? Math.round((workedH - stdH) * 10) / 10 : 0;
+          }
         }
 
         const isSun = a.date && new Date(a.date + "T12:00:00Z").getUTCDay() === 0;
         const isRest = Boolean(isSun || a.isRestDayWork);
-        const isRestDayPending = isRest && a.restDayWorkStatus !== "approved";
 
-        if (dayOt > 0 || (isRest && workedH > 0)) {
-          dailyOtRecords.push({
-            date: a.date,
+        // Include if this date has OT hours or explicit otStatus
+        if (dayOt > 0 || a.otStatus || (isRest && workedH > 0)) {
+          const effectiveRawOt = dayOt > 0 ? dayOt : Math.max(0, workedH - stdH);
+          if (effectiveRawOt <= 0 && !a.otStatus) return;
+
+          const scheduled = getScheduledShiftForDate(emp, a.date);
+          const shiftName = scheduled.shift?.name || emp.shift || "General Shift";
+          const shiftTimings =
+            scheduled.shift?.start && scheduled.shift?.end
+              ? `${scheduled.shift.start} - ${scheduled.shift.end}`
+              : "09:00 - 18:00";
+
+          const status: "pending" | "approved" | "rejected" =
+            a.otStatus === "approved"
+              ? "approved"
+              : a.otStatus === "rejected"
+              ? "rejected"
+              : "pending";
+
+          const customHours = customHoursMap[a.id];
+          const approvedHours =
+            customHours !== undefined
+              ? customHours
+              : a.otApprovedHours !== undefined
+              ? a.otApprovedHours
+              : status === "rejected"
+              ? 0
+              : effectiveRawOt;
+
+          const estimatedOtPay = Math.round(hourlyRate * approvedHours * otMult);
+
+          const dObj = new Date(a.date + "T12:00:00Z");
+          const dayOfWeek = dObj.toLocaleDateString("en-US", { weekday: "short" });
+
+          list.push({
+            id: a.id,
+            rec: a,
+            emp,
+            dateStr: a.date,
+            dayOfWeek,
             checkIn: inTime || "—",
             checkOut: outTime || "—",
-            status: isRest
-              ? a.restDayWorkStatus === "approved"
-                ? `Rest Day Work (Approved · ${a.restDayApprovedHours ?? workedH}h)`
-                : a.restDayWorkStatus === "rejected"
-                ? "Rest Day Work (Declined)"
-                : "Rest Day Work (Pending Approval)"
-              : a.status || "present",
-            workedHours: workedH,
-            otHours: isRestDayPending ? 0 : dayOt,
+            shiftName,
+            shiftTimings,
+            workedHours: workedH || a.hoursWorked || 0,
+            rawOtHours: effectiveRawOt,
+            otApprovedHours: approvedHours,
+            hourlyRate: Math.round(hourlyRate),
+            estimatedOtPay,
+            status,
+            approvedBy: a.otApprovedBy,
+            approvedAt: a.otApprovedAt,
+            rejectionReason: a.otRejectionReason,
+            isRestDayWork: isRest,
           });
         }
       });
-
-      const rawOtHours = dailyOtRecords.reduce((sum, d) => sum + d.otHours, 0);
-
-      // Check override
-      const overrideKey = `${selectedMonth}_${emp.id}`;
-      const ov = monthlyOverrides[overrideKey] || {};
-      const otApprovedHours = ov.otApprovedHours !== undefined ? ov.otApprovedHours : rawOtHours;
-      const otStatus: "pending" | "approved" | "rejected" = ov.otStatus || (rawOtHours > 0 ? "pending" : "approved");
-
-      if (rawOtHours > 0 || ov.otStatus !== undefined) {
-        const estimatedOtPay = Math.round(hourlyRate * otApprovedHours * otMult);
-        list.push({
-          emp,
-          rawOtHours,
-          otApprovedHours,
-          otStatus,
-          dailyOtRecords: dailyOtRecords.sort((a, b) => b.date.localeCompare(a.date)),
-          hourlyRate: Math.round(hourlyRate),
-          estimatedOtPay,
-        });
-      }
     });
 
-    return list.sort((a, b) => a.emp.name.localeCompare(b.emp.name));
-  }, [employees, attendance, company, selectedMonth, monthlyOverrides]);
+    // Sort: newest date first, then by employee name
+    return list.sort((a, b) => {
+      const cmpDate = b.dateStr.localeCompare(a.dateStr);
+      if (cmpDate !== 0) return cmpDate;
+      return a.emp.name.localeCompare(b.emp.name);
+    });
+  }, [employees, attendance, company, selectedMonth, customHoursMap, getScheduledShiftForDate]);
 
-  // Filtered OT records
-  const filteredOtRecords = useMemo(() => {
-    return otRecords.filter((item) => {
+  // Filtered Date-wise OT Records
+  const filteredRecords = useMemo(() => {
+    return dateWiseOtRecords.filter((item) => {
       if (searchQuery.trim()) {
         const q = searchQuery.toLowerCase().trim();
         const mName = item.emp.name?.toLowerCase().includes(q);
         const mCode = item.emp.empCode?.toLowerCase().includes(q);
-        if (!mName && !mCode) return false;
+        const mDept = item.emp.department?.toLowerCase().includes(q);
+        const mDate = item.dateStr.includes(q);
+        if (!mName && !mCode && !mDept && !mDate) return false;
       }
       if (departmentFilter !== "all" && item.emp.department !== departmentFilter) return false;
-      if (statusFilter !== "all" && item.otStatus !== statusFilter) return false;
-      if (dateFilter) {
-        const hasDate = item.dailyOtRecords.some((d) => d.date === dateFilter && d.otHours > 0);
-        if (!hasDate) return false;
-      }
+      if (statusFilter !== "all" && item.status !== statusFilter) return false;
+      if (dateFilter && item.dateStr !== dateFilter) return false;
       return true;
     });
-  }, [otRecords, searchQuery, departmentFilter, statusFilter, dateFilter]);
+  }, [dateWiseOtRecords, searchQuery, departmentFilter, statusFilter, dateFilter]);
+
+  // KPI Summary Counts
+  const otCounts = useMemo(() => {
+    let pendingCount = 0;
+    let pendingHours = 0;
+    let approvedCount = 0;
+    let approvedHours = 0;
+    let totalLiability = 0;
+
+    dateWiseOtRecords.forEach((r) => {
+      if (r.status === "pending") {
+        pendingCount++;
+        pendingHours += r.rawOtHours;
+      } else if (r.status === "approved") {
+        approvedCount++;
+        approvedHours += r.otApprovedHours;
+      }
+      if (r.status !== "rejected") {
+        totalLiability += r.estimatedOtPay;
+      }
+    });
+
+    return {
+      totalLogs: dateWiseOtRecords.length,
+      pendingCount,
+      pendingHours: Math.round(pendingHours * 10) / 10,
+      approvedCount,
+      approvedHours: Math.round(approvedHours * 10) / 10,
+      totalLiability,
+    };
+  }, [dateWiseOtRecords]);
 
   // Rest Day Records Pending Count
   const pendingRestDayCount = useMemo(() => {
@@ -290,23 +335,6 @@ export const OtApprovalsHub: React.FC<OtApprovalsHubProps> = ({
       return (isSun || a.isRestDayWork) && a.restDayWorkStatus !== "approved" && a.restDayWorkStatus !== "rejected";
     }).length;
   }, [attendance]);
-
-  // OT KPI Summary Counts
-  const otCounts = useMemo(() => {
-    const pending = otRecords.filter((r) => r.otStatus === "pending");
-    const approved = otRecords.filter((r) => r.otStatus === "approved");
-    const pendingHours = pending.reduce((sum, r) => sum + r.rawOtHours, 0);
-    const approvedHours = approved.reduce((sum, r) => sum + r.otApprovedHours, 0);
-    const totalEstLiability = otRecords.reduce((sum, r) => sum + r.estimatedOtPay, 0);
-
-    return {
-      pendingStaff: pending.length,
-      pendingHours: Math.round(pendingHours * 10) / 10,
-      approvedStaff: approved.length,
-      approvedHours: Math.round(approvedHours * 10) / 10,
-      totalEstLiability,
-    };
-  }, [otRecords]);
 
   // Month Navigator Handlers
   const handlePrevMonth = () => {
@@ -326,88 +354,100 @@ export const OtApprovalsHub: React.FC<OtApprovalsHubProps> = ({
     setSelectedMonth(`${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`);
   };
 
-  // Month Display Name
   const monthDisplayName = useMemo(() => {
     const [y, m] = selectedMonth.split("-").map(Number);
     const d = new Date(y, m - 1, 1);
     return d.toLocaleDateString("en-US", { month: "long", year: "numeric" });
   }, [selectedMonth]);
 
-  // Handle Approve Single OT
-  const handleApproveOt = (empId: string, hours?: number) => {
-    const rec = otRecords.find((r) => r.emp.id === empId);
-    if (!rec) return;
-
-    const approvedHours = hours !== undefined ? hours : rec.rawOtHours;
-    const overrideKey = `${selectedMonth}_${empId}`;
-    const ov = monthlyOverrides[overrideKey] || {};
-
-    const updatedOv = {
-      ...ov,
-      otStatus: "approved" as const,
-      otApprovedHours: approvedHours,
-      otHours: approvedHours,
-      otApprovedAt: new Date().toISOString(),
-      otApprovedBy: currentUser?.name || user?.name || "Admin",
-    };
-
-    setMonthlyOverrides((prev) => ({ ...prev, [overrideKey]: updatedOv }));
+  // Sync total approved OT hours for an employee to payroll run
+  const syncPayrollForEmp = (empId: string, empCode?: string, empName?: string) => {
+    const monthApprovedSum = (attendance || [])
+      .filter((a) => (a.employeeId === empId || (empCode && a.empCode === empCode)) && a.date.startsWith(selectedMonth))
+      .reduce((sum, a) => {
+        if (a.otStatus === "approved") {
+          return sum + (a.otApprovedHours ?? a.otHours ?? 0);
+        }
+        return sum;
+      }, 0);
 
     addPayroll({
       id: `pay-${empId}-${selectedMonth}`,
       employeeId: empId,
-      empCode: rec.emp.empCode,
-      employeeName: rec.emp.name,
+      empCode: empCode,
+      employeeName: empName,
       month: monthDisplayName,
       daysWorked: 26,
-      otHours: approvedHours,
-      incentive: updatedOv.incentive || 0,
+      otHours: Math.round(monthApprovedSum * 10) / 10,
+      incentive: 0,
       shiftDays: 26,
       loan: 0,
       advance: 0,
       bonus: 0,
       computed: {} as any,
-      overrideData: updatedOv,
+      overrideData: { otApprovedHours: Math.round(monthApprovedSum * 10) / 10, otStatus: "approved" },
       createdAt: new Date().toISOString(),
     });
-
-    toast.success(`Approved ${approvedHours}h overtime for ${rec.emp.name}!`);
   };
 
-  // Handle Reject Single OT
-  const handleRejectOt = (empId: string) => {
-    const rec = otRecords.find((r) => r.emp.id === empId);
-    if (!rec) return;
+  // Handle Approve Date-Wise OT Record
+  const handleApproveDate = async (item: DateWiseOtRecord, defaultHrs?: number) => {
+    const customH = customHoursMap[item.id];
+    const hrs = customH !== undefined ? customH : defaultHrs !== undefined ? defaultHrs : item.rawOtHours;
+    await approveOtRecord(item.id, hrs, currentUser?.name || user?.name || "Admin");
+    syncPayrollForEmp(item.emp.id, item.emp.empCode, item.emp.name);
+    toast.success(`Approved ${hrs}h overtime for ${item.emp.name} on ${item.dateStr}`);
+  };
 
-    const overrideKey = `${selectedMonth}_${empId}`;
-    const ov = monthlyOverrides[overrideKey] || {};
+  // Handle Decline Date-Wise OT Record
+  const handleRejectDate = async (item: DateWiseOtRecord, reason?: string) => {
+    await rejectOtRecord(item.id, reason || "Declined by Admin", currentUser?.name || user?.name || "Admin");
+    syncPayrollForEmp(item.emp.id, item.emp.empCode, item.emp.name);
+    toast.info(`Declined overtime for ${item.emp.name} on ${item.dateStr}`);
+  };
 
-    const updatedOv = {
-      ...ov,
-      otStatus: "rejected" as const,
-      otApprovedHours: 0,
-      otHours: 0,
-      otApprovedAt: new Date().toISOString(),
-      otApprovedBy: currentUser?.name || user?.name || "Admin",
-    };
-
-    setMonthlyOverrides((prev) => ({ ...prev, [overrideKey]: updatedOv }));
-    toast.error(`Declined overtime for ${rec.emp.name}.`);
+  // Handle Reset Date-Wise OT Record to Pending
+  const handleResetDate = async (item: DateWiseOtRecord) => {
+    await resetOtRecord(item.id);
+    syncPayrollForEmp(item.emp.id, item.emp.empCode, item.emp.name);
+    toast.info(`Reset overtime status to Pending for ${item.emp.name} on ${item.dateStr}`);
   };
 
   // Bulk Actions
-  const handleApproveSelected = () => {
-    if (selectedEmpIds.length === 0) return;
-    selectedEmpIds.forEach((id) => handleApproveOt(id));
-    setSelectedEmpIds([]);
-    toast.success(`Approved overtime for ${selectedEmpIds.length} employees.`);
+  const handleApproveSelected = async () => {
+    if (selectedIds.length === 0) return;
+    const selectedRecords = dateWiseOtRecords.filter((r) => selectedIds.includes(r.id));
+    for (const r of selectedRecords) {
+      const customH = customHoursMap[r.id];
+      const hrs = customH !== undefined ? customH : r.rawOtHours;
+      await approveOtRecord(r.id, hrs, currentUser?.name || user?.name || "Admin");
+      syncPayrollForEmp(r.emp.id, r.emp.empCode, r.emp.name);
+    }
+    toast.success(`Approved overtime for ${selectedRecords.length} record(s)!`);
+    setSelectedIds([]);
   };
 
-  const handleDeclineSelected = () => {
-    if (selectedEmpIds.length === 0) return;
-    selectedEmpIds.forEach((id) => handleRejectOt(id));
-    setSelectedEmpIds([]);
-    toast.info(`Declined overtime for ${selectedEmpIds.length} employees.`);
+  const handleDeclineSelected = async () => {
+    if (selectedIds.length === 0) return;
+    const selectedRecords = dateWiseOtRecords.filter((r) => selectedIds.includes(r.id));
+    for (const r of selectedRecords) {
+      await rejectOtRecord(r.id, "Declined in Bulk by Admin", currentUser?.name || user?.name || "Admin");
+      syncPayrollForEmp(r.emp.id, r.emp.empCode, r.emp.name);
+    }
+    toast.info(`Declined overtime for ${selectedRecords.length} record(s).`);
+    setSelectedIds([]);
+  };
+
+  const handleApproveAllPending = async () => {
+    const pendingList = dateWiseOtRecords.filter((r) => r.status === "pending");
+    if (pendingList.length === 0) return;
+    for (const r of pendingList) {
+      const customH = customHoursMap[r.id];
+      const hrs = customH !== undefined ? customH : r.rawOtHours;
+      await approveOtRecord(r.id, hrs, currentUser?.name || user?.name || "Admin");
+      syncPayrollForEmp(r.emp.id, r.emp.empCode, r.emp.name);
+    }
+    toast.success(`Approved all ${pendingList.length} pending overtime record(s)!`);
   };
 
   return (
@@ -428,9 +468,9 @@ export const OtApprovalsHub: React.FC<OtApprovalsHubProps> = ({
           >
             <Clock className="w-3.5 h-3.5 text-primary" />
             <span>Overtime (OT) Approvals</span>
-            {otCounts.pendingStaff > 0 && (
+            {otCounts.pendingCount > 0 && (
               <Badge variant="secondary" className="text-[10px] px-1.5 py-0 bg-amber-500/20 text-amber-700 dark:text-amber-300 border border-amber-500/30 font-bold">
-                {otCounts.pendingStaff}
+                {otCounts.pendingCount}
               </Badge>
             )}
           </button>
@@ -446,7 +486,7 @@ export const OtApprovalsHub: React.FC<OtApprovalsHubProps> = ({
             )}
           >
             <CalendarCheck className="w-3.5 h-3.5 text-indigo-500" />
-            <span>Rest Day & Holiday Work</span>
+            <span>Rest Day &amp; Holiday Work</span>
             {pendingRestDayCount > 0 && (
               <Badge variant="secondary" className="text-[10px] px-1.5 py-0 bg-amber-500/20 text-amber-700 dark:text-amber-300 border border-amber-500/30 font-bold">
                 {pendingRestDayCount}
@@ -463,7 +503,7 @@ export const OtApprovalsHub: React.FC<OtApprovalsHubProps> = ({
                 variant="ghost"
                 size="icon"
                 onClick={handlePrevMonth}
-                className="h-7 w-7 rounded-lg text-muted-foreground hover:text-foreground"
+                className="h-7 w-7 rounded-lg text-muted-foreground hover:text-foreground cursor-pointer"
                 title="Previous Month"
               >
                 <ChevronLeft className="h-3.5 w-3.5" />
@@ -475,7 +515,7 @@ export const OtApprovalsHub: React.FC<OtApprovalsHubProps> = ({
                 variant="ghost"
                 size="icon"
                 onClick={handleNextMonth}
-                className="h-7 w-7 rounded-lg text-muted-foreground hover:text-foreground"
+                className="h-7 w-7 rounded-lg text-muted-foreground hover:text-foreground cursor-pointer"
                 title="Next Month"
               >
                 <ChevronRight className="h-3.5 w-3.5" />
@@ -486,7 +526,7 @@ export const OtApprovalsHub: React.FC<OtApprovalsHubProps> = ({
               variant="outline"
               size="sm"
               onClick={handleThisMonth}
-              className="h-8 px-2.5 text-xs font-semibold rounded-xl text-primary border-primary/30 hover:bg-primary/5"
+              className="h-8 px-2.5 text-xs font-semibold rounded-xl text-primary border-primary/30 hover:bg-primary/5 cursor-pointer"
             >
               This Month
             </Button>
@@ -494,33 +534,49 @@ export const OtApprovalsHub: React.FC<OtApprovalsHubProps> = ({
         )}
       </div>
 
-      {/* SUB-VIEW 1: OVERTIME (OT) APPROVALS */}
+      {/* SUB-VIEW 1: DATE-WISE OVERTIME (OT) APPROVALS */}
       {subTab === "overtime" && (
         <div className="space-y-4">
           {/* KPI Summary Cards */}
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
             {/* Pending Requests */}
-            <div className="flex items-center justify-between p-3.5 rounded-xl bg-card border border-amber-500/40 shadow-xs">
+            <div
+              onClick={() => setStatusFilter("pending")}
+              className={cn(
+                "flex items-center justify-between p-3.5 rounded-xl bg-card border shadow-xs cursor-pointer transition-all",
+                statusFilter === "pending"
+                  ? "border-amber-500 ring-1 ring-amber-500/20 bg-amber-500/10"
+                  : "border-amber-500/30 hover:border-amber-500/60"
+              )}
+            >
               <div className="space-y-0.5">
-                <span className="text-xs font-medium text-muted-foreground block">Pending Requests</span>
+                <span className="text-xs font-medium text-amber-700 dark:text-amber-400 block">Pending OT Dates</span>
                 <span className="text-lg font-bold text-amber-600 dark:text-amber-400">
-                  {otCounts.pendingStaff} <span className="text-xs font-normal text-muted-foreground">({otCounts.pendingHours}h)</span>
+                  {otCounts.pendingCount} <span className="text-xs font-normal text-muted-foreground">({otCounts.pendingHours}h)</span>
                 </span>
               </div>
-              <div className="h-8 w-8 rounded-lg bg-amber-500/10 flex items-center justify-center text-amber-600">
+              <div className="h-8 w-8 rounded-lg bg-amber-500/15 flex items-center justify-center text-amber-600">
                 <Clock className="h-4 w-4" />
               </div>
             </div>
 
             {/* Approved OT */}
-            <div className="flex items-center justify-between p-3.5 rounded-xl bg-card border border-emerald-500/40 shadow-xs">
+            <div
+              onClick={() => setStatusFilter("approved")}
+              className={cn(
+                "flex items-center justify-between p-3.5 rounded-xl bg-card border shadow-xs cursor-pointer transition-all",
+                statusFilter === "approved"
+                  ? "border-emerald-500 ring-1 ring-emerald-500/20 bg-emerald-500/10"
+                  : "border-emerald-500/30 hover:border-emerald-500/60"
+              )}
+            >
               <div className="space-y-0.5">
-                <span className="text-xs font-medium text-muted-foreground block">Approved Overtime</span>
+                <span className="text-xs font-medium text-emerald-700 dark:text-emerald-400 block">Approved OT Dates</span>
                 <span className="text-lg font-bold text-emerald-600 dark:text-emerald-400">
-                  {otCounts.approvedStaff} <span className="text-xs font-normal text-muted-foreground">({otCounts.approvedHours}h)</span>
+                  {otCounts.approvedCount} <span className="text-xs font-normal text-muted-foreground">({otCounts.approvedHours}h)</span>
                 </span>
               </div>
-              <div className="h-8 w-8 rounded-lg bg-emerald-500/10 flex items-center justify-center text-emerald-600">
+              <div className="h-8 w-8 rounded-lg bg-emerald-500/15 flex items-center justify-center text-emerald-600">
                 <Check className="h-4 w-4" />
               </div>
             </div>
@@ -530,7 +586,7 @@ export const OtApprovalsHub: React.FC<OtApprovalsHubProps> = ({
               <div className="space-y-0.5">
                 <span className="text-xs font-medium text-muted-foreground block">Estimated OT Pay</span>
                 <span className="text-lg font-bold text-primary">
-                  ₹{otCounts.totalEstLiability.toLocaleString("en-IN")}
+                  ₹{otCounts.totalLiability.toLocaleString("en-IN")}
                 </span>
               </div>
               <div className="h-8 w-8 rounded-lg bg-primary/10 flex items-center justify-center text-primary">
@@ -550,7 +606,7 @@ export const OtApprovalsHub: React.FC<OtApprovalsHubProps> = ({
                 variant="outline"
                 size="sm"
                 onClick={() => setIsOtSettingsOpen(true)}
-                className="h-8 text-xs rounded-xl gap-1.5 border-primary/30 text-primary hover:bg-primary/5 shadow-2xs"
+                className="h-8 text-xs rounded-xl gap-1.5 border-primary/30 text-primary hover:bg-primary/5 shadow-2xs cursor-pointer"
               >
                 <SlidersHorizontal className="h-3.5 w-3.5 text-primary" />
                 <span>Configure</span>
@@ -558,14 +614,14 @@ export const OtApprovalsHub: React.FC<OtApprovalsHubProps> = ({
             </div>
           </div>
 
-          {/* Filters Bar */}
-          <div className="p-3 rounded-2xl bg-card border border-border shadow-xs flex flex-col md:flex-row items-center justify-between gap-3">
+          {/* Filters & Action Bar */}
+          <div className="p-3.5 rounded-2xl bg-card border border-border shadow-xs flex flex-col md:flex-row items-center justify-between gap-3">
             <div className="flex flex-wrap items-center gap-2.5 w-full md:w-auto flex-1">
               {/* Search */}
               <div className="relative w-full sm:w-64">
                 <Search className={cn("absolute left-2.5 top-2.5 h-3.5 w-3.5 transition-colors", searchQuery.trim() ? "text-primary" : "text-muted-foreground")} />
                 <Input
-                  placeholder="Search staff name or ID..."
+                  placeholder="Search staff, emp code, date..."
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
                   className={cn(
@@ -614,7 +670,7 @@ export const OtApprovalsHub: React.FC<OtApprovalsHubProps> = ({
                 dateFilter ? "bg-primary/15 border-primary/50 text-primary font-semibold ring-1 ring-primary/25" : "bg-background border-border"
               )}>
                 <CalendarIcon className="h-3.5 w-3.5 text-primary shrink-0" />
-                <span className="text-[11px] font-semibold text-muted-foreground whitespace-nowrap">Date:</span>
+                <span className="text-[11px] font-semibold text-muted-foreground whitespace-nowrap">Filter Date:</span>
                 <input
                   type="date"
                   value={dateFilter}
@@ -647,55 +703,69 @@ export const OtApprovalsHub: React.FC<OtApprovalsHubProps> = ({
                         : "text-muted-foreground hover:text-foreground"
                     )}
                   >
-                    {st === "all" ? "All" : st === "rejected" ? "Declined" : st}
+                    {st === "all" ? `All (${dateWiseOtRecords.length})` : st === "rejected" ? "Declined" : `${st.charAt(0).toUpperCase() + st.slice(1)}`}
                   </button>
                 ))}
               </div>
             </div>
 
-            {/* Reset Filters */}
-            {(searchQuery.trim() || departmentFilter !== "all" || statusFilter !== "all" || dateFilter) && (
-              <button
-                type="button"
-                onClick={() => {
-                  setSearchQuery("");
-                  setDepartmentFilter("all");
-                  setStatusFilter("all");
-                  setDateFilter("");
-                }}
-                className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-destructive font-semibold px-2 py-1 rounded-lg hover:bg-destructive/10 transition-colors cursor-pointer"
-              >
-                <RotateCcw className="h-3 w-3" />
-                <span>Reset Filters</span>
-              </button>
-            )}
+            <div className="flex items-center gap-2">
+              {/* Reset Filters */}
+              {(searchQuery.trim() || departmentFilter !== "all" || statusFilter !== "all" || dateFilter) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSearchQuery("");
+                    setDepartmentFilter("all");
+                    setStatusFilter("all");
+                    setDateFilter("");
+                  }}
+                  className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-destructive font-semibold px-2 py-1 rounded-lg hover:bg-destructive/10 transition-colors cursor-pointer"
+                >
+                  <RotateCcw className="h-3 w-3" />
+                  <span>Reset Filters</span>
+                </button>
+              )}
+
+              {/* Approve All Pending button */}
+              {otCounts.pendingCount > 0 && selectedIds.length === 0 && (
+                <Button
+                  size="sm"
+                  onClick={handleApproveAllPending}
+                  className="h-8 px-3 text-xs rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-semibold gap-1.5 shadow-xs cursor-pointer"
+                >
+                  <CheckCheck className="h-3.5 w-3.5" />
+                  <span>Approve All Pending ({otCounts.pendingCount})</span>
+                </Button>
+              )}
+            </div>
           </div>
 
-          {/* Bulk Action Bar */}
-          {selectedEmpIds.length > 0 && (
+          {/* Bulk Action Bar (When selected) */}
+          {selectedIds.length > 0 && (
             <div className="flex flex-wrap items-center justify-between gap-3 p-3 bg-card border-2 border-primary/40 rounded-2xl shadow-xs animate-in fade-in">
               <div className="flex items-center gap-2.5">
                 <div className="h-6 w-6 rounded-full bg-primary text-primary-foreground text-xs font-bold flex items-center justify-center">
-                  {selectedEmpIds.length}
+                  {selectedIds.length}
                 </div>
                 <span className="text-xs font-bold text-foreground">
-                  {selectedEmpIds.length} employee{selectedEmpIds.length > 1 ? "s" : ""} selected for bulk action
+                  {selectedIds.length} OT date record{selectedIds.length > 1 ? "s" : ""} selected for bulk action
                 </span>
               </div>
               <div className="flex items-center gap-2">
                 <Button
                   size="sm"
                   onClick={handleApproveSelected}
-                  className="h-8 px-3 text-xs rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-semibold gap-1.5 shadow-xs"
+                  className="h-8 px-3 text-xs rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-semibold gap-1.5 shadow-xs cursor-pointer"
                 >
                   <Check className="h-3.5 w-3.5" />
-                  <span>Approve Selected</span>
+                  <span>Approve Selected ({selectedIds.length})</span>
                 </Button>
                 <Button
                   size="sm"
                   onClick={handleDeclineSelected}
                   variant="outline"
-                  className="h-8 px-3 text-xs rounded-xl border-rose-300 text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/30 font-semibold gap-1.5"
+                  className="h-8 px-3 text-xs rounded-xl border-rose-300 text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/30 font-semibold gap-1.5 cursor-pointer"
                 >
                   <X className="h-3.5 w-3.5" />
                   <span>Decline Selected</span>
@@ -703,58 +773,58 @@ export const OtApprovalsHub: React.FC<OtApprovalsHubProps> = ({
                 <Button
                   size="sm"
                   variant="ghost"
-                  onClick={() => setSelectedEmpIds([])}
-                  className="h-8 px-2.5 text-xs text-muted-foreground hover:text-foreground rounded-xl"
+                  onClick={() => setSelectedIds([])}
+                  className="h-8 px-2.5 text-xs text-muted-foreground hover:text-foreground rounded-xl cursor-pointer"
                 >
-                  Clear
+                  Clear Selection
                 </Button>
               </div>
             </div>
           )}
 
-          {/* Overtime Requests Table */}
+          {/* Redesigned Date-Wise Overtime Approval Table */}
           <div className="rounded-2xl border border-border/80 bg-card overflow-hidden shadow-xs">
             <div className="overflow-x-auto">
               <table className="w-full text-left text-xs border-collapse">
-                <thead className="bg-muted/40 text-muted-foreground font-semibold text-xs border-b border-border/80">
+                <thead className="bg-muted/40 text-muted-foreground font-semibold text-[11px] uppercase tracking-wider border-b border-border/80">
                   <tr>
-                    <th className="w-12 px-4 py-3.5 text-center">
+                    <th className="w-10 px-3.5 py-3.5 text-center">
                       <Checkbox
                         checked={
-                          filteredOtRecords.length > 0 &&
-                          filteredOtRecords.every((r) => selectedEmpIds.includes(r.emp.id))
+                          filteredRecords.length > 0 &&
+                          filteredRecords.every((r) => selectedIds.includes(r.id))
                             ? true
-                            : filteredOtRecords.some((r) => selectedEmpIds.includes(r.emp.id))
+                            : filteredRecords.some((r) => selectedIds.includes(r.id))
                             ? "indeterminate"
                             : false
                         }
                         onCheckedChange={(checked) => {
                           if (checked) {
-                            setSelectedEmpIds(filteredOtRecords.map((r) => r.emp.id));
+                            setSelectedIds(filteredRecords.map((r) => r.id));
                           } else {
-                            setSelectedEmpIds([]);
+                            setSelectedIds([]);
                           }
                         }}
-                        className="rounded-md"
+                        className="rounded-md cursor-pointer"
                       />
                     </th>
-                    <th className="px-4 py-3.5">Employee</th>
-                    <th className="px-4 py-3.5">Department</th>
-                    <th className="px-4 py-3.5">Base & Hourly Rate</th>
-                    <th className="px-4 py-3.5">Logged OT</th>
-                    <th className="px-4 py-3.5">Approved OT</th>
-                    <th className="px-4 py-3.5">Estimated OT Pay</th>
-                    <th className="px-4 py-3.5">Status</th>
-                    <th className="w-24 px-4 py-3.5 text-right">Actions</th>
+                    <th className="px-3.5 py-3.5">OT Date &amp; Day</th>
+                    <th className="px-3.5 py-3.5">Employee</th>
+                    <th className="px-3.5 py-3.5">Shift &amp; Actual Punch</th>
+                    <th className="px-3.5 py-3.5">Worked &amp; Overtime</th>
+                    <th className="px-3.5 py-3.5 text-center">Approved OT Hours</th>
+                    <th className="px-3.5 py-3.5">Est. OT Pay</th>
+                    <th className="px-3.5 py-3.5">Status</th>
+                    <th className="px-3.5 py-3.5 text-right">Approval Actions</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-border/50">
-                  {filteredOtRecords.length === 0 ? (
+                <tbody className="divide-y divide-border/60">
+                  {filteredRecords.length === 0 ? (
                     <tr>
                       <td colSpan={9} className="text-center py-16 text-muted-foreground">
                         <div className="flex flex-col items-center justify-center gap-2">
                           <Clock className="h-8 w-8 text-muted-foreground/40 stroke-1" />
-                          <p className="font-semibold text-sm">No overtime requests found</p>
+                          <p className="font-semibold text-sm text-foreground">No overtime records found</p>
                           <p className="text-xs text-muted-foreground max-w-sm">
                             {dateFilter
                               ? `No overtime logged on ${dateFilter}. Try clearing the date filter.`
@@ -764,187 +834,347 @@ export const OtApprovalsHub: React.FC<OtApprovalsHubProps> = ({
                       </td>
                     </tr>
                   ) : (
-                    filteredOtRecords.map((item) => (
-                      <tr key={item.emp.id} className="hover:bg-muted/30 transition-colors">
-                        <td className="px-4 py-3 text-center">
-                          <Checkbox
-                            checked={selectedEmpIds.includes(item.emp.id)}
-                            onCheckedChange={(checked) => {
-                              setSelectedEmpIds((prev) =>
-                                checked ? [...prev, item.emp.id] : prev.filter((id) => id !== item.emp.id)
-                              );
-                            }}
-                            className="rounded-md"
-                          />
-                        </td>
-                        <td className="px-4 py-3">
-                          <div className="flex items-center gap-2.5">
-                            <div className="h-7 w-7 rounded-full bg-primary/10 text-primary font-bold text-xs flex items-center justify-center shrink-0">
-                              {item.emp.name?.slice(0, 2).toUpperCase() || "EM"}
-                            </div>
-                            <div>
-                              <span className="font-bold text-foreground block">{item.emp.name}</span>
-                              <span className="text-[11px] text-muted-foreground font-mono">{item.emp.empCode}</span>
-                            </div>
-                          </div>
-                        </td>
-                        <td className="px-4 py-3 text-muted-foreground">
-                          {item.emp.department || "General"}
-                        </td>
-                        <td className="px-4 py-3">
-                          <span className="font-semibold text-foreground">₹{item.hourlyRate}/hr</span>
-                          <span className="text-[10px] text-muted-foreground block">
-                            ₹{(item.emp.fixedSalary ?? item.emp.basic ?? item.emp.salary ?? 0).toLocaleString("en-IN")}/mo
-                          </span>
-                        </td>
-                        <td className="px-4 py-3">
-                          <span className="inline-flex items-center gap-1 font-bold text-foreground bg-muted/60 px-2 py-0.5 rounded-md text-xs">
-                            <Clock className="h-3 w-3 text-primary" />
-                            {item.rawOtHours} hrs
-                          </span>
-                        </td>
-                        <td className="px-4 py-3">
-                          <div className="flex items-center gap-1.5">
-                            <Input
-                              type="number"
-                              min={0}
-                              max={100}
-                              step={0.5}
-                              value={item.otApprovedHours}
-                              onChange={(e) => {
-                                const val = parseFloat(e.target.value) || 0;
-                                handleApproveOt(item.emp.id, val);
-                              }}
-                              className="h-7 w-16 text-xs text-center font-bold rounded-lg"
-                            />
-                            <span className="text-[11px] text-muted-foreground">hrs</span>
-                          </div>
-                        </td>
-                        <td className="px-4 py-3">
-                          <span className="font-bold text-emerald-600 dark:text-emerald-400">
-                            ₹{item.estimatedOtPay.toLocaleString("en-IN")}
-                          </span>
-                        </td>
-                        <td className="px-4 py-3">
-                          {item.otStatus === "approved" ? (
-                            <Badge className="bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/30 gap-1 text-[11px] font-semibold">
-                              <Check className="h-3 w-3" />
-                              Approved
-                            </Badge>
-                          ) : item.otStatus === "rejected" ? (
-                            <Badge className="bg-rose-500/15 text-rose-700 dark:text-rose-300 border-rose-500/30 gap-1 text-[11px] font-semibold">
-                              <X className="h-3 w-3" />
-                              Declined
-                            </Badge>
-                          ) : (
-                            <Badge className="bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/30 gap-1 text-[11px] font-semibold">
-                              <Clock className="h-3 w-3" />
-                              Pending
-                            </Badge>
+                    filteredRecords.map((item) => {
+                      const isSelected = selectedIds.includes(item.id);
+                      const currentInputHours =
+                        customHoursMap[item.id] !== undefined
+                          ? customHoursMap[item.id]
+                          : item.otApprovedHours;
+
+                      const formattedDate = new Date(item.dateStr + "T12:00:00Z").toLocaleDateString("en-US", {
+                        day: "numeric",
+                        month: "short",
+                        year: "numeric",
+                      });
+
+                      const initials = (item.emp.name || "E")
+                        .split(" ")
+                        .map((n) => n[0])
+                        .slice(0, 2)
+                        .join("")
+                        .toUpperCase();
+
+                      return (
+                        <tr
+                          key={item.id}
+                          className={cn(
+                            "hover:bg-muted/30 transition-colors",
+                            isSelected && "bg-primary/5"
                           )}
-                        </td>
-                        <td className="px-4 py-3 text-right">
-                          <div className="flex items-center justify-end gap-1">
-                            {/* Inspect Daily Punches */}
-                            <Button
-                              variant="ghost"
-                              size="icon"
-                              onClick={() => setBreakdownTarget(item)}
-                              className="h-7 w-7 text-muted-foreground hover:text-foreground rounded-lg"
-                              title="View Daily Punches Breakdown"
-                            >
-                              <Eye className="h-3.5 w-3.5" />
-                            </Button>
+                        >
+                          {/* Checkbox */}
+                          <td className="px-3.5 py-3.5 text-center">
+                            <Checkbox
+                              checked={isSelected}
+                              onCheckedChange={(checked) => {
+                                setSelectedIds((prev) =>
+                                  checked ? [...prev, item.id] : prev.filter((id) => id !== item.id)
+                                );
+                              }}
+                              className="rounded-md cursor-pointer"
+                            />
+                          </td>
 
-                            {/* Approve */}
-                            <Button
-                              variant="ghost"
-                              size="icon"
-                              onClick={() => handleApproveOt(item.emp.id)}
-                              className="h-7 w-7 text-emerald-600 hover:text-emerald-700 hover:bg-emerald-500/10 rounded-lg"
-                              title="Approve Overtime"
-                            >
-                              <Check className="h-3.5 w-3.5" />
-                            </Button>
+                          {/* OT Date & Day */}
+                          <td className="px-3.5 py-3.5">
+                            <div className="flex items-center gap-2">
+                              <div className="h-8 w-8 rounded-xl bg-primary/10 text-primary flex flex-col items-center justify-center shrink-0 border border-primary/20">
+                                <span className="text-[10px] font-bold leading-none uppercase">
+                                  {item.dayOfWeek}
+                                </span>
+                              </div>
+                              <div>
+                                <div className="font-bold text-foreground text-xs">
+                                  {formattedDate}
+                                </div>
+                                <div className="text-[10px] text-muted-foreground font-mono">
+                                  {item.dateStr}
+                                  {item.isRestDayWork && (
+                                    <span className="text-indigo-600 dark:text-indigo-400 font-semibold ml-1">
+                                      • Rest Day
+                                    </span>
+                                  )}
+                                </div>
+                              </div>
+                            </div>
+                          </td>
 
-                            {/* Decline */}
-                            <Button
-                              variant="ghost"
-                              size="icon"
-                              onClick={() => handleRejectOt(item.emp.id)}
-                              className="h-7 w-7 text-rose-600 hover:text-rose-700 hover:bg-rose-500/10 rounded-lg"
-                              title="Decline Overtime"
-                            >
-                              <X className="h-3.5 w-3.5" />
-                            </Button>
-                          </div>
-                        </td>
-                      </tr>
-                    ))
+                          {/* Employee */}
+                          <td className="px-3.5 py-3.5">
+                            <div className="flex items-center gap-2.5">
+                              <div className="h-8 w-8 rounded-full bg-primary/10 text-primary font-bold text-xs flex items-center justify-center shrink-0 ring-1 ring-primary/20">
+                                {initials}
+                              </div>
+                              <div>
+                                <div className="font-bold text-foreground flex items-center gap-1.5">
+                                  <span>{item.emp.name}</span>
+                                  {item.emp.employmentType && (
+                                    <EmploymentTypeBadge type={item.emp.employmentType} />
+                                  )}
+                                </div>
+                                <div className="text-[11px] text-muted-foreground flex items-center gap-1.5 mt-0.5">
+                                  <span className="font-mono bg-muted/60 px-1 py-0.2 rounded text-[10px]">
+                                    {item.emp.empCode}
+                                  </span>
+                                  <span>•</span>
+                                  <span>{item.emp.department || "General"}</span>
+                                </div>
+                              </div>
+                            </div>
+                          </td>
+
+                          {/* Shift & Actual Punch */}
+                          <td className="px-3.5 py-3.5">
+                            <div className="space-y-1">
+                              <div className="flex items-center gap-1.5">
+                                <Badge variant="outline" className="text-[10px] font-medium py-0 px-1.5">
+                                  {item.shiftName}
+                                </Badge>
+                                <span className="text-[10px] text-muted-foreground font-mono">
+                                  ({item.shiftTimings})
+                                </span>
+                              </div>
+                              <div className="flex items-center gap-1.5 text-xs font-mono font-medium text-foreground">
+                                <span className={item.checkIn !== "—" ? "text-emerald-700 dark:text-emerald-400 font-semibold" : "text-muted-foreground"}>
+                                  {item.checkIn}
+                                </span>
+                                <ArrowRight className="h-3 w-3 text-muted-foreground" />
+                                <span className={item.checkOut !== "—" ? "text-indigo-700 dark:text-indigo-400 font-semibold" : "text-muted-foreground"}>
+                                  {item.checkOut}
+                                </span>
+                              </div>
+                            </div>
+                          </td>
+
+                          {/* Worked & Overtime */}
+                          <td className="px-3.5 py-3.5">
+                            <div className="space-y-1">
+                              <div className="text-[11px] text-muted-foreground">
+                                Total: <strong className="text-foreground">{item.workedHours} hrs</strong>
+                              </div>
+                              <div>
+                                <span className="inline-flex items-center gap-1 font-bold text-amber-700 dark:text-amber-300 bg-amber-500/15 border border-amber-500/30 px-2 py-0.5 rounded-md text-xs">
+                                  <Clock className="h-3 w-3 text-amber-600 dark:text-amber-400" />
+                                  <span>+{item.rawOtHours}h OT</span>
+                                </span>
+                              </div>
+                            </div>
+                          </td>
+
+                          {/* Approved OT Hours Input */}
+                          <td className="px-3.5 py-3.5 text-center">
+                            <div className="inline-flex items-center gap-1 bg-background border border-border p-1 rounded-xl shadow-2xs">
+                              <Input
+                                type="number"
+                                min={0}
+                                max={24}
+                                step={0.5}
+                                value={currentInputHours}
+                                onChange={(e) => {
+                                  const val = parseFloat(e.target.value) || 0;
+                                  setCustomHoursMap((prev) => ({ ...prev, [item.id]: val }));
+                                }}
+                                className="h-7 w-16 text-center font-bold text-xs p-1 rounded-lg border-0 bg-transparent focus-visible:ring-1"
+                              />
+                              <span className="text-[10px] font-semibold text-muted-foreground pr-1">
+                                hrs
+                              </span>
+                            </div>
+                          </td>
+
+                          {/* Estimated OT Pay */}
+                          <td className="px-3.5 py-3.5">
+                            <div>
+                              <div className="font-bold text-emerald-600 dark:text-emerald-400 text-xs flex items-center">
+                                <span>₹{item.estimatedOtPay.toLocaleString("en-IN")}</span>
+                              </div>
+                              <div className="text-[10px] text-muted-foreground">
+                                ₹{item.hourlyRate}/h × {company.otMultiplier ?? 2}×
+                              </div>
+                            </div>
+                          </td>
+
+                          {/* Status */}
+                          <td className="px-3.5 py-3.5">
+                            {item.status === "approved" ? (
+                              <Badge className="bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/30 gap-1 text-[11px] font-semibold">
+                                <Check className="h-3 w-3" />
+                                Approved
+                              </Badge>
+                            ) : item.status === "rejected" ? (
+                              <Badge className="bg-rose-500/15 text-rose-700 dark:text-rose-300 border-rose-500/30 gap-1 text-[11px] font-semibold">
+                                <X className="h-3 w-3" />
+                                Declined
+                              </Badge>
+                            ) : (
+                              <Badge className="bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/30 gap-1 text-[11px] font-semibold">
+                                <Clock className="h-3 w-3" />
+                                Pending
+                              </Badge>
+                            )}
+                          </td>
+
+                          {/* Actions */}
+                          <td className="px-3.5 py-3.5 text-right">
+                            <div className="flex items-center justify-end gap-1.5">
+                              {/* Inspect details button */}
+                              <Button
+                                variant="ghost"
+                                size="sm"
+                                onClick={() => setInspectTarget(item)}
+                                className="h-7 w-7 p-0 text-muted-foreground hover:text-foreground rounded-lg cursor-pointer"
+                                title="Inspect Punch & Biometrics"
+                              >
+                                <Eye className="h-3.5 w-3.5" />
+                              </Button>
+
+                              {/* Approve Button */}
+                              {item.status !== "approved" && (
+                                <Button
+                                  size="sm"
+                                  onClick={() => handleApproveDate(item)}
+                                  className="h-7 px-2 text-xs rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-semibold gap-1 shadow-2xs cursor-pointer"
+                                  title="Approve Overtime for this date"
+                                >
+                                  <Check className="h-3 w-3" />
+                                  <span>Approve</span>
+                                </Button>
+                              )}
+
+                              {/* Decline Button */}
+                              {item.status !== "rejected" && (
+                                <Button
+                                  size="sm"
+                                  variant="outline"
+                                  onClick={() => handleRejectDate(item)}
+                                  className="h-7 px-2 text-xs rounded-lg border-rose-400/50 text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/30 font-semibold gap-1 cursor-pointer"
+                                  title="Decline Overtime for this date"
+                                >
+                                  <X className="h-3 w-3" />
+                                  <span>Decline</span>
+                                </Button>
+                              )}
+
+                              {/* Reset Button */}
+                              {item.status !== "pending" && (
+                                <Button
+                                  size="sm"
+                                  variant="ghost"
+                                  onClick={() => handleResetDate(item)}
+                                  className="h-7 w-7 p-0 text-muted-foreground hover:text-foreground rounded-lg cursor-pointer"
+                                  title="Reset to Pending"
+                                >
+                                  <RotateCcw className="h-3 w-3" />
+                                </Button>
+                              )}
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })
                   )}
                 </tbody>
               </table>
             </div>
           </div>
 
-          {/* Daily Punches Breakdown Modal */}
-          <Dialog open={Boolean(breakdownTarget)} onOpenChange={(open) => !open && setBreakdownTarget(null)}>
-            <DialogContent className="max-w-2xl rounded-2xl">
+          {/* Punch Details Modal */}
+          <Dialog open={Boolean(inspectTarget)} onOpenChange={(open) => !open && setInspectTarget(null)}>
+            <DialogContent className="max-w-lg rounded-2xl">
               <DialogHeader>
                 <DialogTitle className="flex items-center gap-2 text-base">
                   <Clock className="h-5 w-5 text-primary" />
-                  <span>Daily Overtime Punch Breakdown</span>
+                  <span>Overtime Punch Details</span>
                 </DialogTitle>
                 <DialogDescription className="text-xs">
-                  {breakdownTarget?.emp.name} ({breakdownTarget?.emp.empCode}) · {monthDisplayName}
+                  {inspectTarget?.emp.name} ({inspectTarget?.emp.empCode}) • {inspectTarget?.dateStr}
                 </DialogDescription>
               </DialogHeader>
 
-              <div className="space-y-3">
-                <div className="grid grid-cols-3 gap-2 p-3 rounded-xl bg-muted/40 border border-border text-xs">
-                  <div>
-                    <span className="text-muted-foreground block text-[11px]">Total Logged OT</span>
-                    <strong className="text-foreground text-sm">{breakdownTarget?.rawOtHours} hrs</strong>
+              {inspectTarget && (
+                <div className="space-y-3.5 text-xs">
+                  <div className="grid grid-cols-2 gap-2 p-3 rounded-xl bg-muted/40 border border-border">
+                    <div>
+                      <span className="text-muted-foreground block text-[11px]">Scheduled Shift</span>
+                      <strong className="text-foreground text-xs">{inspectTarget.shiftName} ({inspectTarget.shiftTimings})</strong>
+                    </div>
+                    <div>
+                      <span className="text-muted-foreground block text-[11px]">Worked / Logged OT</span>
+                      <strong className="text-foreground text-xs">{inspectTarget.workedHours} hrs (OT: +{inspectTarget.rawOtHours} hrs)</strong>
+                    </div>
                   </div>
-                  <div>
-                    <span className="text-muted-foreground block text-[11px]">Approved OT</span>
-                    <strong className="text-foreground text-sm">{breakdownTarget?.otApprovedHours} hrs</strong>
-                  </div>
-                  <div>
-                    <span className="text-muted-foreground block text-[11px]">Current Status</span>
-                    <strong className="text-foreground text-sm capitalize">{breakdownTarget?.otStatus}</strong>
-                  </div>
-                </div>
 
-                <div className="rounded-xl border border-border overflow-hidden max-h-72 overflow-y-auto">
-                  <table className="w-full text-xs text-left">
-                    <thead className="bg-muted/50 text-muted-foreground font-semibold border-b border-border sticky top-0">
-                      <tr>
-                        <th className="px-3 py-2">Date</th>
-                        <th className="px-3 py-2">In Time</th>
-                        <th className="px-3 py-2">Out Time</th>
-                        <th className="px-3 py-2">Worked Hours</th>
-                        <th className="px-3 py-2">OT Hours</th>
-                        <th className="px-3 py-2">Status</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-border/60">
-                      {breakdownTarget?.dailyOtRecords.map((d) => (
-                        <tr key={d.date} className="hover:bg-muted/20">
-                          <td className="px-3 py-2 font-mono font-medium">{d.date}</td>
-                          <td className="px-3 py-2 text-muted-foreground">{d.checkIn}</td>
-                          <td className="px-3 py-2 text-muted-foreground">{d.checkOut}</td>
-                          <td className="px-3 py-2 font-semibold">{d.workedHours}h</td>
-                          <td className="px-3 py-2 font-bold text-primary">{d.otHours > 0 ? `+${d.otHours}h` : "—"}</td>
-                          <td className="px-3 py-2 text-muted-foreground">{d.status}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
+                  <div className="grid grid-cols-2 gap-3">
+                    <div className="p-3 rounded-xl border border-border bg-card space-y-1">
+                      <span className="text-[11px] font-semibold text-emerald-600 block">Check-In Punch</span>
+                      <div className="text-sm font-mono font-bold text-foreground">{inspectTarget.checkIn}</div>
+                      {inspectTarget.rec.checkInPhoto && (
+                        <div className="mt-2">
+                          <img
+                            src={inspectTarget.rec.checkInPhoto}
+                            alt="Check-in Face"
+                            className="h-24 w-full object-cover rounded-lg border border-border"
+                          />
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="p-3 rounded-xl border border-border bg-card space-y-1">
+                      <span className="text-[11px] font-semibold text-indigo-600 block">Check-Out Punch</span>
+                      <div className="text-sm font-mono font-bold text-foreground">{inspectTarget.checkOut}</div>
+                      {inspectTarget.rec.checkOutPhoto && (
+                        <div className="mt-2">
+                          <img
+                            src={inspectTarget.rec.checkOutPhoto}
+                            alt="Check-out Face"
+                            className="h-24 w-full object-cover rounded-lg border border-border"
+                          />
+                        </div>
+                      )}
+                    </div>
+                  </div>
+
+                  {inspectTarget.rec.similarity !== undefined && (
+                    <div className="flex items-center justify-between p-2.5 rounded-xl bg-primary/5 border border-primary/20 text-xs">
+                      <div className="flex items-center gap-1.5 text-primary font-medium">
+                        <ScanFace className="h-4 w-4" />
+                        <span>Biometric Face Match Similarity</span>
+                      </div>
+                      <span className="font-bold text-primary">{inspectTarget.rec.similarity}%</span>
+                    </div>
+                  )}
+
+                  <div className="flex items-center justify-between p-3 rounded-xl bg-card border border-border">
+                    <div>
+                      <span className="text-muted-foreground text-[11px] block">Overtime Pay Calculation</span>
+                      <span className="font-bold text-sm text-foreground">
+                        {inspectTarget.otApprovedHours} hrs × ₹{inspectTarget.hourlyRate}/h × {company.otMultiplier ?? 2}× ={" "}
+                        <span className="text-emerald-600">₹{inspectTarget.estimatedOtPay.toLocaleString("en-IN")}</span>
+                      </span>
+                    </div>
+                    <Badge
+                      className={cn(
+                        inspectTarget.status === "approved"
+                          ? "bg-emerald-500/15 text-emerald-700 border-emerald-500/30"
+                          : inspectTarget.status === "rejected"
+                          ? "bg-rose-500/15 text-rose-700 border-rose-500/30"
+                          : "bg-amber-500/15 text-amber-700 border-amber-500/30"
+                      )}
+                    >
+                      {inspectTarget.status.toUpperCase()}
+                    </Badge>
+                  </div>
                 </div>
-              </div>
+              )}
+
+              <DialogFooter>
+                <Button variant="outline" onClick={() => setInspectTarget(null)}>
+                  Close
+                </Button>
+              </DialogFooter>
             </DialogContent>
           </Dialog>
+
           {/* OT Multiplier Settings Dialog */}
           <Dialog open={isOtSettingsOpen} onOpenChange={setIsOtSettingsOpen}>
             <DialogContent className="max-w-md">
