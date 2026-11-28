@@ -730,6 +730,12 @@ function AttendancePage() {
 
       if (rosterItem) {
         if (rosterItem.shiftId === "off") {
+          const baseShift = shifts.find((s) => s.id === emp.shiftId) || shifts[0];
+          const dayOfWeek = new Date(dateStr).getDay();
+          // If auto-marked as Weekly Off on Saturday, but the shift specifies Saturday as working day, treat as working day
+          if (dayOfWeek === 6 && baseShift?.isSaturdayWorking !== false && (!rosterItem.shiftName || rosterItem.shiftName === "Weekly Off")) {
+            return { shift: baseShift, isWeeklyOff: false, isHoliday: false };
+          }
           return { shift: { name: "Weekly Off", start: "-", end: "-" }, isWeeklyOff: true, isHoliday: false };
         }
         const matched = shifts.find((s) => s.id === rosterItem.shiftId);

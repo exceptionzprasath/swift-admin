@@ -541,9 +541,14 @@ export function ShiftRosterPage({ isEmbedded = false }: { isEmbedded?: boolean }
       while (curr <= end) {
         const dateStr = curr.toISOString().slice(0, 10);
         const dayOfWeek = curr.getDay(); // 0 is Sunday, 6 is Saturday
-        const isWeekend = dayOfWeek === 0 || dayOfWeek === 6;
+        const isSunday = dayOfWeek === 0;
+        const isSaturday = dayOfWeek === 6;
+        const isSatWorking = selectedShift?.isSaturdayWorking !== false;
+        const isSunWorking = Boolean(selectedShift?.isSundayWorking);
 
-        const appliedShiftId = skipWeekends && isWeekend ? "off" : shiftId;
+        // Only skip weekend days that are configured as off for the shift
+        const isOffDay = (isSunday && !isSunWorking) || (isSaturday && !isSatWorking);
+        const appliedShiftId = skipWeekends && isOffDay ? "off" : shiftId;
 
         assignmentsToSave.push({
           id: `${emp.id}_${dateStr}`,
@@ -870,11 +875,18 @@ export function ShiftRosterPage({ isEmbedded = false }: { isEmbedded?: boolean }
                             const dayStr = String(day).padStart(2, "0");
                             const monthStr = String(month + 1).padStart(2, "0");
                             const dateStr = `${year}-${monthStr}-${dayStr}`;
+                            const dateObj = new Date(year, month, day);
+                            const isSaturday = dateObj.getDay() === 6;
                             const assignment = rosterMap.get(`${emp.id}_${dateStr}`);
+                            const baseShift = shifts.find((s) => s.id === (emp.shiftId || "gen")) || shifts[0];
 
-                            const effectiveShiftId = assignment ? assignment.shiftId : emp.shiftId || "gen";
+                            let effectiveShiftId = assignment ? assignment.shiftId : baseShift?.id || "gen";
+                            // If auto-marked as Weekly Off on Saturday, but the shift specifies Saturday as working day, treat as working shift
+                            if (isSaturday && baseShift?.isSaturdayWorking !== false && effectiveShiftId === "off" && (!assignment?.shiftName || assignment.shiftName === "Weekly Off")) {
+                              effectiveShiftId = baseShift?.id || "gen";
+                            }
                             const isOff = effectiveShiftId === "off";
-                            const shiftObj = shifts.find((s) => s.id === effectiveShiftId);
+                            const shiftObj = shifts.find((s) => s.id === effectiveShiftId) || baseShift;
                             const c = getColorConfig(shiftObj?.color);
 
                             return (
@@ -966,11 +978,17 @@ export function ShiftRosterPage({ isEmbedded = false }: { isEmbedded?: boolean }
                         const dayStr = String(day).padStart(2, "0");
                         const monthStr = String(month + 1).padStart(2, "0");
                         const dateStr = `${year}-${monthStr}-${dayStr}`;
+                        const dateObj = new Date(year, month, day);
+                        const isSaturday = dateObj.getDay() === 6;
                         const assignment = rosterMap.get(`${targetEmp.id}_${dateStr}`);
+                        const baseShift = shifts.find((s) => s.id === (targetEmp.shiftId || "gen")) || shifts[0];
 
-                        const effectiveShiftId = assignment ? assignment.shiftId : targetEmp.shiftId || "gen";
+                        let effectiveShiftId = assignment ? assignment.shiftId : baseShift?.id || "gen";
+                        if (isSaturday && baseShift?.isSaturdayWorking !== false && effectiveShiftId === "off" && (!assignment?.shiftName || assignment.shiftName === "Weekly Off")) {
+                          effectiveShiftId = baseShift?.id || "gen";
+                        }
                         const isOff = effectiveShiftId === "off";
-                        const shiftObj = shifts.find((s) => s.id === effectiveShiftId);
+                        const shiftObj = shifts.find((s) => s.id === effectiveShiftId) || baseShift;
                         const c = getColorConfig(shiftObj?.color);
                         const IconComponent = shiftObj ? getShiftIcon(shiftObj.start) : Clock;
 
