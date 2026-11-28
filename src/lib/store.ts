@@ -611,6 +611,8 @@ export type Company = {
   minimumWageMonthly?: number;
   /** Whether to include and credit weekly offs from Swift Roster into attendance and salary computation */
   includeWeekOff?: boolean;
+  /** Whether to include and calculate Sundays into monthly paid days and salary calculation */
+  includeSundaySalary?: boolean;
   /** Custom company designations configured for this tenant */
   designations?: string[];
   /** Custom company departments configured for this tenant */

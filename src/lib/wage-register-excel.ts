@@ -213,9 +213,11 @@ export function downloadWageRegisterExcel({
     const weekOffEnabled = ov.weekOffEnabled !== undefined ? ov.weekOffEnabled : company.includeWeekOff !== false;
     const weekOffDays = ov.weekOffDays !== undefined ? ov.weekOffDays : rosterWeekOffDays;
 
-    // Calculate Paid Days (prorated on present days, consistent with monthly register)
+    // Calculate Paid Days (prorated on present days, with Sunday salary option when enabled)
+    const includeSundaySalary = ov.includeSundaySalary !== undefined ? ov.includeSundaySalary : Boolean(company.includeSundaySalary);
+    const sundayDaysCredit = (includeSundaySalary && (workedDays > 0 || daysLeave > 0)) ? (ov.sundayDays !== undefined ? ov.sundayDays : sundaysInMonth) : 0;
     const basePresentDays = workedDays + daysLeave;
-    const calculatedPaidDays = ov.daysWorked !== undefined ? ov.daysWorked : basePresentDays;
+    const calculatedPaidDays = ov.daysWorked !== undefined ? (ov.daysWorked + (ov.daysWorkedCustom ? 0 : sundayDaysCredit)) : (basePresentDays + sundayDaysCredit);
 
     const absentDays = Math.max(0, workingDaysBase - calculatedPaidDays);
     const ncpDays = absentDays;

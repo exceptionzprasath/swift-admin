@@ -16,6 +16,8 @@ export interface PayslipTemplateViewProps {
   rawPresentDays?: number;
   weekOffDays?: number;
   weekOffEnabled?: boolean;
+  includeSundaySalary?: boolean;
+  sundayDays?: number;
   leaveDays?: number;
   holidayDays?: number;
   sundayWorkDays?: number;
@@ -41,6 +43,8 @@ export const PayslipTemplateView: React.FC<PayslipTemplateViewProps> = ({
   rawPresentDays,
   weekOffDays = 4,
   weekOffEnabled = true,
+  includeSundaySalary = false,
+  sundayDays = 4,
   leaveDays = 0,
   holidayDays = 0,
   sundayWorkDays = 0,
@@ -500,6 +504,13 @@ export const PayslipTemplateView: React.FC<PayslipTemplateViewProps> = ({
               <span className="block text-[10px] uppercase font-bold">Week Off</span>
               <span className="text-sm font-black">{weekOffDays}</span>
             </div>
+
+            {includeSundaySalary && (
+              <div className="p-2 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-700 dark:text-emerald-300">
+                <span className="block text-[10px] uppercase font-bold">Paid Sundays</span>
+                <span className="text-sm font-black">{sundayDays}</span>
+              </div>
+            )}
 
             <div className="p-2 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-700 dark:text-amber-300">
               <span className="block text-[10px] uppercase font-bold">Holidays</span>

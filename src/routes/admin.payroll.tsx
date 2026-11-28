@@ -146,6 +146,33 @@ function getRosterWeekOffDays(
   return sundays;
 }
 
+/**
+ * Calculates calendar Sundays in a given month or custom date range.
+ */
+function getSundayDaysCount(monthStr: string, customRange?: { start: string; end: string }): number {
+  if (customRange?.start && customRange?.end) {
+    let sundays = 0;
+    try {
+      const cur = new Date(customRange.start);
+      const end = new Date(customRange.end);
+      while (cur <= end) {
+        if (cur.getDay() === 0) sundays++;
+        cur.setDate(cur.getDate() + 1);
+      }
+    } catch {}
+    return sundays;
+  }
+  const [yearStr, mStr] = (monthStr || "").split("-");
+  const y = parseInt(yearStr || "2026", 10);
+  const m = parseInt(mStr || "1", 10) - 1;
+  const daysInMonth = new Date(y, m + 1, 0).getDate();
+  let sundays = 0;
+  for (let d = 1; d <= daysInMonth; d++) {
+    if (new Date(y, m, d).getDay() === 0) sundays++;
+  }
+  return sundays;
+}
+
 /** Formats a YYYY-MM-DD string into "MMM D, YYYY" (e.g. "Mar 5, 2026") */
 function formatOtDate(dateStr?: string): string {
   if (!dateStr) return "—";
@@ -184,6 +211,9 @@ interface MonthlyOverrideData {
   // Week Off settings & days
   weekOffEnabled?: boolean;
   weekOffDays?: number;
+  // Sunday salary inclusion
+  includeSundaySalary?: boolean;
+  sundayDays?: number;
   // Component % & toggles
   basicPct?: number;
   daEnabled?: boolean;
@@ -252,6 +282,8 @@ interface EditingPayrollRecord extends MonthlyOverrideData {
   otHours: number;
   weekOffEnabled: boolean;
   weekOffDays: number;
+  includeSundaySalary: boolean;
+  sundayDays: number;
   basicPct: number;
   daEnabled: boolean;
   daPct: number;
@@ -610,6 +642,8 @@ export function PayrollPage() {
     rawPresentDays?: number;
     weekOffDays?: number;
     weekOffEnabled?: boolean;
+    includeSundaySalary?: boolean;
+    sundayDays?: number;
     otHours: number;
     restDayWorkDays?: number;
     leaveDays?: number;
@@ -1056,7 +1090,19 @@ export function PayrollPage() {
       const weekOffEnabled = ov.weekOffEnabled !== undefined ? ov.weekOffEnabled : (company.includeWeekOff !== false);
       const weekOffDays = ov.weekOffDays !== undefined ? ov.weekOffDays : rosterWeekOffDays;
 
-      // Salary is prorated strictly on present/worked days (Weekoff is purely informative metadata on payslip)
+      // Sunday Salary Inclusion:
+      // When enabled (company-wide or overridden per employee), Sundays in the period are calculated and credited into paid days.
+      const monthSundaysCount = getSundayDaysCount(
+        selectedMonth,
+        isCustomDateRange ? { start: customStartDate, end: customEndDate } : undefined
+      );
+      const includeSundaySalary = ov.includeSundaySalary !== undefined ? ov.includeSundaySalary : Boolean(company.includeSundaySalary);
+      const sundayDays = ov.sundayDays !== undefined ? ov.sundayDays : monthSundaysCount;
+
+      const isWorkingOrOnLeave = rawPresentDays > 0 || daysLeave > 0 || (ov.daysWorkedCustom && (ov.daysWorked || 0) > 0);
+      const effectiveSundayCredit = (includeSundaySalary && isWorkingOrOnLeave) ? sundayDays : 0;
+
+      // Salary is prorated strictly on present/worked days (+ Sundays if Sunday salary is enabled)
       const hasApprovedPaidLeave = (leaves || []).some(
         (l: any) =>
           (l.employeeId === emp.id || (emp.empCode && l.empCode === emp.empCode)) &&
@@ -1064,17 +1110,28 @@ export function PayrollPage() {
           (l.type || "").toLowerCase() !== "lop"
       );
       const effectiveDaysWorked = (ov.daysWorkedCustom && ov.daysWorked !== undefined)
-        ? ov.daysWorked
-        : (rawPresentDays + (hasApprovedPaidLeave ? daysLeave : 0));
+        ? (ov.daysWorked + effectiveSundayCredit)
+        : (rawPresentDays + (hasApprovedPaidLeave ? daysLeave : 0) + effectiveSundayCredit);
       const basePresentDays = effectiveDaysWorked;
-
-      const effectiveCompany = buildEffectiveCompany(company, ov);
 
       // Total expected working days for this period (full calendar month or custom date range)
       const empShift = company.shifts?.find((s) => s.id === emp.shiftId);
-      const expectedWorkingDays = isCustomDateRange
+      const defaultWorkingDays = isCustomDateRange
         ? rangeWorkingDays
         : (empShift?.workingDaysPerMonth ?? company.workingDaysPerMonth ?? 26);
+      const expectedWorkingDays = includeSundaySalary ? totalRangeDays : defaultWorkingDays;
+
+      const effectiveCompany = buildEffectiveCompany(
+        {
+          ...company,
+          workingDaysPerMonth: expectedWorkingDays,
+          shifts: (company.shifts || []).map((s) => ({
+            ...s,
+            workingDaysPerMonth: expectedWorkingDays,
+          })),
+        },
+        ov
+      );
 
       // Strict 100% Attendance Rule:
       // Employee must have completed 100% of expected working days with zero unexcused absences and zero half-days
@@ -1209,6 +1266,9 @@ export function PayrollPage() {
         weekOffDays,
         weekOffEnabled,
         rosterWeekOffDays,
+        includeSundaySalary,
+        sundayDays,
+        effectiveSundayCredit,
         rawOtHours,
         otStatus,
         isOtApproved,
@@ -1244,18 +1304,36 @@ export function PayrollPage() {
   const editingComp = useMemo(() => {
     if (!editingRecord) return null;
 
-    const effectiveCompany = buildEffectiveCompany(company, editingRecord);
-    const deductionInputs = buildDeductionInputs(editingRecord, company);
+    const defaultSundays = getSundayDaysCount(selectedMonth, isCustomDateRange ? { start: customStartDate, end: customEndDate } : undefined);
+    const editingSundays = editingRecord.includeSundaySalary ? (editingRecord.sundayDays !== undefined ? editingRecord.sundayDays : defaultSundays) : 0;
+    const isEditingWorking = editingRecord.daysWorked > 0;
+    const editingEffectiveSundayCredit = (editingRecord.includeSundaySalary && isEditingWorking) ? editingSundays : 0;
+    const editingPaidDays = editingRecord.daysWorked + editingEffectiveSundayCredit;
 
     const editingEmpShift = company.shifts?.find(
       (s) => s.id === editingRecord.emp?.shiftId || s.id === (editingRecord as any)?.shiftId
     );
-    const editingExpectedWorkingDays = isCustomDateRange
+    const editingDefaultWorkingDays = isCustomDateRange
       ? rangeWorkingDays
       : (editingEmpShift?.workingDaysPerMonth ?? company.workingDaysPerMonth ?? 26);
+    const editingExpectedWorkingDays = editingRecord.includeSundaySalary ? totalRangeDays : editingDefaultWorkingDays;
+
+    const effectiveCompany = buildEffectiveCompany(
+      {
+        ...company,
+        workingDaysPerMonth: editingExpectedWorkingDays,
+        shifts: (company.shifts || []).map((s) => ({
+          ...s,
+          workingDaysPerMonth: editingExpectedWorkingDays,
+        })),
+      },
+      editingRecord
+    );
+    const deductionInputs = buildDeductionInputs(editingRecord, company);
+
     const isEditing100Pct =
       editingExpectedWorkingDays > 0 &&
-      editingRecord.daysWorked >= editingExpectedWorkingDays;
+      editingPaidDays >= editingExpectedWorkingDays;
     const editingAttBonus = (editingRecord.attBonusEnabled && isEditing100Pct) ? editingRecord.attBonusAmount : 0;
 
     const totalBonus =
@@ -1271,10 +1349,10 @@ export function PayrollPage() {
         fixedSalary: editingRecord.customBasic,
         salary: editingRecord.customBasic,
       },
-      daysWorked: editingRecord.daysWorked,
+      daysWorked: editingPaidDays,
       otHours: editingRecord.otHours,
       incentive: editingRecord.incentive,
-      shiftDays: editingRecord.daysWorked,
+      shiftDays: editingPaidDays,
       loan: editingRecord.loan,
       advance: editingRecord.advance,
       bonus: totalBonus,
@@ -1286,7 +1364,7 @@ export function PayrollPage() {
       otherEarnings: editingRecord.otherEarnings,
       unexcusedAbsentDays: (editingRecord as any).unexcusedAbsentDays ?? 0,
     });
-  }, [editingRecord, company, isCustomDateRange, rangeWorkingDays]);
+  }, [editingRecord, company, isCustomDateRange, rangeWorkingDays, totalRangeDays, selectedMonth, customStartDate, customEndDate]);
 
   // Computed summaries for Tab 2 (Monthly Payroll Run)
   const runTotals = useMemo(() => {
@@ -2547,6 +2625,34 @@ export function PayrollPage() {
                     </td>
                   </tr>
 
+                  <tr className={`transition-colors ${company.includeSundaySalary ? "hover:bg-muted/20" : "opacity-60 bg-muted/10"}`}>
+                    <td className="px-5 py-3.5 pl-8 font-medium text-foreground">
+                      <div className="flex items-center gap-3">
+                        <Switch
+                          checked={company.includeSundaySalary === true}
+                          onCheckedChange={(checked) => setCompany({ includeSundaySalary: checked })}
+                        />
+                        <div>
+                          <div className="flex items-center gap-1.5">
+                            <span className="text-xs font-semibold">Include Sunday as Salary</span>
+                            <Badge variant="secondary" className="text-[9px] px-1 py-0 font-mono">Policy</Badge>
+                          </div>
+                          <div className="text-[10px] text-muted-foreground font-normal mt-0.5">
+                            Automatically calculate and credit Sundays into employee paid days and monthly salary calculation
+                          </div>
+                        </div>
+                      </div>
+                    </td>
+                    <td className="px-5 py-3.5">
+                      <span className="text-xs font-medium text-muted-foreground">
+                        {company.includeSundaySalary ? "Calculate Sundays in Salary" : "Exclude Sundays from Salary"}
+                      </span>
+                    </td>
+                    <td className="px-5 py-3.5 text-right font-semibold text-emerald-600">
+                      {company.includeSundaySalary ? "Included" : <span className="text-xs text-muted-foreground">Disabled</span>}
+                    </td>
+                  </tr>
+
                   {/* STATUTORY & DEDUCTIONS HEADER */}
                   <tr className="bg-muted/30 font-bold text-[11px] uppercase tracking-wider text-muted-foreground">
                     <td colSpan={3} className="px-5 py-2.5">
@@ -3521,7 +3627,7 @@ export function PayrollPage() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-border/60">
-                  {monthlyRegister.map(({ emp, rawEmp, paidDays, rawPresentDays, restDayWorkDays, daysLeave, unexcusedAbsentDays, awolEval, totalLateDays, totalLateMinutes, permissionMinutesUsedForLate, lateConvertedHalfDays, weekOffDays, weekOffEnabled, rosterWeekOffDays, rawOtHours, otStatus, isOtApproved, otApprovedHours, otHours, dailyOtRecords, comp, hasOverride, overrideData }) => (
+                  {monthlyRegister.map(({ emp, rawEmp, paidDays, rawPresentDays, restDayWorkDays, daysLeave, unexcusedAbsentDays, awolEval, totalLateDays, totalLateMinutes, permissionMinutesUsedForLate, lateConvertedHalfDays, weekOffDays, weekOffEnabled, rosterWeekOffDays, includeSundaySalary, sundayDays, effectiveSundayCredit, expectedWorkingDays, rawOtHours, otStatus, isOtApproved, otApprovedHours, otHours, dailyOtRecords, comp, hasOverride, overrideData }) => (
                     <tr key={emp.id} className="hover:bg-muted/20 transition-colors">
                       {/* Employee */}
                       <td className="px-4 py-3">
@@ -3559,7 +3665,7 @@ export function PayrollPage() {
                             title={`Late Days: ${totalLateDays || 0} (${totalLateMinutes || 0}m) | Short Permission Used: ${permissionMinutesUsedForLate || 0}m | Late Converted Half-Days: ${lateConvertedHalfDays || 0}`}
                             className="bg-primary/10 text-primary border-primary/20 font-semibold text-[11px] px-1.5 py-0.5 whitespace-nowrap cursor-help"
                           >
-                            {paidDays}/{isCustomDateRange ? rangeWorkingDays : (company.workingDaysPerMonth || 26)} Present
+                            {paidDays}/{expectedWorkingDays} {includeSundaySalary ? "Paid" : "Present"}
                           </Badge>
                           {(totalLateDays > 0 || lateConvertedHalfDays > 0 || permissionMinutesUsedForLate > 0) && (
                             <div
@@ -3603,6 +3709,12 @@ export function PayrollPage() {
                             </Badge>
                           ) : null}
                         </div>
+                        {includeSundaySalary && effectiveSundayCredit > 0 && (
+                          <div className="text-[10px] text-emerald-600 dark:text-emerald-400 font-medium mt-0.5 flex items-center gap-1">
+                            <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 inline-block" />
+                            <span>+{effectiveSundayCredit} Sundays Paid</span>
+                          </div>
+                        )}
                         {isCustomDateRange ? (
                           <div className="text-[10px] text-primary font-medium mt-0.5">
                             {customStartDate.slice(5)} to {customEndDate.slice(5)}{weekOffEnabled ? ` · WO: ${weekOffDays}d` : ""}
@@ -3661,7 +3773,7 @@ export function PayrollPage() {
                           <Button
                             size="sm"
                             variant="ghost"
-                            onClick={() => setPreviewTarget({ emp, paidDays, rawPresentDays, weekOffDays, weekOffEnabled, otHours, comp, restDayWorkDays, leaveDays: daysLeave, holidayDays: (holidays || []).filter((h: any) => h.date?.startsWith(selectedMonth))?.length || 0 })}
+                            onClick={() => setPreviewTarget({ emp, paidDays, rawPresentDays, weekOffDays, weekOffEnabled, includeSundaySalary, sundayDays, otHours, comp, restDayWorkDays, leaveDays: daysLeave, holidayDays: (holidays || []).filter((h: any) => h.date?.startsWith(selectedMonth))?.length || 0 })}
                             className="h-7.5 px-2 text-xs rounded-lg gap-1 text-primary hover:bg-primary/10 font-medium"
                           >
                             <Eye className="h-3.5 w-3.5" />
@@ -3693,6 +3805,8 @@ export function PayrollPage() {
                                 otStatus: overrideData.otStatus || (otHours > 0 ? "approved" : (rawOtHours > 0 ? "pending" : "pending")),
                                 weekOffEnabled: overrideData.weekOffEnabled !== undefined ? overrideData.weekOffEnabled : (company.includeWeekOff !== false),
                                 weekOffDays: overrideData.weekOffDays !== undefined ? overrideData.weekOffDays : rosterWeekOffDays,
+                                includeSundaySalary: overrideData.includeSundaySalary !== undefined ? overrideData.includeSundaySalary : includeSundaySalary,
+                                sundayDays: overrideData.sundayDays !== undefined ? overrideData.sundayDays : sundayDays,
                                 // Component percentages & toggles:
                                 basicPct: overrideData.basicPct !== undefined ? overrideData.basicPct : (company.basicPct ?? 20),
                                 daEnabled: overrideData.daEnabled !== undefined ? overrideData.daEnabled : (company.daEnabled !== false),
@@ -4131,6 +4245,8 @@ export function PayrollPage() {
               rawPresentDays={previewTarget.rawPresentDays}
               weekOffDays={previewTarget.weekOffDays}
               weekOffEnabled={previewTarget.weekOffEnabled}
+              includeSundaySalary={previewTarget.includeSundaySalary}
+              sundayDays={previewTarget.sundayDays}
               leaveDays={previewTarget.leaveDays}
               holidayDays={previewTarget.holidayDays}
               restDayWorkDays={previewTarget.restDayWorkDays}
@@ -4271,6 +4387,33 @@ export function PayrollPage() {
                         )}
                       </div>
 
+                      {/* Sunday in Salary */}
+                      <div className="space-y-1 p-2 rounded-xl bg-card border border-border/60">
+                        <div className="flex items-center justify-between">
+                          <Label className="text-xs font-semibold">Sunday in Salary</Label>
+                          <Switch
+                            checked={editingRecord.includeSundaySalary}
+                            onCheckedChange={(val) => setEditingRecord({ ...editingRecord, includeSundaySalary: val })}
+                          />
+                        </div>
+                        {editingRecord.includeSundaySalary ? (
+                          <div className="flex items-center gap-1.5 mt-1">
+                            <Input
+                              type="number"
+                              step="1"
+                              min="0"
+                              max="10"
+                              value={editingRecord.sundayDays}
+                              onChange={(e) => setEditingRecord({ ...editingRecord, sundayDays: Number(e.target.value) || 0 })}
+                              className="h-7 text-xs font-bold text-emerald-600"
+                            />
+                            <span className="text-[10px] text-muted-foreground whitespace-nowrap">Sundays Credited</span>
+                          </div>
+                        ) : (
+                          <div className="text-[10px] text-muted-foreground italic mt-1.5">Excluded (0 Sunday Salary)</div>
+                        )}
+                      </div>
+
                       {/* Overtime Hours */}
                       <div className="space-y-1">
                         <div className="flex items-center justify-between">
@@ -4301,12 +4444,17 @@ export function PayrollPage() {
                     </div>
 
                     <div className="flex items-center justify-between text-[11px] px-3 py-1.5 rounded-xl bg-sky-500/10 border border-sky-500/20 text-sky-800 dark:text-sky-200">
-                      <div className="flex items-center gap-1.5">
+                      <div className="flex items-center gap-1.5 flex-wrap">
                         <Info className="h-3.5 w-3.5 text-sky-600 shrink-0" />
                         <span>Payslip Attendance:</span>
                         <span className="font-bold">
-                          {editingRecord.daysWorked} Present Days + Weekoff: {editingRecord.weekOffEnabled ? editingRecord.weekOffDays : 0} days
+                          {editingRecord.daysWorked} Present Days {editingRecord.includeSundaySalary ? `+ ${editingRecord.sundayDays} Sundays ` : ""}+ Weekoff: {editingRecord.weekOffEnabled ? editingRecord.weekOffDays : 0} days
                         </span>
+                        {editingRecord.includeSundaySalary && (
+                          <Badge variant="outline" className="bg-emerald-500/10 text-emerald-600 border-emerald-500/30 text-[9px] px-1.5 py-0 font-semibold">
+                            Total Paid: {editingRecord.daysWorked + editingRecord.sundayDays} Days
+                          </Badge>
+                        )}
                       </div>
                       <span className="text-[10px] text-sky-700/80 dark:text-sky-300/80 font-medium">
                         Roster Default: {getRosterWeekOffDays(editingRecord.emp.id, editingRecord.emp.name, selectedMonth, roster, isCustomDateRange ? { start: customStartDate, end: customEndDate } : undefined)} Days
@@ -5181,13 +5329,13 @@ export function PayrollPage() {
                           <div className="flex justify-between items-center">
                             <span className="text-muted-foreground">Attendance:</span>
                             <span className="font-bold text-foreground">
-                              {editingRecord.daysWorked} Present Days + Weekoff: {editingRecord.weekOffEnabled ? editingRecord.weekOffDays : 0} days
+                              {editingRecord.daysWorked} Present Days {editingRecord.includeSundaySalary ? `+ ${editingRecord.sundayDays} Sundays ` : ""}+ Weekoff: {editingRecord.weekOffEnabled ? editingRecord.weekOffDays : 0} days
                             </span>
                           </div>
                           <div className="flex justify-between items-center text-emerald-600 font-semibold">
-                            <span>Present / Working Days:</span>
+                            <span>{editingRecord.includeSundaySalary ? "Paid / Total Days:" : "Present / Working Days:"}</span>
                             <span>
-                              {editingRecord.daysWorked} / {isCustomDateRange ? rangeWorkingDays : (company.workingDaysPerMonth || 26)} Days
+                              {editingRecord.daysWorked + (editingRecord.includeSundaySalary ? editingRecord.sundayDays : 0)} / {editingRecord.includeSundaySalary ? totalRangeDays : (isCustomDateRange ? rangeWorkingDays : (company.workingDaysPerMonth || 26))} Days
                             </span>
                           </div>
                         </div>
@@ -5322,6 +5470,8 @@ export function PayrollPage() {
                       const overridePayload: MonthlyOverrideData = {
                         daysWorked: editingRecord.daysWorked,
                         daysWorkedCustom: editingRecord.daysWorkedCustom || false,
+                        includeSundaySalary: editingRecord.includeSundaySalary,
+                        sundayDays: editingRecord.sundayDays,
                         otHours: editingRecord.otHours,
                         otApprovedHours: editingRecord.otHours,
                         otStatus: editingRecord.otHours > 0 ? "approved" : (editingRecord.otStatus || "pending"),
@@ -5402,8 +5552,9 @@ export function PayrollPage() {
 
                       // 3. Persist monthly payroll computation & overrides to DynamoDB (swift_company_payrolls)
                       if (editingComp) {
-                        const modalWorkingDays = isCustomDateRange ? rangeWorkingDays : (company.workingDaysPerMonth || 26);
-                        const isModal100Pct = modalWorkingDays > 0 && editingRecord.daysWorked >= modalWorkingDays;
+                        const modalPaidDays = editingRecord.daysWorked + (editingRecord.includeSundaySalary ? (editingRecord.sundayDays || 0) : 0);
+                        const modalWorkingDays = editingRecord.includeSundaySalary ? totalRangeDays : (isCustomDateRange ? rangeWorkingDays : (company.workingDaysPerMonth || 26));
+                        const isModal100Pct = modalWorkingDays > 0 && modalPaidDays >= modalWorkingDays;
                         const modalAttBonus = (editingRecord.attBonusEnabled && isModal100Pct) ? (editingRecord.attBonusAmount || 0) : 0;
 
                         addPayroll({
@@ -5412,10 +5563,10 @@ export function PayrollPage() {
                           empCode: editingRecord.emp.empCode,
                           employeeName: editingRecord.emp.name,
                           month: effectivePeriodLabel,
-                          daysWorked: editingRecord.daysWorked,
+                          daysWorked: modalPaidDays,
                           otHours: editingRecord.otHours,
                           incentive: editingRecord.incentive,
-                          shiftDays: editingRecord.daysWorked,
+                          shiftDays: modalPaidDays,
                           loan: editingRecord.loan,
                           advance: editingRecord.advance,
                           bonus: (editingRecord.bonus || 0) + modalAttBonus + (editingRecord.yrBonusAmount || 0),
