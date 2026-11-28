@@ -32,7 +32,7 @@ import {
   GraduationCap, Award, ShieldCheck, ScanFace, Save, X, ArrowRightLeft, DoorOpen, Pencil,
   FileSpreadsheet, Upload, Download, AlertTriangle, FileText, MapPin, Clock, Timer, Eye,
   KeyRound, RefreshCw, Copy, Check, Fingerprint, Database, ChevronDown, ShieldAlert,
-  UserX, Snowflake, MoreHorizontal, RotateCcw, FileCheck, AlertCircle, Mail, MailCheck,
+  UserX, Snowflake, MoreHorizontal, RotateCcw, FileCheck, AlertCircle, Mail, MailCheck, UserCheck,
 } from "lucide-react";
 import { sendAppointmentLetterForEmployee } from "@/lib/appointment-letter-service";
 import {
@@ -141,6 +141,7 @@ const empty: Omit<Employee, "id"> = {
   graceTime: "15",
   allowHalfDayLogin: true,
   halfDayLoginTime: "12:00",
+  allowRestDayWorkAttendance: false,
   pan: "",
   aadhaar: "",
   bankAcc: "",
@@ -3195,6 +3196,28 @@ function RegistrationWizard({ onDone, draftId }: { onDone: () => void; draftId?:
                         />
                       </div>
                     )}
+
+                    {/* Weekly Off & Holiday Attendance Toggle */}
+                    <div className="rounded-lg bg-muted/40 p-3 flex items-center justify-between gap-3 border border-border/70">
+                      <div className="space-y-0.5">
+                        <div className="text-xs font-semibold flex items-center gap-1.5">
+                          <UserCheck className="h-3.5 w-3.5 text-primary" />
+                          <span>Weekly Off &amp; Holiday Attendance (Rest Day Work)</span>
+                          <Badge variant="outline" className={`text-[9px] ${form.allowRestDayWorkAttendance === true ? "bg-emerald-500/10 text-emerald-700 border-emerald-500/30" : "bg-muted text-muted-foreground border-border"}`}>
+                            {form.allowRestDayWorkAttendance === true ? "Enabled" : "Restricted"}
+                          </Badge>
+                        </div>
+                        <p className="text-[11px] text-muted-foreground">
+                          {form.allowRestDayWorkAttendance === true
+                            ? "Employee is authorized to punch attendance on weekly offs and company holidays."
+                            : "Employee is restricted from marking attendance on weekly offs and holidays across app, kiosk, and manual entry."}
+                        </p>
+                      </div>
+                      <Switch
+                        checked={form.allowRestDayWorkAttendance === true}
+                        onCheckedChange={(checked) => setForm({ ...form, allowRestDayWorkAttendance: checked })}
+                      />
+                    </div>
                   </div>
                 </div>
               )}
@@ -6691,6 +6714,26 @@ function EditEmployeeDialog({ employee, open, onClose }: { employee: Employee | 
                     <Switch
                       checked={form.allowHalfDayLogin !== false}
                       onCheckedChange={(checked) => setForm({ ...form, allowHalfDayLogin: checked })}
+                    />
+                  </div>
+
+                  <div className="rounded-xl border border-border bg-card p-3 flex items-center justify-between gap-3">
+                    <div>
+                      <div className="text-xs font-semibold flex items-center gap-1.5">
+                        <UserCheck className="h-3.5 w-3.5 text-emerald-600" /> Weekly Off &amp; Holiday Attendance (Rest Day Work)
+                        <Badge variant="outline" className={`text-[9px] ${form.allowRestDayWorkAttendance === true ? "bg-emerald-500/10 text-emerald-700 border-emerald-500/30" : "bg-muted text-muted-foreground border-border"}`}>
+                          {form.allowRestDayWorkAttendance === true ? "Enabled" : "Restricted"}
+                        </Badge>
+                      </div>
+                      <p className="text-[10px] text-muted-foreground mt-0.5">
+                        {form.allowRestDayWorkAttendance === true
+                          ? "Authorized to punch attendance and work on scheduled weekly offs and company holidays."
+                          : "Strictly restricted from punching attendance on non-working days (mobile, kiosk, admin)."}
+                      </p>
+                    </div>
+                    <Switch
+                      checked={form.allowRestDayWorkAttendance === true}
+                      onCheckedChange={(checked) => setForm({ ...form, allowRestDayWorkAttendance: checked })}
                     />
                   </div>
                 </div>

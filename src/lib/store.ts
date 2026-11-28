@@ -695,6 +695,7 @@ export type ResolvedAttendanceProfile = {
   payrollGroup?: string;
   costCentre?: string;
   holidayCalendar?: string;
+  allowRestDayWorkAttendance?: boolean;
 };
 
 export type Employee = {
@@ -832,6 +833,7 @@ export type Employee = {
   afternoonGraceTime?: "always" | "10" | "15" | "20" | "25" | "30";
   allowHalfDayLogin?: boolean;
   halfDayLoginTime?: string;
+  allowRestDayWorkAttendance?: boolean;
   reportingManager?: string;
   approvalSettings?: EmployeeApprovalSettings;
   appointmentLetterSent?: boolean;

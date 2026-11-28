@@ -256,7 +256,7 @@ function computePunctualityAndStatus(
 export function CommonAttendancePage({ isEmbedded = false }: { isEmbedded?: boolean } = {}) {
   const nav = useNavigate();
   const { user, memberships, signOut } = useAuth();
-  const { company, setCompany, saveAllCompanySettings, employees, attendance, upsertAttendance } = useStore();
+  const { company, holidays, setCompany, saveAllCompanySettings, employees, attendance, upsertAttendance } = useStore();
   const [isKioskSettingsOpen, setIsKioskSettingsOpen] = useState(false);
   const [savingKioskSettings, setSavingKioskSettings] = useState(false);
   const [showKioskPassword, setShowKioskPassword] = useState(false);
@@ -537,6 +537,26 @@ export function CommonAttendancePage({ isEmbedded = false }: { isEmbedded?: bool
       if (!isCheckIn && !existingRecord?.clockIn) {
         toast.info(`${targetEmp.name} has not checked in today. Automatically marking Check-In.`);
         isCheckIn = true;
+      }
+
+      // Rest Day Work restriction check for Kiosk / Common Attendance
+      if (isCheckIn) {
+        const isSun = new Date().getDay() === 0;
+        const matchedHoliday = (holidays || []).find((h: any) => h.date === todayStr);
+        const weeklyOffs = targetEmp.attendanceProfile?.weeklyOff || ["Sunday"];
+        const dayNames = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+        const isOffDay = isSun || weeklyOffs.includes(dayNames[new Date().getDay()]);
+        const isRestDay = isOffDay || Boolean(matchedHoliday);
+
+        const isRestAllowed = Boolean(targetEmp.allowRestDayWorkAttendance || targetEmp.attendanceProfile?.allowRestDayWorkAttendance);
+        if (isRestDay && !isRestAllowed) {
+          playPunchErrorSound();
+          const restReason = matchedHoliday ? `Company Holiday (${matchedHoliday.name})` : "Weekly Off";
+          const msg = `Attendance Restricted: Today is a scheduled ${restReason}. Rest-day attendance is not enabled for ${targetEmp.name}.`;
+          setLastErrorMessage(msg);
+          toast.error(msg);
+          return;
+        }
       }
 
       // 5. Compute punch timestamps & punctuality rules

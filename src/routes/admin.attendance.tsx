@@ -1326,6 +1326,18 @@ function AttendancePage() {
     const defaultIn = scheduled.shift.start || "09:00";
     const defaultOut = scheduled.shift.end || "18:00";
 
+    // Rest-day work validation: restrict punching on weekly off or holiday if employee is disabled
+    const isSunDate = new Date(selectedDate + "T12:00:00Z").getUTCDay() === 0;
+    const isRest = Boolean(isSunDate || scheduled.isHoliday || scheduled.isWeeklyOff);
+    if (isRest && (status === "present" || status === "late" || status === "half-day")) {
+      const isAllowed = Boolean(emp.allowRestDayWorkAttendance || emp.attendanceProfile?.allowRestDayWorkAttendance);
+      if (!isAllowed) {
+        const restType = scheduled.isHoliday ? `Company Holiday (${scheduled.holidayName || "Holiday"})` : "Weekly Off";
+        toast.error(`Attendance Restricted: ${selectedDate} is a ${restType}. Rest-day attendance is disabled for ${emp.name}. Enable it in Rest Day Work settings.`);
+        return;
+      }
+    }
+
     // Do NOT enter regular shift times when using Quick Mark options
     const checkInTime =
       status === "absent" || status === "leave"
@@ -1354,6 +1366,9 @@ function AttendancePage() {
         : 0;
 
     upsertAttendance({
+      ...(isRest && (status === "present" || status === "late" || status === "half-day")
+        ? { isRestDayWork: true, restDayWorkStatus: existing?.restDayWorkStatus || "pending" }
+        : {}),
       id: existing?.id || `att-${empId}-${selectedDate}`,
       employeeId: empId,
       employeeName: emp.name,
@@ -1394,6 +1409,9 @@ function AttendancePage() {
         : 0;
 
     let count = 0;
+    let skippedRestDayCount = 0;
+    const isSun = new Date(selectedDate + "T12:00:00Z").getUTCDay() === 0;
+
     selectedEmployeeIds.forEach((empId) => {
       const emp = employees.find((e) => e.id === empId);
       if (!emp) return;
@@ -1404,6 +1422,16 @@ function AttendancePage() {
       const scheduled = getScheduledShiftForDate(emp, selectedDate);
       const defaultIn = scheduled.shift.start || "09:00";
       const defaultOut = scheduled.shift.end || "18:00";
+
+      // Rest-day work check for bulk marking
+      const isRest = Boolean(isSun || scheduled.isHoliday || scheduled.isWeeklyOff);
+      if (isRest && (status === "present" || status === "late" || status === "half-day")) {
+        const isAllowed = Boolean(emp.allowRestDayWorkAttendance || emp.attendanceProfile?.allowRestDayWorkAttendance);
+        if (!isAllowed) {
+          skippedRestDayCount++;
+          return;
+        }
+      }
 
       // Do NOT enter regular shift times when using Quick Mark options
       const checkInTime =
@@ -1425,6 +1453,9 @@ function AttendancePage() {
           : undefined;
 
       upsertAttendance({
+        ...(isRest && (status === "present" || status === "late" || status === "half-day")
+          ? { isRestDayWork: true, restDayWorkStatus: existing?.restDayWorkStatus || "pending" }
+          : {}),
         id: existing?.id || `att-${empId}-${selectedDate}`,
         employeeId: empId,
         employeeName: emp.name,
@@ -1446,7 +1477,12 @@ function AttendancePage() {
       count++;
     });
 
-    toast.success(`Marked "${status.toUpperCase()}" for ${count} employees`);
+    if (count > 0) {
+      toast.success(`Marked "${status.toUpperCase()}" for ${count} employees`);
+    }
+    if (skippedRestDayCount > 0) {
+      toast.warning(`Skipped ${skippedRestDayCount} employee(s) on rest day/holiday because rest-day attendance is not enabled for them.`);
+    }
     setSelectedEmployeeIds([]);
   };
 
@@ -1482,6 +1518,15 @@ function AttendancePage() {
     const isSunDate = new Date(date + "T12:00:00Z").getUTCDay() === 0;
     const scheduledForDate = emp ? getScheduledShiftForDate(emp, date) : undefined;
     const isRestWork = Boolean((isSunDate || scheduledForDate?.isHoliday || scheduledForDate?.isWeeklyOff) && cleanCheckIn);
+
+    if (isRestWork && emp) {
+      const isRestAllowed = Boolean(emp.allowRestDayWorkAttendance || emp.attendanceProfile?.allowRestDayWorkAttendance);
+      if (!isRestAllowed) {
+        const restType = scheduledForDate?.isHoliday ? `Company Holiday (${scheduledForDate.holidayName || "Holiday"})` : "Weekly Off";
+        toast.error(`Attendance Restricted: ${date} is a ${restType}. Rest-day attendance is not enabled for ${emp.name}. Enable it in Rest Day Work settings.`);
+        return;
+      }
+    }
 
     upsertAttendance({
       ...(isRestWork ? { isRestDayWork: true, restDayWorkStatus: existing?.restDayWorkStatus || "pending" } : {}),
