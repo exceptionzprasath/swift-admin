@@ -16,6 +16,7 @@ import {
   SlidersHorizontal,
   Filter,
   Sparkles,
+  ArrowRight,
 } from "lucide-react";
 import {
   DropdownMenu,
@@ -45,6 +46,11 @@ import {
   parseBulkHolidayCSV,
   ParsedHolidayRow,
 } from "@/lib/bulk-holiday";
+import {
+  downloadLeaveBalancesCSVTemplate,
+  parseBulkLeaveBalancesCSV,
+  type ParseBulkLeaveBalancesResult,
+} from "@/lib/bulk-leave-balances";
 import { PeriodicLeavePolicyCard } from "@/components/payroll/PeriodicLeavePolicyCard";
 import { PolicyInfoTip } from "@/components/payroll/PolicyInfoTip";
 import { LeaveRenewalModal } from "@/components/payroll/LeaveRenewalModal";
@@ -443,6 +449,12 @@ export function LeaveCalendarPage({ isEmbedded = false }: { isEmbedded?: boolean
   const [importing, setImporting] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
+  // Bulk Employee Leave Balances State
+  const [bulkBalanceModalOpen, setBulkBalanceModalOpen] = useState(false);
+  const [parsedBulkBalances, setParsedBulkBalances] = useState<ParseBulkLeaveBalancesResult | null>(null);
+  const [importingBalances, setImportingBalances] = useState(false);
+  const balanceFileInputRef = useRef<HTMLInputElement>(null);
+
   const branches = useMemo(() => {
     return (company?.branches || []).map((b) => ({ id: b.id, name: b.name, code: b.code }));
   }, [company]);
@@ -761,6 +773,56 @@ export function LeaveCalendarPage({ isEmbedded = false }: { isEmbedded?: boolean
     }
   };
 
+  const handleBalanceFileSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const result = parseBulkLeaveBalancesCSV(text, employees, company);
+      setParsedBulkBalances(result);
+      setBulkBalanceModalOpen(true);
+    } catch (_err) {
+      toast.error("Failed to read the selected CSV file.");
+    } finally {
+      if (balanceFileInputRef.current) balanceFileInputRef.current.value = "";
+    }
+  };
+
+  const handleDownloadBalanceTemplate = () => {
+    downloadLeaveBalancesCSVTemplate(employees, company);
+    toast.success("Downloaded leave balances CSV template pre-filled with company staff.");
+  };
+
+  const handleConfirmBalanceImport = async () => {
+    if (!parsedBulkBalances || parsedBulkBalances.validCount === 0) return;
+    setImportingBalances(true);
+    try {
+      const validRows = parsedBulkBalances.parsedRows.filter((r) => r.isValid && r.matchedEmployeeId);
+      for (const row of validRows) {
+        if (!row.matchedEmployeeId || !row.matchedEmployee) continue;
+        const currentEmpBalances = row.matchedEmployee.leaveBalances || {};
+        const updatedBalances = {
+          ...currentEmpBalances,
+          ...row.newBalances,
+        };
+
+        updateEmployee(row.matchedEmployeeId, {
+          leaveBalances: updatedBalances,
+          qualifyingWorkingDaysCounter: row.newWorkingDays,
+        });
+      }
+
+      await saveAllCompanySettings();
+      toast.success(`Successfully updated leave balances for ${validRows.length} employees!`);
+      setBulkBalanceModalOpen(false);
+      setParsedBulkBalances(null);
+    } catch (_err) {
+      toast.error("Failed to update employee leave balances");
+    } finally {
+      setImportingBalances(false);
+    }
+  };
+
   return (
     <div className="space-y-6 pb-12">
       {/* Top Header */}
@@ -787,6 +849,13 @@ export function LeaveCalendarPage({ isEmbedded = false }: { isEmbedded?: boolean
           accept=".csv"
           ref={fileInputRef}
           onChange={handleFileSelect}
+          className="hidden"
+        />
+        <input
+          type="file"
+          accept=".csv"
+          ref={balanceFileInputRef}
+          onChange={handleBalanceFileSelect}
           className="hidden"
         />
       </div>
@@ -1434,6 +1503,35 @@ export function LeaveCalendarPage({ isEmbedded = false }: { isEmbedded?: boolean
                 </div>
 
                 <div className="flex items-center gap-2 flex-wrap">
+                  <DropdownMenu>
+                    <DropdownMenuTrigger asChild>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        className="h-9 text-xs rounded-xl font-semibold gap-1.5 border-primary/30 text-primary hover:bg-primary/5 shadow-xs"
+                      >
+                        <Upload className="h-3.5 w-3.5" />
+                        <span>Bulk Upload</span>
+                      </Button>
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align="end" className="w-56 rounded-xl">
+                      <DropdownMenuItem
+                        onClick={() => balanceFileInputRef.current?.click()}
+                        className="gap-2 text-xs font-medium cursor-pointer"
+                      >
+                        <Upload className="h-3.5 w-3.5 text-primary" />
+                        <span>Upload Balances CSV</span>
+                      </DropdownMenuItem>
+                      <DropdownMenuItem
+                        onClick={handleDownloadBalanceTemplate}
+                        className="gap-2 text-xs font-medium cursor-pointer"
+                      >
+                        <FileSpreadsheet className="h-3.5 w-3.5 text-emerald-600" />
+                        <span>Download CSV Template</span>
+                      </DropdownMenuItem>
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+
                   <Button
                     size="sm"
                     variant="outline"
@@ -2724,6 +2822,221 @@ export function LeaveCalendarPage({ isEmbedded = false }: { isEmbedded?: boolean
         </DialogContent>
       </Dialog>
 
+      {/* ========================================================================= */}
+      {/* 6.5. BULK IMPORT EMPLOYEE LEAVE BALANCES MODAL */}
+      {/* ========================================================================= */}
+      <Dialog open={bulkBalanceModalOpen} onOpenChange={(open) => !open && setBulkBalanceModalOpen(false)}>
+        <DialogContent className="max-w-4xl max-h-[85vh] flex flex-col p-6 rounded-3xl border border-border shadow-2xl">
+          <DialogHeader className="pb-3 border-b border-border/60">
+            <div className="flex items-center gap-3">
+              <div className="h-10 w-10 rounded-2xl bg-gradient-brand text-white flex items-center justify-center font-bold shadow-soft shrink-0">
+                <Upload className="h-5 w-5" />
+              </div>
+              <div>
+                <DialogTitle className="text-base font-bold">Bulk Import Employee Leave Balances</DialogTitle>
+                <DialogDescription className="text-xs text-muted-foreground">
+                  Review parsed records and preview changes before updating employee leave quotas and accrual counters.
+                </DialogDescription>
+              </div>
+            </div>
+          </DialogHeader>
+
+          {parsedBulkBalances && (
+            <div className="flex-1 overflow-y-auto space-y-4 py-3 text-xs pr-1">
+              {/* Metric summary badges */}
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                <div className="p-3 rounded-xl border border-border bg-muted/30 text-center">
+                  <span className="text-muted-foreground block text-[11px] font-medium">Total Staff in CSV</span>
+                  <span className="font-bold text-base text-foreground">{parsedBulkBalances.totalCount}</span>
+                </div>
+                <div className="p-3 rounded-xl border border-emerald-500/30 bg-emerald-500/10 text-center">
+                  <span className="text-emerald-700 dark:text-emerald-400 block text-[11px] font-medium">Valid Records</span>
+                  <span className="font-bold text-base text-emerald-700 dark:text-emerald-400">{parsedBulkBalances.validCount}</span>
+                </div>
+                <div className="p-3 rounded-xl border border-rose-500/30 bg-rose-500/10 text-center">
+                  <span className="text-rose-700 dark:text-rose-400 block text-[11px] font-medium">Errors / Skipped</span>
+                  <span className="font-bold text-base text-rose-700 dark:text-rose-400">{parsedBulkBalances.errorCount}</span>
+                </div>
+                <div className="p-3 rounded-xl border border-primary/30 bg-primary/10 text-center">
+                  <span className="text-primary block text-[11px] font-medium">Will Be Modified</span>
+                  <span className="font-bold text-base text-primary">{parsedBulkBalances.changedCount}</span>
+                </div>
+              </div>
+
+              {/* Info banner if there are errors */}
+              {parsedBulkBalances.errorCount > 0 && (
+                <div className="flex items-start gap-2.5 p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-800 dark:text-amber-300">
+                  <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />
+                  <div className="text-xs space-y-0.5">
+                    <p className="font-semibold">{parsedBulkBalances.errorCount} row(s) contain validation errors or unrecognised employee codes.</p>
+                    <p className="text-[11px] opacity-90">Only valid rows will be imported. Rows with errors will be skipped automatically.</p>
+                  </div>
+                </div>
+              )}
+
+              {/* Detailed Preview Table */}
+              <div className="border border-border/80 rounded-2xl overflow-hidden shadow-xs">
+                <div className="max-h-72 overflow-y-auto">
+                  <table className="w-full text-xs">
+                    <thead className="bg-muted/70 text-muted-foreground font-semibold border-b border-border text-[11px] sticky top-0 backdrop-blur-sm z-10">
+                      <tr>
+                        <th className="py-2.5 px-3 text-left">#</th>
+                        <th className="py-2.5 px-3 text-left">Employee</th>
+                        <th className="py-2.5 px-3 text-left">Earned Leave (EL)</th>
+                        <th className="py-2.5 px-3 text-left">Casual Leave (CL)</th>
+                        <th className="py-2.5 px-3 text-left">Sick Leave (SL)</th>
+                        <th className="py-2.5 px-3 text-left">Working Days</th>
+                        {parsedBulkBalances.leaveKeys
+                          .filter((k) => k.isCustom)
+                          .map((k) => (
+                            <th key={k.code} className="py-2.5 px-3 text-left">
+                              {k.label}
+                            </th>
+                          ))}
+                        <th className="py-2.5 px-3 text-center">Status</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-border/60">
+                      {parsedBulkBalances.parsedRows.map((row) => (
+                        <tr
+                          key={row.rowNumber}
+                          className={cn(
+                            "transition-colors",
+                            !row.isValid
+                              ? "bg-rose-500/5 hover:bg-rose-500/10"
+                              : row.hasChanges
+                              ? "bg-primary/5 hover:bg-primary/10"
+                              : "hover:bg-muted/20"
+                          )}
+                        >
+                          <td className="py-2.5 px-3 font-mono text-[10px] text-muted-foreground">{row.rowNumber}</td>
+                          <td className="py-2.5 px-3">
+                            <div className="font-semibold text-foreground flex items-center gap-1.5">
+                              <span>{row.empName}</span>
+                              {row.empCode && (
+                                <Badge variant="outline" className="font-mono text-[9px] px-1 py-0">
+                                  {row.empCode}
+                                </Badge>
+                              )}
+                            </div>
+                            {row.department && (
+                              <p className="text-[10px] text-muted-foreground">{row.department}</p>
+                            )}
+                          </td>
+
+                          {/* EL */}
+                          <td className="py-2.5 px-3">
+                            <DiffBalanceCell
+                              current={row.currentBalances.EL ?? 0}
+                              next={row.newBalances.EL ?? 0}
+                            />
+                          </td>
+
+                          {/* CL */}
+                          <td className="py-2.5 px-3">
+                            <DiffBalanceCell
+                              current={row.currentBalances.CL ?? 0}
+                              next={row.newBalances.CL ?? 0}
+                            />
+                          </td>
+
+                          {/* SL */}
+                          <td className="py-2.5 px-3">
+                            <DiffBalanceCell
+                              current={row.currentBalances.SL ?? 0}
+                              next={row.newBalances.SL ?? 0}
+                            />
+                          </td>
+
+                          {/* Working days counter */}
+                          <td className="py-2.5 px-3">
+                            <DiffBalanceCell
+                              current={row.currentWorkingDays}
+                              next={row.newWorkingDays}
+                              suffix="d"
+                            />
+                          </td>
+
+                          {/* Custom Leaves */}
+                          {parsedBulkBalances.leaveKeys
+                            .filter((k) => k.isCustom)
+                            .map((k) => (
+                              <td key={k.code} className="py-2.5 px-3">
+                                <DiffBalanceCell
+                                  current={row.currentBalances[k.code] ?? 0}
+                                  next={row.newBalances[k.code] ?? 0}
+                                />
+                              </td>
+                            ))}
+
+                          {/* Status / Errors */}
+                          <td className="py-2.5 px-3 text-center">
+                            {row.isValid ? (
+                              row.hasChanges ? (
+                                <Badge className="bg-primary/10 text-primary border-primary/20 text-[10px] font-semibold">
+                                  Updated
+                                </Badge>
+                              ) : (
+                                <Badge variant="outline" className="text-muted-foreground text-[10px]">
+                                  Unchanged
+                                </Badge>
+                              )
+                            ) : (
+                              <TooltipProvider>
+                                <Tooltip>
+                                  <TooltipTrigger asChild>
+                                    <Badge variant="destructive" className="text-[10px] cursor-help gap-1">
+                                      <AlertTriangle className="h-2.5 w-2.5" />
+                                      <span>Invalid</span>
+                                    </Badge>
+                                  </TooltipTrigger>
+                                  <TooltipContent className="max-w-xs text-xs">
+                                    {row.errors.join(", ")}
+                                  </TooltipContent>
+                                </Tooltip>
+                              </TooltipProvider>
+                            )}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+          )}
+
+          <DialogFooter className="gap-2 sm:gap-0 pt-3 border-t border-border/60">
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => setBulkBalanceModalOpen(false)}
+              className="rounded-xl text-xs"
+            >
+              Cancel
+            </Button>
+            <Button
+              size="sm"
+              onClick={handleConfirmBalanceImport}
+              disabled={importingBalances || !parsedBulkBalances || parsedBulkBalances.validCount === 0}
+              className="bg-gradient-brand text-white font-bold rounded-xl text-xs gap-1.5"
+            >
+              {importingBalances ? (
+                <>
+                  <RefreshCw className="h-3.5 w-3.5 animate-spin" />
+                  <span>Updating Balances...</span>
+                </>
+              ) : (
+                <>
+                  <Check className="h-3.5 w-3.5" />
+                  <span>Apply to {parsedBulkBalances?.validCount || 0} Employees</span>
+                </>
+              )}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
       {/* ADJUST EMPLOYEE LEAVE BALANCES DIALOG */}
       <Dialog open={Boolean(adjustingEmp)} onOpenChange={(open) => !open && setAdjustingEmp(null)}>
         <DialogContent className="max-w-md">
@@ -3100,6 +3413,19 @@ export function LeaveCalendarPage({ isEmbedded = false }: { isEmbedded?: boolean
           </DialogFooter>
         </DialogContent>
       </Dialog>
+    </div>
+  );
+}
+
+function DiffBalanceCell({ current, next, suffix = "" }: { current: number; next: number; suffix?: string }) {
+  if (current === next) {
+    return <span className="font-mono text-muted-foreground font-medium">{current}{suffix}</span>;
+  }
+  return (
+    <div className="flex items-center gap-1 font-mono text-[11px]">
+      <span className="line-through text-muted-foreground/60">{current}{suffix}</span>
+      <ArrowRight className="h-2.5 w-2.5 text-primary shrink-0" />
+      <span className="font-bold text-primary">{next}{suffix}</span>
     </div>
   );
 }
