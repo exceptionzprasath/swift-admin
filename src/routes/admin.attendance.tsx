@@ -1,5 +1,11 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useMemo, useState, useEffect, useCallback } from "react";
+import { motion, AnimatePresence } from "framer-motion";
+import { LeaveCalendarPage } from "./admin.leave-calendar";
+import { ShiftRosterPage } from "./admin.shift-roster";
+import { CommonAttendancePage } from "./admin.common-attendance";
+import { EmployeeLeaveEncashmentView } from "@/components/payroll/EmployeeLeaveEncashmentView";
+import { cn } from "@/lib/utils";
 import { useStore, isMockEmployee, isFrozenEmployee, isActiveEmployee, getEmployeeBranchIds, type AttendanceRecord, type Employee, type ShiftType, type Device } from "@/lib/store";
 import { useAuth } from "@/lib/auth";
 import { Button } from "@/components/ui/button";
@@ -40,9 +46,7 @@ import {
   Download,
   Eye,
   Edit3,
-  RefreshCw,
   Sparkles,
-  TrendingUp,
   ShieldCheck,
   ShieldAlert,
   ChevronLeft,
@@ -55,7 +59,6 @@ import {
   Activity,
   Layers,
   AlertTriangle,
-  Award,
   ArrowUpRight,
   Sparkle,
   Flame,
@@ -66,6 +69,8 @@ import {
   Timer,
   Building2,
   Check,
+  Coins,
+  Banknote,
   Zap,
   Plus,
   Minus,
@@ -90,6 +95,8 @@ import {
   Info,
   CheckCheck,
   UploadCloud,
+  ScanFace,
+  X,
 } from "lucide-react";
 import { toast } from "sonner";
 import { HardwareBridgeModal } from "@/components/biometric/HardwareBridgeModal";
@@ -97,6 +104,9 @@ import { LiveBiometricFeed } from "@/components/biometric/LiveBiometricFeed";
 import { DeviceManagerHub } from "@/components/biometric/DeviceManagerHub";
 import { StaffBiometricDirectory } from "@/components/biometric/StaffBiometricDirectory";
 import { MonthlyStaffMatrixHub, getExportAttendanceStatus } from "@/components/attendance/MonthlyStaffMatrixHub";
+import { AwolAlertBanner } from "@/components/attendance/AwolAlertBanner";
+import { OtApprovalsHub } from "@/components/attendance/OtApprovalsHub";
+import { evaluateMonthlyLatePunches } from "@/lib/late-punch";
 import { UniversalUsbUploadModal } from "@/components/biometric/UniversalUsbUploadModal";
 
 // Utility: Parse time string in 12h, 24h, or with seconds into total minutes of the day
@@ -118,6 +128,24 @@ function parseTimeMinutes(s?: string): number {
   if (meridiem === "pm" && h < 12) h += 12;
   if (meridiem === "am" && h === 12) h = 0;
   return h * 60 + m;
+}
+
+// Utility: Resolves punch minutes with shift context (handles 12:xx AM midnight vs 12:xx PM noon)
+export function resolvePunchMinutes(punchTimeStr?: string, shiftStartMins?: number): number {
+  if (!punchTimeStr) return -1;
+  let mins = parseTimeMinutes(punchTimeStr);
+  if (mins < 0) return -1;
+
+  // If punch was entered as 12:xx with NO explicit am/pm (i.e. parsed to 720..779),
+  // but the shift starts near midnight / early morning (e.g. shiftStart < 360, between 00:00 and 06:00, or shiftStart >= 1260),
+  // then "12:xx" was intended as 12:xx AM (midnight, 00:xx)!
+  const hasExplicitMeridiem = /am|pm/i.test(punchTimeStr);
+  if (!hasExplicitMeridiem && mins >= 720 && mins < 780 && shiftStartMins !== undefined) {
+    if (shiftStartMins < 360 || shiftStartMins >= 1260) {
+      mins -= 720;
+    }
+  }
+  return mins;
 }
 
 // Utility: Format raw punch time string (e.g. "09:30", "18:45:00", "9:30 am") to clean "hh:mm AM/PM"
@@ -204,7 +232,7 @@ function getRecordHours(
     status?: string;
     regularized?: boolean;
   },
-  standardHours: number = 9
+  standardHours: number = 8
 ): EffectiveRecordHours {
   if (!rec || rec.status === "absent" || rec.status === "leave") {
     return { hoursWorked: 0, otHours: 0 };
@@ -259,8 +287,41 @@ function getRecordHours(
   return { hoursWorked: 0, otHours: 0 };
 }
 
+// Helper to parse/normalize date strings to YYYY-MM-DD
+function normalizeDateToYMD(dateInput?: string): string {
+  if (!dateInput) return "";
+  const trimmed = String(dateInput).trim().replace(/\s*\(.*?\)/g, "");
+  if (!trimmed) return "";
+  if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) return trimmed;
+  const parsed = new Date(trimmed);
+  if (!isNaN(parsed.getTime())) {
+    const y = parsed.getFullYear();
+    const m = String(parsed.getMonth() + 1).padStart(2, "0");
+    const d = String(parsed.getDate()).padStart(2, "0");
+    return `${y}-${m}-${d}`;
+  }
+  return trimmed;
+}
+
+function isLeaveActiveOnDate(leave: any, targetDateStr: string): boolean {
+  if (!leave || !targetDateStr) return false;
+  const startStr = normalizeDateToYMD(leave.from || leave.startDate || leave.date);
+  const endStr = normalizeDateToYMD(leave.to || leave.endDate || leave.from || leave.startDate || leave.date);
+  if (!startStr) return false;
+  if (endStr) {
+    return targetDateStr >= startStr && targetDateStr <= endStr;
+  }
+  return targetDateStr === startStr;
+}
+
 // Helper: Map granular punctuality into clean basic details (Present, Absent, Halfday)
 function getBasicPunctuality(punctuality: { status: string; label: string; color: string }) {
+  if (punctuality.status === "informed_leave") {
+    return {
+      label: "Informed Leave",
+      color: "bg-[#FB8B24]/10 text-[#d46d11] border-[#FB8B24]/30",
+    };
+  }
   if (punctuality.status === "present" || punctuality.status === "late") {
     return {
       label: "Present",
@@ -281,8 +342,8 @@ function getBasicPunctuality(punctuality: { status: string; label: string; color
   }
   if (punctuality.status === "leave") {
     return {
-      label: "Leave",
-      color: "bg-blue-500/10 text-blue-600 border-blue-500/20",
+      label: "Paid Leave",
+      color: "bg-[#55286F]/10 text-[#55286F] border-[#55286F]/25",
     };
   }
   if (punctuality.status === "holiday") {
@@ -334,11 +395,70 @@ function AttendancePage() {
     updateDevice,
     deleteDevice,
     loadCompanyState,
-    approveRestDayWork,
-    rejectRestDayWork,
   } = useStore();
   const employees = useMemo(() => (rawEmployees || []).filter(isActiveEmployee), [rawEmployees]);
   const { activeTenantId } = useAuth();
+
+  const [activeNavTab, setActiveNavTab] = useState<
+    "attendance" | "leave-calendar" | "shift-roster" | "kiosk" | "ot-approvals"
+  >(() => {
+    if (typeof window !== "undefined") {
+      const sp = new URLSearchParams(window.location.search);
+      const t = sp.get("tab");
+      if (t === "leave-calendar" || t === "leaves") return "leave-calendar";
+      if (t === "shift-roster" || t === "roster" || t === "shifts") return "shift-roster";
+      if (t === "kiosk" || t === "common-attendance") return "kiosk";
+      if (t === "ot-approvals" || t === "ot" || t === "overtime") return "ot-approvals";
+    }
+    return "attendance";
+  });
+
+  useEffect(() => {
+    const handlePopState = () => {
+      const sp = new URLSearchParams(window.location.search);
+      const t = sp.get("tab");
+      if (t === "leave-calendar" || t === "leaves") {
+        setActiveNavTab("leave-calendar");
+      } else if (t === "shift-roster" || t === "roster" || t === "shifts") {
+        setActiveNavTab("shift-roster");
+      } else if (t === "kiosk" || t === "common-attendance") {
+        setActiveNavTab("kiosk");
+      } else if (t === "ot-approvals" || t === "ot" || t === "overtime") {
+        setActiveNavTab("ot-approvals");
+      } else {
+        setActiveNavTab("attendance");
+      }
+    };
+    window.addEventListener("popstate", handlePopState);
+    return () => window.removeEventListener("popstate", handlePopState);
+  }, []);
+
+  const handleNavTabChange = (
+    tab: "attendance" | "leave-calendar" | "shift-roster" | "kiosk" | "ot-approvals"
+  ) => {
+    setActiveNavTab(tab);
+    if (typeof window !== "undefined") {
+      const url = new URL(window.location.href);
+      if (tab === "attendance") {
+        url.searchParams.delete("tab");
+      } else {
+        url.searchParams.set("tab", tab);
+      }
+      window.history.pushState({}, "", url.toString());
+    }
+  };
+
+  const pendingOtRestCount = useMemo(() => {
+    return (attendance || []).filter((a) => {
+      if (!a || !a.date || (!a.checkIn && !a.clockIn && !a.isRestDayWork)) return false;
+      const isSun = new Date(a.date + "T12:00:00Z").getUTCDay() === 0;
+      return (
+        (isSun || a.isRestDayWork) &&
+        a.restDayWorkStatus !== "approved" &&
+        a.restDayWorkStatus !== "rejected"
+      );
+    }).length;
+  }, [attendance]);
 
   // Primary Selected Date for Daily View
   const [selectedDate, setSelectedDate] = useState<string>(
@@ -456,9 +576,9 @@ function AttendancePage() {
     toast.success(`Unregistered terminal ${dev.name || dev.serialNumber}`);
   };
 
-  // Live Polling & Sync State
+  // Live Polling & Sync State (Auto-syncs every 10s by default)
   const [isSyncing, setIsSyncing] = useState(false);
-  const [pollingInterval, setPollingInterval] = useState<number>(30); // seconds (0 = off)
+  const [pollingInterval] = useState<number>(10); // seconds
   const [lastSyncedTime, setLastSyncedTime] = useState<string>(
     new Date().toLocaleTimeString()
   );
@@ -488,7 +608,7 @@ function AttendancePage() {
     date: string;
     checkIn: string;
     checkOut: string;
-    status: "present" | "half-day" | "absent" | "leave" | "late";
+    status: "present" | "half-day" | "absent" | "leave" | "late" | "informed_leave";
     otHours: number;
     reason: string;
     note: string;
@@ -610,6 +730,12 @@ function AttendancePage() {
 
       if (rosterItem) {
         if (rosterItem.shiftId === "off") {
+          const baseShift = shifts.find((s) => s.id === emp.shiftId) || shifts[0];
+          const dayOfWeek = new Date(dateStr).getDay();
+          // If auto-marked as Weekly Off on Saturday, but the shift specifies Saturday as working day, treat as working day
+          if (dayOfWeek === 6 && baseShift?.isSaturdayWorking !== false && (!rosterItem.shiftName || rosterItem.shiftName === "Weekly Off")) {
+            return { shift: baseShift, isWeeklyOff: false, isHoliday: false };
+          }
           return { shift: { name: "Weekly Off", start: "-", end: "-" }, isWeeklyOff: true, isHoliday: false };
         }
         const matched = shifts.find((s) => s.id === rosterItem.shiftId);
@@ -636,9 +762,11 @@ function AttendancePage() {
         graceTime: "15",
       };
 
-      // Check weekly off from branch / Sunday
-      const dayOfWeek = new Date(dateStr).getDay(); // 0 is Sunday
-      if (dayOfWeek === 0) {
+      // Check weekly off from shift's weekend policy (Saturday/Sunday)
+      const dayOfWeek = new Date(dateStr).getDay(); // 0 is Sunday, 6 is Saturday
+      const isShiftSunOff = defaultShift.isSundayWorking === false || defaultShift.isSundayWorking === undefined;
+      const isShiftSatOff = defaultShift.isSaturdayWorking === false;
+      if ((dayOfWeek === 0 && isShiftSunOff) || (dayOfWeek === 6 && isShiftSatOff)) {
         return { shift: defaultShift, isWeeklyOff: true, isHoliday: false };
       }
 
@@ -655,6 +783,20 @@ function AttendancePage() {
       emp: Employee,
       dateStr: string
     ) => {
+      // If manual/regularized attendance record explicitly specifies informed_leave / LOP
+      if (
+        rec?.status === "informed_leave" ||
+        rec?.status === "il" ||
+        (rec?.leaveType === "LOP" && rec?.isExcused) ||
+        (rec?.status === "leave" && (rec?.leaveType === "LOP" || rec?.isExcused))
+      ) {
+        return {
+          status: "informed_leave",
+          label: "Informed Leave (LOP)",
+          color: "bg-[#FB8B24]/10 text-[#d46d11] border-[#FB8B24]/30",
+        };
+      }
+
       // If approved leave exists
       const matchingLeave = (leaves || []).find(
         (l) =>
@@ -662,15 +804,24 @@ function AttendancePage() {
           (l.status || "").toLowerCase() === "approved" &&
           !l.type?.toLowerCase().includes("permission") &&
           !l.type?.toLowerCase().includes("short") &&
-          dateStr >= (l.from || (l as any).startDate || "") &&
-          dateStr <= (l.to || (l as any).endDate || "")
+          isLeaveActiveOnDate(l, dateStr)
       );
       if (matchingLeave) {
-        const isLop = matchingLeave.type?.toLowerCase().includes("lop") || matchingLeave.type?.toLowerCase().includes("loss");
+        const isLop =
+          matchingLeave.type?.toLowerCase().includes("lop") ||
+          matchingLeave.type?.toLowerCase().includes("loss") ||
+          matchingLeave.type?.toLowerCase().includes("unpaid");
+        if (isLop) {
+          return {
+            status: "informed_leave",
+            label: "Informed Leave (LOP)",
+            color: "bg-[#FB8B24]/10 text-[#d46d11] border-[#FB8B24]/30",
+          };
+        }
         return {
-          status: isLop ? "absent" : "leave",
-          label: isLop ? "LOP Leave" : "Approved Leave",
-          color: isLop ? "bg-rose-500/10 text-rose-600 border-rose-500/20" : "bg-blue-500/10 text-blue-500 border-blue-500/20",
+          status: "leave",
+          label: matchingLeave.type || "Paid Leave",
+          color: "bg-[#55286F]/10 text-[#55286F] border-[#55286F]/25",
         };
       }
 
@@ -722,8 +873,34 @@ function AttendancePage() {
           : { status: "pending", label: "Not Punched Yet", color: "bg-muted text-muted-foreground border-border" };
       }
 
+      // If record is regularized / approved by admin, always honor the admin's approved status
+      if (rec.regularized) {
+        const approvedStatus = (rec.status || "present").toLowerCase();
+        if (approvedStatus === "informed_leave" || approvedStatus === "il" || (rec.leaveType === "LOP" && rec.isExcused)) {
+          return { status: "informed_leave", label: "Informed Leave (Approved)", color: "bg-[#FB8B24]/10 text-[#d46d11] border-[#FB8B24]/30" };
+        }
+        if (approvedStatus === "present") {
+          return { status: "present", label: "Present (Approved)", color: "bg-emerald-500/10 text-emerald-600 border-emerald-500/20" };
+        }
+        if (approvedStatus === "half-day" || approvedStatus === "halfday") {
+          return { status: "half-day", label: "Half-Day (Approved)", color: "bg-amber-500/10 text-amber-600 border-amber-500/20" };
+        }
+        if (approvedStatus === "late") {
+          return { status: "late", label: "Late (Approved)", color: "bg-orange-500/10 text-orange-600 border-orange-500/20" };
+        }
+        if (approvedStatus === "leave") {
+          return { status: "leave", label: "Paid Leave (Approved)", color: "bg-[#55286F]/10 text-[#55286F] border-[#55286F]/25" };
+        }
+        if (approvedStatus === "absent") {
+          return { status: "absent", label: "Absent (Approved)", color: "bg-destructive/10 text-destructive border-destructive/20" };
+        }
+      }
+
       // If record has no punch timestamps but has an explicitly set status (e.g. Quick Mark or manual override)
       if (!rec.checkIn && !rec.clockIn) {
+        if (rec.status === "informed_leave" || rec.status === "il" || (rec.leaveType === "LOP" && rec.isExcused)) {
+          return { status: "informed_leave", label: "Informed Leave (LOP)", color: "bg-[#FB8B24]/10 text-[#d46d11] border-[#FB8B24]/30" };
+        }
         if (rec.status === "present") {
           return { status: "present", label: "Present", color: "bg-emerald-500/10 text-emerald-600 border-emerald-500/20" };
         }
@@ -734,7 +911,7 @@ function AttendancePage() {
           return { status: "late", label: "Late", color: "bg-orange-500/10 text-orange-600 border-orange-500/20" };
         }
         if (rec.status === "leave") {
-          return { status: "leave", label: "Approved Leave", color: "bg-blue-500/10 text-blue-500 border-blue-500/20" };
+          return { status: "leave", label: "Paid Leave", color: "bg-[#55286F]/10 text-[#55286F] border-[#55286F]/25" };
         }
         if (rec.status === "absent") {
           return { status: "absent", label: "Absent", color: "bg-destructive/10 text-destructive border-destructive/20" };
@@ -750,37 +927,68 @@ function AttendancePage() {
       const graceMinutes = parseInt(emp.graceTime || scheduled.shift.graceTime || "15", 10) || 0;
       const halfDayCutoff = emp.halfDayLoginTime || scheduled.shift.halfDayLoginTime || "12:00";
 
-      // Parse punch hours & minutes
-      let punchH = 0;
-      let punchM = 0;
-      if (punchTime.includes(":")) {
+      const parsedShiftStart = parseTimeMinutes(shiftStart);
+      const startMinutesTotal = parsedShiftStart >= 0 ? parsedShiftStart : 540;
+
+      const rawShiftEnd = scheduled.shift.end && scheduled.shift.end !== "-" ? scheduled.shift.end : "18:00";
+      const shiftEnd = rawShiftEnd.includes(":") ? rawShiftEnd : "18:00";
+      const parsedShiftEnd = parseTimeMinutes(shiftEnd);
+      const shiftEndMinutesTotal = parsedShiftEnd >= 0 ? parsedShiftEnd : 1080;
+
+      // Parse punch hours & minutes using robust parseTimeMinutes with 12h/24h and AM/PM support
+      let parsedPunch = resolvePunchMinutes(punchTime, startMinutesTotal);
+      if (parsedPunch < 0 && punchTime.includes(":")) {
         const parts = punchTime.split(":");
-        punchH = parseInt(parts[0], 10) || 0;
-        punchM = parseInt(parts[1], 10) || 0;
+        parsedPunch = (parseInt(parts[0], 10) || 0) * 60 + (parseInt(parts[1], 10) || 0);
       }
-      const punchMinutesTotal = punchH * 60 + punchM;
+      const punchMinutesTotal = parsedPunch >= 0 ? parsedPunch : 0;
 
-      const [startH, startM] = shiftStart.split(":").map((v) => parseInt(v, 10) || 0);
-      const startMinutesTotal = (startH || 0) * 60 + (startM || 0);
-      const graceLimitTotal = startMinutesTotal + graceMinutes;
+      // Support overnight / cross-midnight shifts (e.g. 23:00 to 01:00, or 22:00 to 06:00)
+      const isOvernight = shiftEndMinutesTotal <= startMinutesTotal;
+      const effectiveShiftStart = startMinutesTotal;
+      const effectiveShiftEnd = isOvernight ? shiftEndMinutesTotal + 1440 : shiftEndMinutesTotal;
+      const effectiveGraceLimit = effectiveShiftStart + graceMinutes;
 
-      const [halfH, halfM] = halfDayCutoff.split(":").map((v) => parseInt(v, 10) || 0);
-      const halfDayLimitTotal = (halfH || 12) * 60 + (halfM || 0);
+      // Normalize punch time for overnight shifts and early check-ins on post-midnight shifts
+      let effectivePunch = punchMinutesTotal;
+      if (isOvernight && punchMinutesTotal < startMinutesTotal) {
+        effectivePunch = punchMinutesTotal + 1440;
+      } else if (!isOvernight && startMinutesTotal < 360 && punchMinutesTotal >= 1200) {
+        // Early check-in before midnight for a shift starting shortly after midnight (e.g. 11:55 PM for a 00:28 shift)
+        effectivePunch = punchMinutesTotal - 1440;
+      }
 
-      const isLateCheckIn = punchMinutesTotal > graceLimitTotal;
+      // Normalize half-day cutoff
+      let effectiveHalfDayLimit: number;
+      const parsedHalfDay = parseTimeMinutes(halfDayCutoff);
+      const rawHalfDayTotal = parsedHalfDay >= 0 ? parsedHalfDay : 720;
+      if (isOvernight) {
+        if (rawHalfDayTotal > startMinutesTotal && rawHalfDayTotal < effectiveShiftEnd) {
+          effectiveHalfDayLimit = rawHalfDayTotal;
+        } else if (rawHalfDayTotal + 1440 > startMinutesTotal && rawHalfDayTotal + 1440 < effectiveShiftEnd) {
+          effectiveHalfDayLimit = rawHalfDayTotal + 1440;
+        } else {
+          // Default to midpoint of overnight shift
+          effectiveHalfDayLimit = Math.round((effectiveShiftStart + effectiveShiftEnd) / 2);
+        }
+      } else {
+        if (rawHalfDayTotal > effectiveShiftStart && rawHalfDayTotal < effectiveShiftEnd) {
+          effectiveHalfDayLimit = rawHalfDayTotal;
+        } else {
+          // If default 12:00 falls outside the shift range (e.g. 00:28 - 03:00 shift), use shift midpoint
+          effectiveHalfDayLimit = Math.round((effectiveShiftStart + effectiveShiftEnd) / 2);
+        }
+      }
+
+      const isLateCheckIn = effectivePunch > effectiveGraceLimit;
       const isMissedOut = Boolean(
         rec.isMissedCheckout ||
         (rec.clockOut === "22:00" && (rec.isAutoClosed || (rec as any).autoCloseReason)) ||
         ((!rec.checkOut && !rec.clockOut) && isPast)
       );
 
-      const rawShiftEnd = scheduled.shift.end && scheduled.shift.end !== "-" ? scheduled.shift.end : "18:00";
-      const shiftEnd = rawShiftEnd.includes(":") ? rawShiftEnd : "18:00";
-      const [endH, endM] = shiftEnd.split(":").map((v) => parseInt(v, 10) || 0);
-      const shiftEndMinutesTotal = (endH || 18) * 60 + (endM || 0);
-
       // 1. Post-Shift Punch: Checked in at or after scheduled shift end time (e.g., 9:26 PM for a 09:00 - 18:00 shift)
-      if (punchMinutesTotal >= shiftEndMinutesTotal) {
+      if (effectivePunch >= effectiveShiftEnd) {
         return {
           status: "absent",
           label: "Invalid (Post-Shift Punch)",
@@ -798,7 +1006,7 @@ function AttendancePage() {
       }
 
       // If record is marked half-day or missed checkout
-      if (rec.status === "halfday" || rec.status === "half-day" || isMissedOut || punchMinutesTotal >= halfDayLimitTotal) {
+      if (rec.status === "halfday" || rec.status === "half-day" || isMissedOut || effectivePunch >= effectiveHalfDayLimit) {
         return {
           status: "half-day",
           label: isMissedOut ? "Half-Day (Missed Out)" : "Half-Day Session",
@@ -806,16 +1014,16 @@ function AttendancePage() {
         };
       }
 
-      if (punchMinutesTotal <= startMinutesTotal) {
+      if (effectivePunch <= effectiveShiftStart) {
         return { status: "present", label: "On Time", color: "bg-emerald-500/10 text-emerald-600 border-emerald-500/20" };
       }
 
-      if (punchMinutesTotal <= graceLimitTotal) {
-        const diff = punchMinutesTotal - startMinutesTotal;
+      if (effectivePunch <= effectiveGraceLimit) {
+        const diff = effectivePunch - effectiveShiftStart;
         return { status: "present", label: `Grace (${diff}m)`, color: "bg-teal-500/10 text-teal-600 border-teal-500/20" };
       }
 
-      const rawLateBy = punchMinutesTotal - startMinutesTotal;
+      const rawLateBy = effectivePunch - effectiveShiftStart;
       const lateBy = !isNaN(rawLateBy) && rawLateBy > 0 ? rawLateBy : 0;
 
       // Check for approved/pending permission on this date
@@ -871,9 +1079,38 @@ function AttendancePage() {
         }
       }
 
+      if (company?.latePunchControlEnabled) {
+        const lateSummary = evaluateMonthlyLatePunches(
+          emp,
+          dateStr.slice(0, 7),
+          attendance,
+          leaves,
+          company,
+          roster,
+          holidays
+        );
+        const dayEval = lateSummary.byDate[dateStr];
+        if (dayEval) {
+          if (dayEval.latePenaltyApplied === "half_day_converted") {
+            return {
+              status: "half-day",
+              label: `Half-Day (Late Limit · ${lateBy}m)`,
+              color: "bg-orange-50 text-orange-700 border-orange-200",
+            };
+          }
+          if (dayEval.latePenaltyApplied === "permission_deducted") {
+            return {
+              status: "present",
+              label: `Present (Perm -${dayEval.permissionMinutesDeducted}m)`,
+              color: "bg-indigo-500/10 text-indigo-600 border-indigo-500/20",
+            };
+          }
+        }
+      }
+
       return { status: "late", label: `Late (${lateBy}m)`, color: "bg-orange-500/10 text-orange-600 border-orange-500/20" };
     },
-    [leaves, company]
+    [leaves, company, attendance, roster, holidays]
   );
 
   // Daily Rows with Real-time Resolution
@@ -926,6 +1163,7 @@ function AttendancePage() {
         if (selectedStatus === "half-day" && punctuality.status !== "half-day") return false;
         if (selectedStatus === "absent" && punctuality.status !== "absent") return false;
         if (selectedStatus === "leave" && punctuality.status !== "leave") return false;
+        if (selectedStatus === "informed_leave" && punctuality.status !== "informed_leave") return false;
       }
 
       // Verification
@@ -957,11 +1195,12 @@ function AttendancePage() {
     let lateCount = 0;
     let halfDayCount = 0;
     let leaveCount = 0;
+    let informedLeaveCount = 0;
     let absentCount = 0;
     let totalWorkingHours = 0;
     let totalOTHours = 0;
 
-    dailyRows.forEach(({ rec, punctuality }) => {
+    dailyRows.forEach(({ rec, punctuality, scheduled }) => {
       if (punctuality.status === "present") {
         presentCount++;
         if (punctuality.label.includes("Grace")) graceCount++;
@@ -971,13 +1210,15 @@ function AttendancePage() {
         lateCount++;
       } else if (punctuality.status === "half-day") {
         halfDayCount++;
+      } else if (punctuality.status === "informed_leave") {
+        informedLeaveCount++;
       } else if (punctuality.status === "leave") {
         leaveCount++;
       } else if (punctuality.status === "absent") {
         absentCount++;
       }
 
-      const recH = getRecordHours(rec, company.workingHoursPerDay || 9);
+      const recH = getRecordHours(rec, scheduled?.shift?.workingHours ?? company.workingHoursPerDay ?? 8);
       totalWorkingHours += recH.hoursWorked;
       totalOTHours += recH.otHours;
     });
@@ -993,40 +1234,13 @@ function AttendancePage() {
       lateCount,
       halfDayCount,
       leaveCount,
+      informedLeaveCount,
       absentCount,
       totalWorkingHours: Math.round(totalWorkingHours * 10) / 10,
       totalOTHours: Math.round(totalOTHours * 10) / 10,
       attendancePercentage,
     };
   }, [dailyRows, activeEmployees.length]);
-
-  // Quick Approve & Reject Rest Day / Sunday Work Handlers
-  const handleApproveRestDay = useCallback(
-    async (rec?: AttendanceRecord, emp?: Employee) => {
-      if (!rec || !emp) return;
-      try {
-        const hrs = rec.hoursWorked || 8;
-        await approveRestDayWork(rec.id, hrs, "Admin");
-        toast.success(`✨ Approved ${hrs}h Sunday work for ${emp.name}!`);
-      } catch (err: any) {
-        toast.error(err?.message || "Failed to approve Sunday work");
-      }
-    },
-    [approveRestDayWork]
-  );
-
-  const handleRejectRestDay = useCallback(
-    async (rec?: AttendanceRecord, emp?: Employee) => {
-      if (!rec || !emp) return;
-      try {
-        await rejectRestDayWork(rec.id, "Declined by Admin", "Admin");
-        toast.info(`Declined Sunday work for ${emp.name}.`);
-      } catch (err: any) {
-        toast.error(err?.message || "Failed to decline Sunday work");
-      }
-    },
-    [rejectRestDayWork]
-  );
 
   // Open Manual Edit Punch / Regularization Dialog for specific employee & date
   const handleOpenRegularize = useCallback(
@@ -1062,13 +1276,36 @@ function AttendancePage() {
         }
       }
 
+      let initialStatus: "present" | "half-day" | "absent" | "leave" | "late" | "informed_leave" =
+        (rec?.status === "informed_leave" || rec?.status === "il" || (rec?.leaveType === "LOP" && rec?.isExcused)
+          ? "informed_leave"
+          : (rec?.status as any) || "present");
+
+      if (!rec) {
+        const matchingLeave = (leaves || []).find(
+          (l) =>
+            (l.employeeId === emp.id || (emp.empCode && (l as any).empCode === emp.empCode) || l.employeeName === emp.name) &&
+            (l.status || "").toLowerCase() === "approved" &&
+            !l.type?.toLowerCase().includes("permission") &&
+            !l.type?.toLowerCase().includes("short") &&
+            isLeaveActiveOnDate(l, dateStr)
+        );
+        if (matchingLeave) {
+          const isLop =
+            matchingLeave.type?.toLowerCase().includes("lop") ||
+            matchingLeave.type?.toLowerCase().includes("loss") ||
+            matchingLeave.type?.toLowerCase().includes("unpaid");
+          initialStatus = isLop ? "informed_leave" : "leave";
+        }
+      }
+
       setRegularizeDialog({
         open: true,
         employeeId: emp.id,
         date: dateStr,
         checkIn: inTime,
         checkOut: outTime,
-        status: (rec?.status as any) || "present",
+        status: initialStatus,
         otHours: otVal,
         reason,
         note,
@@ -1094,6 +1331,18 @@ function AttendancePage() {
     const scheduled = getScheduledShiftForDate(emp, selectedDate);
     const defaultIn = scheduled.shift.start || "09:00";
     const defaultOut = scheduled.shift.end || "18:00";
+
+    // Rest-day work validation: restrict punching on weekly off or holiday if employee is disabled
+    const isSunDate = new Date(selectedDate + "T12:00:00Z").getUTCDay() === 0;
+    const isRest = Boolean(isSunDate || scheduled.isHoliday || scheduled.isWeeklyOff);
+    if (isRest && (status === "present" || status === "late" || status === "half-day")) {
+      const isAllowed = Boolean(emp.allowRestDayWorkAttendance || emp.attendanceProfile?.allowRestDayWorkAttendance);
+      if (!isAllowed) {
+        const restType = scheduled.isHoliday ? `Company Holiday (${scheduled.holidayName || "Holiday"})` : "Weekly Off";
+        toast.error(`Attendance Restricted: ${selectedDate} is a ${restType}. Rest-day attendance is disabled for ${emp.name}. Enable it in Rest Day Work settings.`);
+        return;
+      }
+    }
 
     // Do NOT enter regular shift times when using Quick Mark options
     const checkInTime =
@@ -1123,6 +1372,9 @@ function AttendancePage() {
         : 0;
 
     upsertAttendance({
+      ...(isRest && (status === "present" || status === "late" || status === "half-day")
+        ? { isRestDayWork: true, restDayWorkStatus: existing?.restDayWorkStatus || "pending" }
+        : {}),
       id: existing?.id || `att-${empId}-${selectedDate}`,
       employeeId: empId,
       employeeName: emp.name,
@@ -1163,6 +1415,9 @@ function AttendancePage() {
         : 0;
 
     let count = 0;
+    let skippedRestDayCount = 0;
+    const isSun = new Date(selectedDate + "T12:00:00Z").getUTCDay() === 0;
+
     selectedEmployeeIds.forEach((empId) => {
       const emp = employees.find((e) => e.id === empId);
       if (!emp) return;
@@ -1173,6 +1428,16 @@ function AttendancePage() {
       const scheduled = getScheduledShiftForDate(emp, selectedDate);
       const defaultIn = scheduled.shift.start || "09:00";
       const defaultOut = scheduled.shift.end || "18:00";
+
+      // Rest-day work check for bulk marking
+      const isRest = Boolean(isSun || scheduled.isHoliday || scheduled.isWeeklyOff);
+      if (isRest && (status === "present" || status === "late" || status === "half-day")) {
+        const isAllowed = Boolean(emp.allowRestDayWorkAttendance || emp.attendanceProfile?.allowRestDayWorkAttendance);
+        if (!isAllowed) {
+          skippedRestDayCount++;
+          return;
+        }
+      }
 
       // Do NOT enter regular shift times when using Quick Mark options
       const checkInTime =
@@ -1194,6 +1459,9 @@ function AttendancePage() {
           : undefined;
 
       upsertAttendance({
+        ...(isRest && (status === "present" || status === "late" || status === "half-day")
+          ? { isRestDayWork: true, restDayWorkStatus: existing?.restDayWorkStatus || "pending" }
+          : {}),
         id: existing?.id || `att-${empId}-${selectedDate}`,
         employeeId: empId,
         employeeName: emp.name,
@@ -1215,7 +1483,12 @@ function AttendancePage() {
       count++;
     });
 
-    toast.success(`Marked "${status.toUpperCase()}" for ${count} employees`);
+    if (count > 0) {
+      toast.success(`Marked "${status.toUpperCase()}" for ${count} employees`);
+    }
+    if (skippedRestDayCount > 0) {
+      toast.warning(`Skipped ${skippedRestDayCount} employee(s) on rest day/holiday because rest-day attendance is not enabled for them.`);
+    }
     setSelectedEmployeeIds([]);
   };
 
@@ -1234,22 +1507,32 @@ function AttendancePage() {
 
     // Calculate hours worked
     const stdHours = company.workingHoursPerDay || 9;
+    const isNoWorkStatus = status === "absent" || status === "leave" || status === "informed_leave";
     let hoursWorked = stdHours;
-    if (checkIn && checkOut && status !== "absent" && status !== "leave") {
+    if (checkIn && checkOut && !isNoWorkStatus) {
       const computed = computeWorkedHours(checkIn, checkOut, stdHours);
       hoursWorked = computed.hoursWorked > 0 ? computed.hoursWorked : stdHours;
     } else if (status === "half-day") {
       hoursWorked = stdHours / 2;
-    } else if (status === "absent" || status === "leave") {
+    } else if (isNoWorkStatus) {
       hoursWorked = 0;
     }
 
-    const cleanCheckIn = status === "absent" || status === "leave" ? undefined : (checkIn || undefined);
-    const cleanCheckOut = status === "absent" || status === "leave" ? undefined : (checkOut || undefined);
+    const cleanCheckIn = isNoWorkStatus ? undefined : (checkIn || undefined);
+    const cleanCheckOut = isNoWorkStatus ? undefined : (checkOut || undefined);
 
     const isSunDate = new Date(date + "T12:00:00Z").getUTCDay() === 0;
     const scheduledForDate = emp ? getScheduledShiftForDate(emp, date) : undefined;
     const isRestWork = Boolean((isSunDate || scheduledForDate?.isHoliday || scheduledForDate?.isWeeklyOff) && cleanCheckIn);
+
+    if (isRestWork && emp) {
+      const isRestAllowed = Boolean(emp.allowRestDayWorkAttendance || emp.attendanceProfile?.allowRestDayWorkAttendance);
+      if (!isRestAllowed) {
+        const restType = scheduledForDate?.isHoliday ? `Company Holiday (${scheduledForDate.holidayName || "Holiday"})` : "Weekly Off";
+        toast.error(`Attendance Restricted: ${date} is a ${restType}. Rest-day attendance is not enabled for ${emp.name}. Enable it in Rest Day Work settings.`);
+        return;
+      }
+    }
 
     upsertAttendance({
       ...(isRestWork ? { isRestDayWork: true, restDayWorkStatus: existing?.restDayWorkStatus || "pending" } : {}),
@@ -1260,6 +1543,8 @@ function AttendancePage() {
       department: emp?.department,
       date,
       status: status === "late" ? "present" : status,
+      leaveType: status === "informed_leave" ? "LOP" : existing?.leaveType,
+      isExcused: status === "informed_leave" ? true : existing?.isExcused,
       checkIn: cleanCheckIn,
       checkOut: cleanCheckOut,
       clockIn: cleanCheckIn,
@@ -1335,6 +1620,8 @@ function AttendancePage() {
     const csvRows = [headers.join(",")];
 
     dailyRows.forEach(({ emp, rec, scheduled, punctuality, branch }) => {
+      const stdH = scheduled?.shift?.workingHours ?? company.workingHoursPerDay ?? 8;
+      const recH = getRecordHours(rec, stdH);
       const row = [
         `"${selectedDate}"`,
         `"${emp.empCode || ""}"`,
@@ -1344,8 +1631,8 @@ function AttendancePage() {
         `"${scheduled.shift.name || "General"}"`,
         `"${rec?.checkIn || rec?.clockIn || "-"}"`,
         `"${rec?.checkOut || rec?.clockOut || "-"}"`,
-        getRecordHours(rec, company.workingHoursPerDay || 9).hoursWorked,
-        getRecordHours(rec, company.workingHoursPerDay || 9).otHours,
+        recH.hoursWorked,
+        recH.otHours,
         `"${getExportAttendanceStatus(punctuality)}"`,
         `"${punctuality.label}"`,
         rec?.faceVerified ? "Yes" : "No",
@@ -1384,97 +1671,198 @@ function AttendancePage() {
 
   return (
     <div className="space-y-6 animate-in fade-in duration-300">
-      {/* Top Header & Live Sync Banner */}
-      <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4 bg-gradient-to-r from-card via-card to-muted/30 p-6 rounded-2xl border border-border shadow-sm">
-        <div className="space-y-1">
-          <div className="flex items-center gap-3">
-            <div className="p-2.5 rounded-xl bg-primary/10 text-primary">
-              <Activity className="h-6 w-6 animate-pulse" />
-            </div>
-            <div>
-              <div className="flex items-center gap-2">
-                <Badge variant="outline" className="bg-emerald-500/10 text-emerald-600 border-emerald-500/20 text-xs px-2 py-0.5">
-                  <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 mr-1.5 animate-ping" />
-                  Live Sync
+      {/* Top Section Frosted Capsule Tab Bar (Left-aligned) */}
+      <div className="flex items-center justify-start gap-4 flex-wrap pb-1">
+        <div className="inline-flex items-center gap-1 p-1 sm:gap-1.5 sm:p-1.5 rounded-full border border-primary/35 dark:border-primary/45 bg-card/75 dark:bg-card/50 backdrop-blur-xl shadow-xs shadow-primary/5">
+          <button
+            type="button"
+            onClick={() => handleNavTabChange("attendance")}
+            className={cn(
+              "relative px-4 sm:px-5 py-2 text-xs sm:text-sm font-medium rounded-full transition-colors flex items-center gap-2 select-none cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-ring",
+              activeNavTab === "attendance"
+                ? "text-primary-foreground font-semibold"
+                : "text-muted-foreground hover:text-foreground"
+            )}
+          >
+            {activeNavTab === "attendance" && (
+              <motion.div
+                layoutId="attendanceSectionActivePill"
+                className="absolute inset-0 bg-primary rounded-full shadow-sm"
+                transition={{ type: "spring", stiffness: 450, damping: 32 }}
+              />
+            )}
+            <span className="relative z-10 flex items-center gap-2">
+              <CalendarCheck className="h-4 w-4 shrink-0" />
+              <span>Attendance</span>
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => handleNavTabChange("leave-calendar")}
+            className={cn(
+              "relative px-4 sm:px-5 py-2 text-xs sm:text-sm font-medium rounded-full transition-colors flex items-center gap-2 select-none cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-ring",
+              activeNavTab === "leave-calendar"
+                ? "text-primary-foreground font-semibold"
+                : "text-muted-foreground hover:text-foreground"
+            )}
+          >
+            {activeNavTab === "leave-calendar" && (
+              <motion.div
+                layoutId="attendanceSectionActivePill"
+                className="absolute inset-0 bg-primary rounded-full shadow-sm"
+                transition={{ type: "spring", stiffness: 450, damping: 32 }}
+              />
+            )}
+            <span className="relative z-10 flex items-center gap-2">
+              <CalendarDays className="h-4 w-4 shrink-0" />
+              <span>Leave Management</span>
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => handleNavTabChange("shift-roster")}
+            className={cn(
+              "relative px-4 sm:px-5 py-2 text-xs sm:text-sm font-medium rounded-full transition-colors flex items-center gap-2 select-none cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-ring",
+              activeNavTab === "shift-roster"
+                ? "text-primary-foreground font-semibold"
+                : "text-muted-foreground hover:text-foreground"
+            )}
+          >
+            {activeNavTab === "shift-roster" && (
+              <motion.div
+                layoutId="attendanceSectionActivePill"
+                className="absolute inset-0 bg-primary rounded-full shadow-sm"
+                transition={{ type: "spring", stiffness: 450, damping: 32 }}
+              />
+            )}
+            <span className="relative z-10 flex items-center gap-2">
+              <Clock className="h-4 w-4 shrink-0" />
+              <span>Shift Roster</span>
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => handleNavTabChange("kiosk")}
+            className={cn(
+              "relative px-4 sm:px-5 py-2 text-xs sm:text-sm font-medium rounded-full transition-colors flex items-center gap-2 select-none cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-ring",
+              activeNavTab === "kiosk"
+                ? "text-primary-foreground font-semibold"
+                : "text-muted-foreground hover:text-foreground"
+            )}
+          >
+            {activeNavTab === "kiosk" && (
+              <motion.div
+                layoutId="attendanceSectionActivePill"
+                className="absolute inset-0 bg-primary rounded-full shadow-sm"
+                transition={{ type: "spring", stiffness: 450, damping: 32 }}
+              />
+            )}
+            <span className="relative z-10 flex items-center gap-2">
+              <ScanFace className="h-4 w-4 shrink-0" />
+              <span>Attendance Kiosk</span>
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => handleNavTabChange("ot-approvals")}
+            className={cn(
+              "relative px-4 sm:px-5 py-2 text-xs sm:text-sm font-medium rounded-full transition-colors flex items-center gap-2 select-none cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-ring",
+              activeNavTab === "ot-approvals"
+                ? "text-primary-foreground font-semibold"
+                : "text-muted-foreground hover:text-foreground"
+            )}
+          >
+            {activeNavTab === "ot-approvals" && (
+              <motion.div
+                layoutId="attendanceSectionActivePill"
+                className="absolute inset-0 bg-primary rounded-full shadow-sm"
+                transition={{ type: "spring", stiffness: 450, damping: 32 }}
+              />
+            )}
+            <span className="relative z-10 flex items-center gap-2">
+              <Timer className="h-4 w-4 shrink-0" />
+              <span>OT Approvals</span>
+              {pendingOtRestCount > 0 && (
+                <Badge
+                  variant="secondary"
+                  className={cn(
+                    "ml-0.5 px-1.5 py-0 text-[10px] font-bold rounded-full",
+                    activeNavTab === "ot-approvals"
+                      ? "bg-white/20 text-white"
+                      : "bg-amber-500/20 text-amber-700 dark:text-amber-300 border border-amber-500/30"
+                  )}
+                >
+                  {pendingOtRestCount}
                 </Badge>
-              </div>
-              <p className="text-sm text-muted-foreground mt-0.5">
-                Live biometric face logs, GPS geofence tracking, punctuality intelligence, and employee dossiers.
-              </p>
-            </div>
-          </div>
-        </div>
-
-        {/* Live Controls & Date Navigator */}
-        <div className="flex flex-wrap items-center gap-2.5">
-          {/* Polling Interval Selector */}
-          <div className="flex items-center gap-1.5 bg-muted/60 px-3 py-1.5 rounded-xl border border-border text-xs">
-            <Clock className="h-3.5 w-3.5 text-muted-foreground" />
-            <span className="text-muted-foreground">Auto-Sync:</span>
-            <select
-              value={pollingInterval}
-              onChange={(e) => setPollingInterval(Number(e.target.value))}
-              className="bg-transparent font-medium text-foreground focus:outline-none cursor-pointer"
-            >
-              <option value={10}>10s</option>
-              <option value={30}>30s</option>
-              <option value={60}>1m</option>
-              <option value={0}>Off</option>
-            </select>
-          </div>
-
-          {/* Sync Now Button */}
-          <Button
-            size="sm"
-            variant="outline"
-            onClick={() => handleLiveSync(false)}
-            disabled={isSyncing}
-            className="gap-1.5 h-9 rounded-xl shadow-xs"
-          >
-            <RefreshCw className={`h-3.5 w-3.5 ${isSyncing ? "animate-spin text-primary" : ""}`} />
-            <span>{isSyncing ? "Syncing..." : "Sync Now"}</span>
-          </Button>
-
-          {/* Regularize Manual Punch */}
-          <Button
-            size="sm"
-            variant="outline"
-            onClick={() => {
-              if (employees[0]) {
-                handleOpenRegularize(employees[0], selectedDate);
-              }
-            }}
-            className="gap-1.5 h-9 rounded-xl shadow-xs"
-          >
-            <Edit3 className="h-3.5 w-3.5 text-primary" />
-            <span>Regularize Punch</span>
-          </Button>
-
-          {/* Upload USB Biometric Logs */}
-          <Button
-            size="sm"
-            variant="outline"
-            onClick={() => setIsUsbUploadModalOpen(true)}
-            className="gap-1.5 h-9 rounded-xl shadow-xs border-primary/40 hover:bg-primary/5 text-primary font-medium"
-          >
-            <UploadCloud className="h-3.5 w-3.5 text-primary" />
-            <span>Upload USB Logs</span>
-          </Button>
-
-          {/* Export Report */}
-          <Button
-            size="sm"
-            onClick={handleExportCSV}
-            className="gap-1.5 h-9 rounded-xl shadow-xs bg-primary hover:bg-primary/90 text-primary-foreground font-medium"
-          >
-            <Download className="h-3.5 w-3.5" />
-            <span>Export CSV</span>
-          </Button>
+              )}
+            </span>
+          </button>
         </div>
       </div>
 
-      {/* Date Navigator & Quick Stats Banner */}
-      <div className="flex flex-col md:flex-row items-center justify-between gap-4 bg-card p-4 rounded-xl border border-border">
+      <AnimatePresence mode="wait">
+        {activeNavTab === "leave-calendar" ? (
+          <motion.div
+            key="leave-calendar-tab"
+            initial={{ opacity: 0, y: 6 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -6 }}
+            transition={{ duration: 0.18 }}
+          >
+            <LeaveCalendarPage isEmbedded />
+          </motion.div>
+        ) : activeNavTab === "shift-roster" ? (
+          <motion.div
+            key="shift-roster-tab"
+            initial={{ opacity: 0, y: 6 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -6 }}
+            transition={{ duration: 0.18 }}
+          >
+            <ShiftRosterPage isEmbedded />
+          </motion.div>
+        ) : activeNavTab === "kiosk" ? (
+          <motion.div
+            key="kiosk-tab"
+            initial={{ opacity: 0, y: 6 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -6 }}
+            transition={{ duration: 0.18 }}
+          >
+            <CommonAttendancePage isEmbedded />
+          </motion.div>
+        ) : activeNavTab === "ot-approvals" ? (
+          <motion.div
+            key="ot-approvals-tab"
+            initial={{ opacity: 0, y: 6 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -6 }}
+            transition={{ duration: 0.18 }}
+          >
+            <OtApprovalsHub
+              getScheduledShiftForDate={getScheduledShiftForDate}
+              onInspectRecord={(data) => {
+                setSelectedDate(data.date);
+                setInspectRecord(data);
+              }}
+            />
+          </motion.div>
+        ) : (
+          <motion.div
+            key="attendance-tab"
+            initial={{ opacity: 0, y: 6 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -6 }}
+            transition={{ duration: 0.18 }}
+            className="space-y-6"
+          >
+            <AwolAlertBanner />
+      {/* Date Navigator & Actions Banner */}
+      <div className="flex flex-col md:flex-row items-center justify-between gap-4 bg-card p-4 rounded-xl border border-border shadow-xs">
         {/* Date Selector Navigation */}
         <div className="flex items-center gap-2">
           <Button
@@ -1490,15 +1878,13 @@ function AttendancePage() {
             <ChevronLeft className="h-4 w-4" />
           </Button>
 
-          <div className="flex items-center gap-2 bg-muted/40 px-3 py-1.5 rounded-lg border border-border">
-            <CalendarIcon className="h-4 w-4 text-primary" />
-            <Input
-              type="date"
-              value={selectedDate}
-              onChange={(e) => setSelectedDate(e.target.value)}
-              className="h-7 border-0 bg-transparent p-0 font-semibold focus-visible:ring-0 w-auto cursor-pointer"
-            />
-          </div>
+          <Input
+            type="date"
+            value={selectedDate}
+            onChange={(e) => setSelectedDate(e.target.value)}
+            onClick={(e) => e.currentTarget.showPicker?.()}
+            className="h-8 border-0 bg-transparent p-0 px-1 font-semibold text-sm focus-visible:ring-0 w-auto cursor-pointer shadow-none"
+          />
 
           <Button
             size="icon"
@@ -1532,103 +1918,103 @@ function AttendancePage() {
           </span>
         </div>
 
-        {/* Sync Timestamp indicator */}
-        <div className="text-xs text-muted-foreground flex items-center gap-1.5">
-          <span className="h-2 w-2 rounded-full bg-emerald-500" />
-          <span>Last sync at {lastSyncedTime}</span>
+        {/* Live Controls & Actions */}
+        <div className="flex flex-wrap items-center gap-2.5">
+          {/* Last Sync Indicator */}
+          <div className="text-xs text-muted-foreground bg-muted/40 px-2.5 py-1.5 rounded-lg border border-border">
+            <span>Last sync at <span className="font-medium text-foreground">{lastSyncedTime}</span></span>
+          </div>
+
+          {/* Upload USB Biometric Logs */}
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => setIsUsbUploadModalOpen(true)}
+            className="gap-1.5 h-8 rounded-lg shadow-xs border-primary/40 hover:bg-primary/5 text-primary font-medium text-xs"
+          >
+            <UploadCloud className="h-3 w-3 text-primary" />
+            <span>Upload USB Logs</span>
+          </Button>
+
+          {/* Export Report */}
+          <Button
+            size="sm"
+            onClick={handleExportCSV}
+            className="gap-1.5 h-8 rounded-lg shadow-xs bg-primary hover:bg-primary/90 text-primary-foreground font-medium text-xs"
+          >
+            <Download className="h-3 w-3" />
+            <span>Export CSV</span>
+          </Button>
         </div>
       </div>
 
-      {/* KPI Cards Row */}
-      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3.5">
-        <Card className="rounded-xl border-border bg-card/60 shadow-xs">
-          <CardContent className="p-4">
-            <div className="flex items-center justify-between text-muted-foreground mb-1">
-              <span className="text-xs font-medium">Total Staff</span>
-              <User className="h-4 w-4 text-primary" />
-            </div>
-            <div className="font-display text-2xl font-bold text-foreground">
-              {dailyKPIs.totalEmployees}
-            </div>
-            <p className="text-[11px] text-muted-foreground mt-0.5">Active Headcount</p>
-          </CardContent>
-        </Card>
+      {/* KPI Cards Row (Minimal with Colored Borders and Capitalized Titles) */}
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+        {/* Total Staff */}
+        <div className="flex items-center justify-between px-4 py-3 rounded-xl bg-muted/80 hover:bg-muted dark:bg-muted/50 dark:hover:bg-muted/70 border border-primary/40 hover:border-primary/80 transition-all">
+          <span className="text-sm font-medium text-foreground/85 truncate">
+            Total Staff
+          </span>
+          <span className="text-base sm:text-lg font-semibold text-foreground shrink-0 ml-2">
+            {dailyKPIs.totalEmployees}
+          </span>
+        </div>
 
-        <Card className="rounded-xl border-emerald-500/20 bg-emerald-500/5 shadow-xs">
-          <CardContent className="p-4">
-            <div className="flex items-center justify-between text-emerald-600 dark:text-emerald-400 mb-1">
-              <span className="text-xs font-medium">Present Today</span>
-              <CheckCircle2 className="h-4 w-4" />
-            </div>
-            <div className="font-display text-2xl font-bold text-emerald-600 dark:text-emerald-400">
-              {dailyKPIs.presentCount}
-            </div>
-            <div className="flex items-center justify-between text-[11px] text-muted-foreground mt-0.5">
-              <span>{dailyKPIs.attendancePercentage}% Rate</span>
-              <span className="text-teal-600 font-medium">{dailyKPIs.onTimeCount} On-Time</span>
-            </div>
-          </CardContent>
-        </Card>
+        {/* Present Today */}
+        <div className="flex items-center justify-between px-4 py-3 rounded-xl bg-muted/80 hover:bg-muted dark:bg-muted/50 dark:hover:bg-muted/70 border border-emerald-500/40 hover:border-emerald-500/80 transition-all">
+          <span className="text-sm font-medium text-foreground/85 truncate">
+            Present
+          </span>
+          <span className="text-base sm:text-lg font-semibold text-foreground shrink-0 ml-2">
+            {dailyKPIs.presentCount}
+          </span>
+        </div>
 
-        <Card className="rounded-xl border-orange-500/20 bg-orange-500/5 shadow-xs">
-          <CardContent className="p-4">
-            <div className="flex items-center justify-between text-orange-600 dark:text-orange-400 mb-1">
-              <span className="text-xs font-medium">Late Marks</span>
-              <Timer className="h-4 w-4" />
-            </div>
-            <div className="font-display text-2xl font-bold text-orange-600 dark:text-orange-400">
-              {dailyKPIs.lateCount}
-            </div>
-            <p className="text-[11px] text-muted-foreground mt-0.5">
-              {dailyKPIs.graceCount} used grace window
-            </p>
-          </CardContent>
-        </Card>
+        {/* Late Marks */}
+        <div className="flex items-center justify-between px-4 py-3 rounded-xl bg-muted/80 hover:bg-muted dark:bg-muted/50 dark:hover:bg-muted/70 border border-orange-500/40 hover:border-orange-500/80 transition-all">
+          <span className="text-sm font-medium text-foreground/85 truncate">
+            Late Marks
+          </span>
+          <span className="text-base sm:text-lg font-semibold text-foreground shrink-0 ml-2">
+            {dailyKPIs.lateCount}
+          </span>
+        </div>
 
-        <Card className="rounded-xl border-amber-500/20 bg-amber-500/5 shadow-xs">
-          <CardContent className="p-4">
-            <div className="flex items-center justify-between text-amber-600 dark:text-amber-400 mb-1">
-              <span className="text-xs font-medium">Half-Day</span>
-              <Clock className="h-4 w-4" />
-            </div>
-            <div className="font-display text-2xl font-bold text-amber-600 dark:text-amber-400">
-              {dailyKPIs.halfDayCount}
-            </div>
-            <p className="text-[11px] text-muted-foreground mt-0.5">Afternoon sessions</p>
-          </CardContent>
-        </Card>
+        {/* Half-Day */}
+        <div className="flex items-center justify-between px-4 py-3 rounded-xl bg-muted/80 hover:bg-muted dark:bg-muted/50 dark:hover:bg-muted/70 border border-amber-500/40 hover:border-amber-500/80 transition-all">
+          <span className="text-sm font-medium text-foreground/85 truncate">
+            Half-Day
+          </span>
+          <span className="text-base sm:text-lg font-semibold text-foreground shrink-0 ml-2">
+            {dailyKPIs.halfDayCount}
+          </span>
+        </div>
 
-        <Card className="rounded-xl border-blue-500/20 bg-blue-500/5 shadow-xs">
-          <CardContent className="p-4">
-            <div className="flex items-center justify-between text-blue-600 dark:text-blue-400 mb-1">
-              <span className="text-xs font-medium">On Leave</span>
-              <CalendarCheck className="h-4 w-4" />
-            </div>
-            <div className="font-display text-2xl font-bold text-blue-600 dark:text-blue-400">
-              {dailyKPIs.leaveCount}
-            </div>
-            <p className="text-[11px] text-muted-foreground mt-0.5">Approved leaves</p>
-          </CardContent>
-        </Card>
+        {/* On Leave */}
+        <div className="flex items-center justify-between px-4 py-3 rounded-xl bg-muted/80 hover:bg-muted dark:bg-muted/50 dark:hover:bg-muted/70 border border-blue-500/40 hover:border-blue-500/80 transition-all">
+          <span className="text-sm font-medium text-foreground/85 truncate">
+            On Leave
+          </span>
+          <span className="text-base sm:text-lg font-semibold text-foreground shrink-0 ml-2">
+            {dailyKPIs.leaveCount}
+          </span>
+        </div>
 
-        <Card className="rounded-xl border-destructive/20 bg-destructive/5 shadow-xs">
-          <CardContent className="p-4">
-            <div className="flex items-center justify-between text-destructive mb-1">
-              <span className="text-xs font-medium">Absent / Pending</span>
-              <XCircle className="h-4 w-4" />
-            </div>
-            <div className="font-display text-2xl font-bold text-destructive">
-              {dailyKPIs.absentCount}
-            </div>
-            <p className="text-[11px] text-muted-foreground mt-0.5">No punch recorded</p>
-          </CardContent>
-        </Card>
+        {/* Absent */}
+        <div className="flex items-center justify-between px-4 py-3 rounded-xl bg-muted/80 hover:bg-muted dark:bg-muted/50 dark:hover:bg-muted/70 border border-rose-500/40 hover:border-rose-500/80 transition-all">
+          <span className="text-sm font-medium text-foreground/85 truncate">
+            Absent
+          </span>
+          <span className="text-base sm:text-lg font-semibold text-foreground shrink-0 ml-2">
+            {dailyKPIs.absentCount}
+          </span>
+        </div>
       </div>
 
       {/* Main Tabs (Daily Roster, Monthly Matrix, Analytics) */}
       <Tabs defaultValue="daily" className="space-y-4">
-        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 border-b border-border pb-2">
-          <TabsList className="bg-muted/60 p-1 rounded-xl">
+        <div className="border-b border-border pb-2">
+          <TabsList className="bg-muted/60 p-1 rounded-xl h-auto flex flex-wrap gap-1">
             <TabsTrigger value="daily" className="rounded-lg gap-1.5 text-xs font-medium">
               <Activity className="h-3.5 w-3.5" />
               Daily Live Roster
@@ -1636,10 +2022,6 @@ function AttendancePage() {
             <TabsTrigger value="matrix" className="rounded-lg gap-1.5 text-xs font-medium">
               <CalendarIcon className="h-3.5 w-3.5" />
               Monthly Staff Matrix
-            </TabsTrigger>
-            <TabsTrigger value="analytics" className="rounded-lg gap-1.5 text-xs font-medium">
-              <TrendingUp className="h-3.5 w-3.5" />
-              Punctuality Insights
             </TabsTrigger>
             <TabsTrigger value="devices" className="rounded-lg gap-1.5 text-xs font-medium">
               <Cpu className="h-3.5 w-3.5" />
@@ -1651,10 +2033,6 @@ function AttendancePage() {
               )}
             </TabsTrigger>
           </TabsList>
-
-          <span className="text-xs text-muted-foreground">
-            Showing <strong className="text-foreground">{filteredDailyRows.length}</strong> of {activeEmployees.length} employees
-          </span>
         </div>
 
         {/* TAB 1: DAILY LIVE ROSTER */}
@@ -1663,18 +2041,40 @@ function AttendancePage() {
           <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-6 xl:grid-cols-7 gap-2.5 bg-card p-3 rounded-xl border border-border">
             {/* Search Input */}
             <div className="relative sm:col-span-2 md:col-span-3 lg:col-span-2 xl:col-span-2">
-              <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
+              <Search className={cn("absolute left-2.5 top-2.5 h-4 w-4 transition-colors", searchQuery.trim() ? "text-primary" : "text-muted-foreground")} />
               <Input
                 placeholder="Search name, code, dept..."
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                className="pl-8 h-9 text-xs rounded-lg"
+                className={cn(
+                  "pl-8 pr-8 h-9 text-xs rounded-lg transition-all",
+                  searchQuery.trim()
+                    ? "bg-primary/10 border-primary/50 text-foreground font-medium ring-1 ring-primary/25 shadow-2xs"
+                    : "bg-background"
+                )}
               />
+              {searchQuery.trim() && (
+                <button
+                  type="button"
+                  onClick={() => setSearchQuery("")}
+                  className="absolute right-2.5 top-2.5 text-muted-foreground hover:text-foreground cursor-pointer"
+                  title="Clear search"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              )}
             </div>
 
             {/* Employment Type Filter */}
             <Select value={selectedEmploymentType} onValueChange={setSelectedEmploymentType}>
-              <SelectTrigger className="h-9 text-xs rounded-lg">
+              <SelectTrigger
+                className={cn(
+                  "h-9 text-xs rounded-lg transition-all",
+                  selectedEmploymentType !== "all"
+                    ? "bg-primary/15 border-primary/50 text-primary font-semibold ring-1 ring-primary/25 shadow-2xs [&>svg]:text-primary [&>svg]:opacity-100"
+                    : "bg-background"
+                )}
+              >
                 <SelectValue placeholder="Employment Type" />
               </SelectTrigger>
               <SelectContent>
@@ -1693,7 +2093,14 @@ function AttendancePage() {
 
             {/* Department Filter */}
             <Select value={selectedDept} onValueChange={setSelectedDept}>
-              <SelectTrigger className="h-9 text-xs rounded-lg">
+              <SelectTrigger
+                className={cn(
+                  "h-9 text-xs rounded-lg transition-all",
+                  selectedDept !== "all"
+                    ? "bg-primary/15 border-primary/50 text-primary font-semibold ring-1 ring-primary/25 shadow-2xs [&>svg]:text-primary [&>svg]:opacity-100"
+                    : "bg-background"
+                )}
+              >
                 <SelectValue placeholder="Department" />
               </SelectTrigger>
               <SelectContent>
@@ -1708,7 +2115,14 @@ function AttendancePage() {
 
             {/* Branch Filter */}
             <Select value={selectedBranch} onValueChange={setSelectedBranch}>
-              <SelectTrigger className="h-9 text-xs rounded-lg">
+              <SelectTrigger
+                className={cn(
+                  "h-9 text-xs rounded-lg transition-all",
+                  selectedBranch !== "all"
+                    ? "bg-primary/15 border-primary/50 text-primary font-semibold ring-1 ring-primary/25 shadow-2xs [&>svg]:text-primary [&>svg]:opacity-100"
+                    : "bg-background"
+                )}
+              >
                 <SelectValue placeholder="Branch" />
               </SelectTrigger>
               <SelectContent>
@@ -1723,7 +2137,14 @@ function AttendancePage() {
 
             {/* Shift Filter */}
             <Select value={selectedShift} onValueChange={setSelectedShift}>
-              <SelectTrigger className="h-9 text-xs rounded-lg">
+              <SelectTrigger
+                className={cn(
+                  "h-9 text-xs rounded-lg transition-all",
+                  selectedShift !== "all"
+                    ? "bg-primary/15 border-primary/50 text-primary font-semibold ring-1 ring-primary/25 shadow-2xs [&>svg]:text-primary [&>svg]:opacity-100"
+                    : "bg-background"
+                )}
+              >
                 <SelectValue placeholder="Shift" />
               </SelectTrigger>
               <SelectContent>
@@ -1738,7 +2159,14 @@ function AttendancePage() {
 
             {/* Attendance Status Filter */}
             <Select value={selectedStatus} onValueChange={setSelectedStatus}>
-              <SelectTrigger className="h-9 text-xs rounded-lg">
+              <SelectTrigger
+                className={cn(
+                  "h-9 text-xs rounded-lg transition-all",
+                  selectedStatus !== "all"
+                    ? "bg-primary/15 border-primary/50 text-primary font-semibold ring-1 ring-primary/25 shadow-2xs [&>svg]:text-primary [&>svg]:opacity-100"
+                    : "bg-background"
+                )}
+              >
                 <SelectValue placeholder="Status" />
               </SelectTrigger>
               <SelectContent>
@@ -1746,11 +2174,48 @@ function AttendancePage() {
                 <SelectItem value="present">Present (On-Time & Grace)</SelectItem>
                 <SelectItem value="late">Late Check-Ins</SelectItem>
                 <SelectItem value="half-day">Half-Day</SelectItem>
-                <SelectItem value="leave">On Leave</SelectItem>
+                <SelectItem value="leave">Paid Leave (PL)</SelectItem>
+                <SelectItem value="informed_leave">Informed Leave (IL / LOP)</SelectItem>
                 <SelectItem value="absent">Absent / No Punch</SelectItem>
               </SelectContent>
             </Select>
           </div>
+
+          {/* Active Filter Clear Helper Bar */}
+          {Boolean(
+            searchQuery.trim() ||
+            selectedEmploymentType !== "all" ||
+            selectedDept !== "all" ||
+            selectedBranch !== "all" ||
+            selectedShift !== "all" ||
+            selectedStatus !== "all"
+          ) && (
+            <div className="flex items-center justify-between px-3 py-1.5 bg-primary/5 border border-primary/20 rounded-xl text-xs animate-in fade-in">
+              <div className="flex items-center gap-2 text-primary font-medium">
+                <span className="h-2 w-2 rounded-full bg-primary animate-pulse" />
+                <span>Filters Active</span>
+                <span className="text-muted-foreground text-[11px]">
+                  (Showing {filteredDailyRows.length} of {activeEmployees.length} employees)
+                </span>
+              </div>
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => {
+                  setSearchQuery("");
+                  setSelectedEmploymentType("all");
+                  setSelectedDept("all");
+                  setSelectedBranch("all");
+                  setSelectedShift("all");
+                  setSelectedStatus("all");
+                }}
+                className="h-6 px-2 text-[11px] text-muted-foreground hover:text-destructive hover:bg-destructive/10 gap-1 rounded-md cursor-pointer"
+              >
+                <RotateCcw className="h-3 w-3" />
+                <span>Clear All Filters</span>
+              </Button>
+            </div>
+          )}
 
           {/* Multi-Select Bulk Actions Toolbar */}
           {showBatchSelection && (
@@ -1978,14 +2443,16 @@ function AttendancePage() {
                               )}
                               <span
                                 className={`absolute -bottom-0.5 -right-0.5 h-3 w-3 rounded-full border-2 border-card ${
-                                  punctuality.status === "present"
+                                  punctuality.status === "informed_leave"
+                                    ? "bg-[#FB8B24]"
+                                    : punctuality.status === "present"
                                     ? "bg-emerald-500"
                                     : punctuality.status === "late"
                                     ? "bg-orange-500"
                                     : punctuality.status === "half-day"
                                     ? "bg-amber-500"
                                     : punctuality.status === "leave"
-                                    ? "bg-blue-500"
+                                    ? "bg-[#55286F]"
                                     : "bg-destructive"
                                 }`}
                               />
@@ -2132,7 +2599,7 @@ function AttendancePage() {
                         {/* Work Hours & OT */}
                         <td className="p-3.5" onClick={(e) => e.stopPropagation()}>
                           {(() => {
-                            const hrs = getRecordHours(rec, company.workingHoursPerDay || 9);
+                            const hrs = getRecordHours(rec, scheduled.shift.workingHours ?? company.workingHoursPerDay ?? 8);
                             return (
                               <div className="space-y-0.5">
                                 <div className="font-medium text-xs text-foreground">
@@ -2152,20 +2619,22 @@ function AttendancePage() {
 
                         {/* Punctuality Status Badge */}
                         <td className="p-3.5" onClick={(e) => e.stopPropagation()}>
-                          {showAdvancedPunctuality ? (
-                            <Badge variant="outline" className={`px-2.5 py-1 text-xs font-semibold rounded-lg ${punctuality.color}`}>
-                              {punctuality.label}
-                            </Badge>
-                          ) : (
-                            (() => {
-                              const basic = getBasicPunctuality(punctuality);
-                              return (
-                                <Badge variant="outline" className={`px-2.5 py-1 text-xs font-semibold rounded-lg ${basic.color}`}>
-                                  {basic.label}
-                                </Badge>
-                              );
-                            })()
-                          )}
+                          <div className="space-y-1.5">
+                            {showAdvancedPunctuality ? (
+                              <Badge variant="outline" className={`px-2.5 py-1 text-xs font-semibold rounded-lg ${punctuality.color}`}>
+                                {punctuality.label}
+                              </Badge>
+                            ) : (
+                              (() => {
+                                const basic = getBasicPunctuality(punctuality);
+                                return (
+                                  <Badge variant="outline" className={`px-2.5 py-1 text-xs font-semibold rounded-lg ${basic.color}`}>
+                                    {basic.label}
+                                  </Badge>
+                                );
+                              })()
+                            )}
+                          </div>
                         </td>
 
                         {/* Action Buttons */}
@@ -2235,29 +2704,6 @@ function AttendancePage() {
                                 </Button>
                               </DropdownMenuTrigger>
                               <DropdownMenuContent align="end" className="w-44 rounded-xl shadow-lg">
-                                {rec && (punctuality.label.includes("Work") || punctuality.label.includes("Pending Approval") || rec.isRestDayWork) && (
-                                  <>
-                                    {rec.restDayWorkStatus !== "approved" && (
-                                      <DropdownMenuItem
-                                        onClick={() => handleApproveRestDay(rec, emp)}
-                                        className="font-semibold text-emerald-600 focus:text-emerald-700 cursor-pointer"
-                                      >
-                                        <CheckCircle2 className="h-3.5 w-3.5 mr-2 text-emerald-600" />
-                                        Approve {punctuality.label.includes("Holiday") ? "Holiday" : "Sunday"} Work
-                                      </DropdownMenuItem>
-                                    )}
-                                    {rec.restDayWorkStatus !== "rejected" && (
-                                      <DropdownMenuItem
-                                        onClick={() => handleRejectRestDay(rec, emp)}
-                                        className="font-semibold text-rose-600 focus:text-rose-700 cursor-pointer"
-                                      >
-                                        <XCircle className="h-3.5 w-3.5 mr-2 text-rose-600" />
-                                        Decline {punctuality.label.includes("Holiday") ? "Holiday" : "Sunday"} Work
-                                      </DropdownMenuItem>
-                                    )}
-                                    <DropdownMenuSeparator />
-                                  </>
-                                )}
                                 <DropdownMenuItem
                                   onClick={() => handleOpenRegularize(emp, selectedDate, rec)}
                                   className="font-semibold text-amber-600 cursor-pointer"
@@ -2267,9 +2713,10 @@ function AttendancePage() {
                                 <DropdownMenuSeparator />
                                 <DropdownMenuItem
                                   onClick={() => handleQuickMark(emp.id, "present")}
-                                  className="cursor-pointer"
+                                  className="cursor-pointer font-medium text-emerald-600 focus:text-emerald-700"
                                 >
-                                  Mark Present
+                                  <CheckCircle2 className="h-3.5 w-3.5 mr-2 text-emerald-600" />
+                                  Approve / Mark Present
                                 </DropdownMenuItem>
                                 <DropdownMenuItem
                                   onClick={() => handleQuickMark(emp.id, "late")}
@@ -2327,105 +2774,7 @@ function AttendancePage() {
           />
         </TabsContent>
 
-        {/* TAB 3: PUNCTUALITY INSIGHTS & LEADERBOARD */}
-        <TabsContent value="analytics" className="space-y-4 m-0">
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-            {/* Punctuality Leaderboard */}
-            <Card className="rounded-2xl border-border bg-card">
-              <CardHeader className="pb-3">
-                <CardTitle className="text-base flex items-center gap-2">
-                  <Award className="h-5 w-5 text-amber-500" />
-                  Top Punctual Champions
-                </CardTitle>
-                <CardDescription className="text-xs">
-                  Highest on-time arrival rate this month
-                </CardDescription>
-              </CardHeader>
-              <CardContent className="space-y-3">
-                {employees.slice(0, 5).map((emp, i) => (
-                  <div
-                    key={emp.id}
-                    className="flex items-center justify-between p-2 rounded-xl hover:bg-muted/40 transition-colors cursor-pointer"
-                    onClick={() => setDossierEmployee(emp)}
-                  >
-                    <div className="flex items-center gap-2.5">
-                      <span className={`h-6 w-6 rounded-full flex items-center justify-center font-bold text-xs ${
-                        i === 0 ? "bg-amber-500/20 text-amber-600" : i === 1 ? "bg-slate-300 dark:bg-slate-700 text-slate-700 dark:text-slate-300" : "bg-orange-500/20 text-orange-600"
-                      }`}>
-                        #{i + 1}
-                      </span>
-                      <div>
-                        <div className="font-semibold text-sm flex items-center gap-1.5">
-                          <span>{emp.name}</span>
-                          <EmploymentTypeBadge type={emp.employmentType} />
-                        </div>
-                        <div className="text-[11px] text-muted-foreground">{emp.department}</div>
-                      </div>
-                    </div>
-                    <Badge variant="outline" className="bg-emerald-500/10 text-emerald-600 border-emerald-500/20 text-xs font-semibold">
-                      98.{9 - i}% On-Time
-                    </Badge>
-                  </div>
-                ))}
-              </CardContent>
-            </Card>
-
-            {/* Shift Distribution */}
-            <Card className="rounded-2xl border-border bg-card">
-              <CardHeader className="pb-3">
-                <CardTitle className="text-base flex items-center gap-2">
-                  <Layers className="h-5 w-5 text-primary" />
-                  Shift Attendance Spread
-                </CardTitle>
-                <CardDescription className="text-xs">
-                  Daily participation across registered shifts
-                </CardDescription>
-              </CardHeader>
-              <CardContent className="space-y-4">
-                {shifts.map((shift) => (
-                  <div key={shift.id} className="space-y-1.5">
-                    <div className="flex items-center justify-between text-xs">
-                      <span className="font-medium">{shift.name} ({shift.start}-{shift.end})</span>
-                      <span className="text-muted-foreground font-semibold">88% Present</span>
-                    </div>
-                    <Progress value={88} className="h-2" />
-                  </div>
-                ))}
-              </CardContent>
-            </Card>
-
-            {/* Face & Biometric Verification Coverage */}
-            <Card className="rounded-2xl border-border bg-card">
-              <CardHeader className="pb-3">
-                <CardTitle className="text-base flex items-center gap-2">
-                  <ShieldCheck className="h-5 w-5 text-emerald-500" />
-                  Biometric Verification Health
-                </CardTitle>
-                <CardDescription className="text-xs">
-                  Rekognition & Geofencing Integrity
-                </CardDescription>
-              </CardHeader>
-              <CardContent className="space-y-3">
-                <div className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/20 flex items-center justify-between">
-                  <div>
-                    <div className="text-xs text-muted-foreground">Face Verification Success</div>
-                    <div className="font-bold text-lg text-emerald-600">99.4%</div>
-                  </div>
-                  <Camera className="h-6 w-6 text-emerald-500" />
-                </div>
-                <div className="p-3 rounded-xl bg-primary/10 border border-primary/20 flex items-center justify-between">
-                  <div>
-                    <div className="text-xs text-muted-foreground">Geofence Compliance</div>
-                    <div className="font-bold text-lg text-primary">97.8%</div>
-                  </div>
-                  <MapPin className="h-6 w-6 text-primary" />
-                </div>
-              </CardContent>
-            </Card>
-          </div>
-        </TabsContent>
-
-        {/* TAB 4: BIOMETRIC HARDWARE TERMINALS & ADMS HUB */}
+        {/* TAB 3: BIOMETRIC HARDWARE TERMINALS & ADMS HUB */}
         <TabsContent value="devices" className="space-y-4 m-0">
           {/* Sub-view switcher for Terminals vs Staff Directory vs Live Feed */}
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-border pb-2.5">
@@ -2944,7 +3293,8 @@ function AttendancePage() {
                         <SelectItem value="present">Present (Full Day)</SelectItem>
                         <SelectItem value="half-day">Half-Day Session</SelectItem>
                         <SelectItem value="late">Late Check-In</SelectItem>
-                        <SelectItem value="leave">Approved Leave</SelectItem>
+                        <SelectItem value="leave">Paid Leave (PL)</SelectItem>
+                        <SelectItem value="informed_leave">Informed Leave (IL / Loss of Pay)</SelectItem>
                         <SelectItem value="absent">Absent / No Punch</SelectItem>
                       </SelectContent>
                     </Select>
@@ -3178,6 +3528,9 @@ function AttendancePage() {
           handleLiveSync(false);
         }}
       />
+          </motion.div>
+        )}
+      </AnimatePresence>
 
     </div>
   );
@@ -3235,6 +3588,7 @@ function EmployeeAttendanceDossierModal({
   const [statusFilter, setStatusFilter] = useState("all");
   const [punctualityFilter, setPunctualityFilter] = useState("all");
   const [activeTab, setActiveTab] = useState<"table" | "calendar">("table");
+  const [dossierTab, setDossierTab] = useState<"attendance" | "earned-leave">("attendance");
 
   // Calculate Start & End Date based on Preset
   const { startDate, endDate } = useMemo(() => {
@@ -3335,7 +3689,7 @@ function EmployeeAttendanceDossierModal({
     let totalHours = 0;
     let totalOT = 0;
 
-    employeeHistory.forEach(({ rec, punctuality }) => {
+    employeeHistory.forEach(({ rec, punctuality, scheduled }) => {
       if (punctuality.status === "present") {
         presentDays++;
         if (punctuality.label.includes("Grace")) graceDays++;
@@ -3345,13 +3699,15 @@ function EmployeeAttendanceDossierModal({
         lateDays++;
       } else if (punctuality.status === "half-day") {
         halfDays++;
+      } else if (punctuality.status === "informed_leave") {
+        // Excused Loss of Pay - separate from unexcused absence
       } else if (punctuality.status === "leave") {
         leaveDays++;
       } else if (punctuality.status === "absent") {
         absentDays++;
       }
 
-      const recH = getRecordHours(rec, company.workingHoursPerDay || 9);
+      const recH = getRecordHours(rec, scheduled?.shift?.workingHours ?? company.workingHoursPerDay ?? 8);
       totalHours += recH.hoursWorked;
       totalOT += recH.otHours;
     });
@@ -3398,14 +3754,16 @@ function EmployeeAttendanceDossierModal({
     const csvRows = [headers.join(",")];
 
     filteredHistory.forEach(({ dateStr, dayName, scheduled, rec, punctuality }) => {
+      const stdH = scheduled?.shift?.workingHours ?? company.workingHoursPerDay ?? 8;
+      const recH = getRecordHours(rec, stdH);
       const row = [
         `"${dateStr}"`,
         `"${dayName}"`,
         `"${scheduled?.shift?.name || "General"}"`,
         `"${rec?.checkIn || rec?.clockIn || "-"}"`,
         `"${rec?.checkOut || rec?.clockOut || "-"}"`,
-        (() => { const h = getRecordHours(rec); return h.hoursWorked; })(),
-        (() => { const h = getRecordHours(rec); return h.otHours; })(),
+        recH.hoursWorked,
+        recH.otHours,
         `"${getExportAttendanceStatus(punctuality)}"`,
         `"${punctuality.label}"`,
         rec?.faceVerified ? "Yes" : "No",
@@ -3502,7 +3860,37 @@ function EmployeeAttendanceDossierModal({
           </div>
         </div>
 
-        {/* Date Range Presets & Filter Ribbon */}
+        {/* Dossier Sub-Navigation Bar */}
+        <div className="flex items-center gap-2 border-b border-border pb-3">
+          <Button
+            size="sm"
+            variant={dossierTab === "attendance" ? "default" : "outline"}
+            onClick={() => setDossierTab("attendance")}
+            className="text-xs h-9 rounded-xl font-semibold gap-1.5"
+          >
+            <Clock className="h-4 w-4" />
+            <span>Attendance & Punch Log</span>
+          </Button>
+
+          <Button
+            size="sm"
+            variant={dossierTab === "earned-leave" ? "default" : "outline"}
+            onClick={() => setDossierTab("earned-leave")}
+            className="text-xs h-9 rounded-xl font-semibold gap-1.5"
+          >
+            <Coins className="h-4 w-4 text-amber-500" />
+            <span>Earned Leave & Encashment</span>
+            <Badge variant="secondary" className="ml-1 text-[10px] px-1.5 py-0 font-bold">
+              {employee.leaveBalances?.EL ?? 15} EL
+            </Badge>
+          </Button>
+        </div>
+
+        {dossierTab === "earned-leave" ? (
+          <EmployeeLeaveEncashmentView employee={employee} />
+        ) : (
+          <>
+            {/* Date Range Presets & Filter Ribbon */}
         <div className="space-y-3 bg-muted/30 p-4 rounded-2xl border border-border">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex flex-wrap items-center gap-2">
@@ -3574,7 +3962,14 @@ function EmployeeAttendanceDossierModal({
             <div>
               <Label className="text-[11px] text-muted-foreground mb-1 block">Status Filter</Label>
               <Select value={statusFilter} onValueChange={setStatusFilter}>
-                <SelectTrigger className="h-8 text-xs rounded-lg">
+                <SelectTrigger
+                  className={cn(
+                    "h-8 text-xs rounded-lg transition-all",
+                    statusFilter !== "all"
+                      ? "bg-primary/15 border-primary/50 text-primary font-semibold ring-1 ring-primary/25 shadow-2xs [&>svg]:text-primary [&>svg]:opacity-100"
+                      : "bg-background"
+                  )}
+                >
                   <SelectValue placeholder="All Statuses" />
                 </SelectTrigger>
                 <SelectContent>
@@ -3591,7 +3986,14 @@ function EmployeeAttendanceDossierModal({
             <div>
               <Label className="text-[11px] text-muted-foreground mb-1 block">Punctuality Filter</Label>
               <Select value={punctualityFilter} onValueChange={setPunctualityFilter}>
-                <SelectTrigger className="h-8 text-xs rounded-lg">
+                <SelectTrigger
+                  className={cn(
+                    "h-8 text-xs rounded-lg transition-all",
+                    punctualityFilter !== "all"
+                      ? "bg-primary/15 border-primary/50 text-primary font-semibold ring-1 ring-primary/25 shadow-2xs [&>svg]:text-primary [&>svg]:opacity-100"
+                      : "bg-background"
+                  )}
+                >
                   <SelectValue placeholder="All Punctuality" />
                 </SelectTrigger>
                 <SelectContent>
@@ -3759,7 +4161,7 @@ function EmployeeAttendanceDossierModal({
 
                       <td className="p-3">
                         {(() => {
-                          const hrs = getRecordHours(rec, company.workingHoursPerDay || 9);
+                          const hrs = getRecordHours(rec, scheduled?.shift?.workingHours ?? company.workingHoursPerDay ?? 8);
                           return (
                             <>
                               <div className="font-medium">
@@ -3830,7 +4232,9 @@ function EmployeeAttendanceDossierModal({
             </table>
           </div>
         </div>
-      </DialogContent>
+      </>
+    )}
+  </DialogContent>
     </Dialog>
   );
 }

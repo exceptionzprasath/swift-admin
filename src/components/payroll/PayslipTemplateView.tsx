@@ -16,9 +16,12 @@ export interface PayslipTemplateViewProps {
   rawPresentDays?: number;
   weekOffDays?: number;
   weekOffEnabled?: boolean;
+  includeSundaySalary?: boolean;
+  sundayDays?: number;
   leaveDays?: number;
   holidayDays?: number;
   sundayWorkDays?: number;
+  restDayWorkDays?: number;
   pendingAdvance?: number;
   onDownloadPdf?: () => void;
   onPrint?: () => void;
@@ -40,9 +43,12 @@ export const PayslipTemplateView: React.FC<PayslipTemplateViewProps> = ({
   rawPresentDays,
   weekOffDays = 4,
   weekOffEnabled = true,
+  includeSundaySalary = false,
+  sundayDays = 4,
   leaveDays = 0,
   holidayDays = 0,
   sundayWorkDays = 0,
+  restDayWorkDays,
   pendingAdvance = 0,
   onDownloadPdf,
   onPrint,
@@ -72,7 +78,8 @@ export const PayslipTemplateView: React.FC<PayslipTemplateViewProps> = ({
     // fallback
   }
 
-  const workingDays = company.workingDaysPerMonth || 26;
+  const empShift = company.shifts?.find((s) => s.id === employee.shiftId);
+  const workingDays = empShift?.workingDaysPerMonth ?? company.workingDaysPerMonth ?? 26;
   const actualPresent = rawPresentDays !== undefined ? rawPresentDays : (computation.daysWorked !== undefined ? computation.daysWorked : workingDays);
   const effectivePaidDays = paidDays !== undefined ? paidDays : (weekOffEnabled ? actualPresent + weekOffDays : actualPresent);
   
@@ -241,7 +248,13 @@ export const PayslipTemplateView: React.FC<PayslipTemplateViewProps> = ({
 
   deductionItems.push({ name: "TDS (INCOME TAX)", amount: computation.deductions.tds || 0 });
   deductionItems.push({ name: "ADVANCE/LOAN", amount: (computation.deductions.advance || 0) + (computation.deductions.loan || 0) });
-  deductionItems.push({ name: "FINE & DAMAGES", amount: computation.deductions.fineAndDamages || 0 });
+  const awolPenaltyTotal = (computation as any).awolPenaltyTotal || (computation.deductions as any)?.awolPenaltyTotal || 0;
+  const awolUnexcusedDays = (computation as any).unexcusedAbsentDays || 0;
+  const awolPenaltyRate = (computation as any).awolPenaltyAmountPerDay || company.awolPenaltyAmountPerDay || 500;
+  deductionItems.push({
+    name: awolPenaltyTotal > 0 ? "FINES / AWOL PENALTY" : "FINE & DAMAGES",
+    amount: computation.deductions.fineAndDamages || 0,
+  });
   deductionItems.push({ name: "LABOUR WELFARE (LWF)", amount: computation.deductions.lwf || 0 });
   deductionItems.push({ name: "OTHER DEDUCTIONS", amount: computation.deductions.otherDeductions || 0 });
   (computation.extraDeductions || []).forEach((ed) => {
@@ -492,14 +505,21 @@ export const PayslipTemplateView: React.FC<PayslipTemplateViewProps> = ({
               <span className="text-sm font-black">{weekOffDays}</span>
             </div>
 
+            {includeSundaySalary && (
+              <div className="p-2 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-700 dark:text-emerald-300">
+                <span className="block text-[10px] uppercase font-bold">Paid Sundays</span>
+                <span className="text-sm font-black">{sundayDays}</span>
+              </div>
+            )}
+
             <div className="p-2 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-700 dark:text-amber-300">
               <span className="block text-[10px] uppercase font-bold">Holidays</span>
               <span className="text-sm font-black">{holidayDays}</span>
             </div>
 
             <div className="p-2 rounded-xl bg-purple-500/10 border border-purple-500/30 text-purple-700 dark:text-purple-300">
-              <span className="block text-[10px] uppercase font-bold">Sunday Work</span>
-              <span className="text-sm font-black">{sundayWorkDays}</span>
+              <span className="block text-[10px] uppercase font-bold">Rest Day Work</span>
+              <span className="text-sm font-black">{restDayWorkDays !== undefined ? restDayWorkDays : sundayWorkDays}</span>
             </div>
 
             <div className="p-2 rounded-xl bg-card border border-border/70 shadow-2xs">
@@ -624,6 +644,15 @@ export const PayslipTemplateView: React.FC<PayslipTemplateViewProps> = ({
             </div>
 
           </div>
+
+          {/* AWOL Penalty Breakdown (when applicable) */}
+          {awolPenaltyTotal > 0 && (
+            <div className="mt-2.5 px-3 py-1.5 rounded-lg bg-rose-500/10 border border-rose-500/25 flex items-center justify-between text-[11px] font-semibold text-rose-700 dark:text-rose-300">
+              <span>
+                AWOL Penalty: {awolUnexcusedDays} Uninformed Absent Days × ₹{formatInr(awolPenaltyRate)}/day = ₹{formatInr(awolPenaltyTotal)}
+              </span>
+            </div>
+          )}
 
           {/* Amount In Words */}
           <div className="mt-2.5 pt-2 border-t border-border/60 flex flex-wrap items-center justify-between text-[11px] text-muted-foreground">

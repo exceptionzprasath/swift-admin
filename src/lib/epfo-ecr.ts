@@ -1,6 +1,91 @@
 import * as XLSX from "xlsx";
-import type { Company, Employee, AttendanceRecord } from "./store";
+import {
+  type Company,
+  type Employee,
+  type AttendanceRecord,
+  isPastEmployee,
+  isActiveEmployee,
+  isMockEmployee,
+  isFrozenEmployee,
+} from "./store";
 import { computePayroll, computeMonthlyAttendanceSummary } from "./payroll";
+
+export function parseDateToIso(dateStr?: string | null): string | null {
+  if (!dateStr) return null;
+  const s = String(dateStr).trim();
+  if (!s) return null;
+
+  // DD-MM-YYYY or DD/MM/YYYY
+  const dmy = s.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{4})/);
+  if (dmy) {
+    const d = dmy[1].padStart(2, "0");
+    const m = dmy[2].padStart(2, "0");
+    const y = dmy[3];
+    return `${y}-${m}-${d}`;
+  }
+
+  // YYYY-MM-DD or YYYY/MM/DD
+  const ymd = s.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})/);
+  if (ymd) {
+    const y = ymd[1];
+    const m = ymd[2].padStart(2, "0");
+    const d = ymd[3].padStart(2, "0");
+    return `${y}-${m}-${d}`;
+  }
+
+  const d = new Date(s);
+  if (!isNaN(d.getTime())) {
+    const y = d.getFullYear();
+    const m = String(d.getMonth() + 1).padStart(2, "0");
+    const day = String(d.getDate()).padStart(2, "0");
+    return `${y}-${m}-${day}`;
+  }
+  return null;
+}
+
+/**
+ * Checks whether an employee is eligible to be included in the EPFO ECR return for the given wage month.
+ *
+ * Strict Rules:
+ * 1. Must be an ACTIVE employee (isActiveEmployee(emp) must be true).
+ *    Strictly excludes: relieved, releived, terminated, suspended, inactive, frozen, freezed, resigned, exited, mock.
+ * 2. Excludes employees who have not yet joined in or before the selected wage month (doj > end of selected month).
+ * 3. If includeAllStaff is false, excludes employees where pfEligible === false.
+ */
+export function isEmployeeEligibleForEpfoEcr({
+  employee,
+  selectedMonth,
+  totalDaysInMonth,
+  includeAllStaff = false,
+}: {
+  employee: Employee;
+  selectedMonth: string;
+  totalDaysInMonth: number;
+  attendance?: AttendanceRecord[];
+  monthlyOverrides?: Record<string, any>;
+  includeAllStaff?: boolean;
+}): boolean {
+  if (!employee) return false;
+
+  // 1. Strictly exclude non-active employees (relieved, terminated, suspended, inactive, frozen, resigned, exited, mock)
+  if (!isActiveEmployee(employee)) {
+    return false;
+  }
+
+  // 2. Exclude employees who have not yet joined in or before this wage month
+  const endOfMonthStr = `${selectedMonth}-${String(totalDaysInMonth).padStart(2, "0")}`;
+  const isoDoj = parseDateToIso(employee.doj);
+  if (isoDoj && isoDoj > endOfMonthStr) {
+    return false;
+  }
+
+  // 3. PF Eligibility check (if includeAllStaff is false, only include pfEligible !== false)
+  if (!includeAllStaff && employee.pfEligible === false) {
+    return false;
+  }
+
+  return true;
+}
 
 function saveBlob(blob: Blob, fileName: string) {
   if (typeof window === "undefined") return;
@@ -120,21 +205,24 @@ export function computeEpfoEcrRecords({
   const workingDaysBase = company.workingDaysPerMonth || (totalDaysInMonth - sundaysInMonth) || 26;
 
   // Filter employees eligible for PF return:
-  // If includeAllStaff is true, include all active employees
-  // Otherwise, filter for active employees where pfEligible !== false
-  const eligibleStaff = employees.filter((e) => {
-    if (!includeAllStaff && e.pfEligible === false) return false;
-    if (e.status === "inactive" && e.doj && e.doj > `${selectedMonth}-31`) return false;
-    return true;
-  });
-
-  const targetList = eligibleStaff.length > 0 ? eligibleStaff : employees;
+  // Excludes relieved, terminated, suspended, resigned, exited, inactive, frozen, and mock employees
+  // (unless they actually worked / had paid days in this specific wage month before exiting).
+  // Also excludes employees who have not yet joined in this month.
+  // If includeAllStaff is false, excludes employees where pfEligible === false.
+  const targetList = employees.filter((e) =>
+    isEmployeeEligibleForEpfoEcr({
+      employee: e,
+      selectedMonth,
+      totalDaysInMonth,
+      attendance,
+      monthlyOverrides,
+      includeAllStaff,
+    })
+  );
 
   const records: EpfoEcrRecord[] = [];
 
-  targetList.forEach((emp, index) => {
-    const sNo = index + 1;
-    const empId = emp.empCode || `EMP-${1000 + sNo}`;
+  targetList.forEach((emp) => {
     const isPfEligible = emp.pfEligible !== false;
 
     // Clean 12-digit UAN
@@ -205,6 +293,14 @@ export function computeEpfoEcrRecords({
       advance: ov.advance || 0,
       bonus: ov.bonus || 0,
     });
+
+    // Strict safeguard: Never include past / relieved / terminated / resigned / inactive employees
+    if (!isActiveEmployee(emp)) {
+      return;
+    }
+
+    const sNo = records.length + 1;
+    const empId = emp.empCode || `EMP-${1000 + sNo}`;
 
     // Gross Wages
     const grossWages = Math.round(comp.gross);

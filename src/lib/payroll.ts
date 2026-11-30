@@ -1,4 +1,5 @@
 import type { Company, Employee, EarningComponent, DeductionComponent, SalaryStructure } from "./store";
+import { evaluateMonthlyLatePunches } from "./late-punch";
 
 export type DeductionCalculationMode = "flat" | "pctOfGross" | "pctOfBasic";
 
@@ -24,10 +25,13 @@ export type PayrollInputs = {
   nightHours?: number;
   variablePay?: number;
   otherEarnings?: number;
+  leaveEncashmentPay?: number;
+  leaveEncashmentDays?: number;
   otherDeductions?: DeductionInput;
   tds?: DeductionInput;
   fineAndDamages?: DeductionInput;
   lwf?: DeductionInput;
+  unexcusedAbsentDays?: number;
 };
 
 export function evaluateDeductionValue(
@@ -200,14 +204,16 @@ export function computePayroll(opts: {
   employee: Employee;
 } & PayrollInputs) {
   const { company: c, employee: e, ...inputs } = opts;
-  const wd = c.workingDaysPerMonth || 26;
+  const empShift = c.shifts?.find((s) => s.id === e.shiftId);
+  const wd = empShift?.workingDaysPerMonth ?? c.workingDaysPerMonth ?? 26;
+  const stdHours = empShift?.workingHours ?? c.workingHoursPerDay ?? 8;
   const paidDays = Math.max(0, inputs.daysWorked !== undefined ? inputs.daysWorked : wd);
   const prorateFactor = wd > 0 ? paidDays / wd : 1;
 
   // The employee's monthly fixed gross salary (e.g. ₹25,000 or ₹30,000)
   const rawGross = e.fixedSalary ?? e.basic ?? e.salary ?? 0;
   const fixedGross = typeof rawGross === "number" && !isNaN(rawGross) ? rawGross : 0;
-  const hourly = wd > 0 && (c.workingHoursPerDay || 8) > 0 && fixedGross > 0 ? fixedGross / (wd * (c.workingHoursPerDay || 8)) : 0;
+  const hourly = wd > 0 && stdHours > 0 && fixedGross > 0 ? fixedGross / (wd * stdHours) : 0;
 
   // 1. Resolve Salary Structure Components according to Company Master & Toggles
   // Merged Basic + DA (Core Mandatory Wage Head)
@@ -368,6 +374,24 @@ export function computePayroll(opts: {
     });
   }
 
+  // 12. Leave Encashment Payout
+  let encashmentPayout = inputs.leaveEncashmentPay || 0;
+  if (!encashmentPayout && (inputs.leaveEncashmentDays || 0) > 0) {
+    const encashDays = inputs.leaveEncashmentDays!;
+    const calcBase = c.elEncashmentCalculationBase || "basic_plus_da";
+    const baseAmount = calcBase === "gross_salary" ? fixedGross : (monthlyBasic + (c.daEnabled !== false ? Math.round(fixedGross * ((c.daPct ?? 13.33) / 100)) : 0));
+    const dailyRate = wd > 0 ? baseAmount / wd : 0;
+    encashmentPayout = Math.round(dailyRate * encashDays);
+  }
+  if (encashmentPayout > 0) {
+    earningsList.push({
+      id: "leaveEncashment",
+      name: "Leave Encashment",
+      amount: encashmentPayout,
+      c: { id: "leaveEncashment", name: "Leave Encashment", formula: "input", value: 0, prorate: false, taxable: true, includeInPf: false, includeInEsi: false, includeInGratuity: false },
+    });
+  }
+
   // TOTAL GROSS EARNINGS (Earned for this month based on days present)
   const gross = earningsList.reduce((sum, item) => sum + item.amount, 0);
 
@@ -491,13 +515,18 @@ export function computePayroll(opts: {
     tds = slabTds;
   }
 
-  // 6. Fine and Damages
-  let fineAndDamages = 0;
+  // 6. Fine and Damages + AWOL Penalty Deduction
+  let baseFineAndDamages = 0;
   if (inputs.fineAndDamages !== undefined) {
-    fineAndDamages = evaluateDeductionValue(inputs.fineAndDamages, gross, earnedBasic, c.fineAndDamagesEnabled !== false, c.fineAndDamagesMode || "flat", c.fineAndDamagesValue ?? 0);
+    baseFineAndDamages = evaluateDeductionValue(inputs.fineAndDamages, gross, earnedBasic, c.fineAndDamagesEnabled !== false, c.fineAndDamagesMode || "flat", c.fineAndDamagesValue ?? 0);
   } else if (c.fineAndDamagesEnabled) {
-    fineAndDamages = evaluateDeductionValue(undefined, gross, earnedBasic, true, c.fineAndDamagesMode || "flat", c.fineAndDamagesValue ?? 0);
+    baseFineAndDamages = evaluateDeductionValue(undefined, gross, earnedBasic, true, c.fineAndDamagesMode || "flat", c.fineAndDamagesValue ?? 0);
   }
+  const unexcusedAbsentDays = Math.max(0, inputs.unexcusedAbsentDays ?? 0);
+  const awolPenaltyEnabled = Boolean(c.awolControlEnabled && c.awolPenaltyEnabled);
+  const awolPenaltyAmountPerDay = c.awolPenaltyAmountPerDay ?? 500;
+  const awolPenaltyTotal = awolPenaltyEnabled && unexcusedAbsentDays > 0 ? Math.round(unexcusedAbsentDays * awolPenaltyAmountPerDay) : 0;
+  const fineAndDamages = baseFineAndDamages + awolPenaltyTotal;
 
   // 7. Loans, Advance & Other Ad-hoc Deductions
   const loan = inputs.loan || 0;
@@ -523,7 +552,7 @@ export function computePayroll(opts: {
     extraDeductionsList.push({ id: "otherDeductions", name: "Other Deductions", amount: otherDeductions });
   }
   if (fineAndDamages > 0) {
-    extraDeductionsList.push({ id: "fineAndDamages", name: "Fine & Damages", amount: fineAndDamages });
+    extraDeductionsList.push({ id: "fineAndDamages", name: awolPenaltyTotal > 0 ? "Fines / AWOL Penalty" : "Fine & Damages", amount: fineAndDamages });
   }
 
   // Configured extra deductions
@@ -542,6 +571,9 @@ export function computePayroll(opts: {
     tds,
     lwf,
     fineAndDamages,
+    fines: fineAndDamages,
+    baseFineAndDamages,
+    awolPenaltyTotal,
     loan,
     advance,
     otherDeductions,
@@ -587,6 +619,7 @@ export function computePayroll(opts: {
     shiftAllowance: 0,
     night: 0,
     variablePay: inputs.variablePay || 0,
+    leaveEncashment: encashmentPayout,
   };
 
   const deductionsList: { id: string; name: string; amount: number }[] = [];
@@ -595,7 +628,7 @@ export function computePayroll(opts: {
   deductionsList.push({ id: "pt", name: "Professional Tax (PT)", amount: professionalTax || 0 });
   deductionsList.push({ id: "tds", name: "TDS / Income Tax", amount: tds || 0 });
   deductionsList.push({ id: "advance", name: "Advance / Loan", amount: (advance || 0) + (loan || 0) });
-  deductionsList.push({ id: "fineAndDamages", name: "Fine & Damages", amount: fineAndDamages || 0 });
+  deductionsList.push({ id: "fineAndDamages", name: awolPenaltyTotal > 0 ? "Fines / AWOL Penalty" : "Fine & Damages", amount: fineAndDamages || 0 });
   deductionsList.push({ id: "lwf", name: "Labour Welfare Fund (LWF)", amount: lwf || 0 });
   deductionsList.push({ id: "otherDeductions", name: "Other Deductions", amount: otherDeductions || 0 });
   for (const ed of extraDeductionsList) {
@@ -629,9 +662,14 @@ export function computePayroll(opts: {
     annualCTC,
     daysWorked: paidDays,
     absentDays,
+    unexcusedAbsentDays,
+    awolPenaltyTotal,
+    awolPenaltyAmountPerDay,
+    baseFineAndDamages,
     lopAmount,
     prorateFactor,
     fixedGross,
+    leaveEncashment: encashmentPayout,
     structureId: structure?.id,
     structureName: structure?.name,
     lwfSource: lwfInfo.source,
@@ -688,7 +726,16 @@ export function explainPayroll(company: Company, employee: Employee, p: PayrollC
   if (p.deductions.lwf > 0 || p.employerContrib.employerLwf > 0) out.push({ id: "lwf", text: `${p.lwfSource} — state-specific Labour Welfare Fund. Employer contribution is typically 2×–3× employee.` });
   if (p.deductions.loan > 0) out.push({ id: "loan", text: `Loan EMI as per sanctioned repayment plan.` });
   if (p.deductions.advance > 0) out.push({ id: "advance", text: `Salary advance recovery this cycle.` });
-  if (p.deductions.fineAndDamages > 0) out.push({ id: "fineAndDamages", text: `Fine & Damages = ₹${Math.round(p.deductions.fineAndDamages).toLocaleString("en-IN")} penalty / property damage recovery deduction.` });
+  if (p.deductions.fineAndDamages > 0) {
+    if (p.awolPenaltyTotal > 0) {
+      out.push({
+        id: "fineAndDamages",
+        text: `AWOL Penalty: ${p.unexcusedAbsentDays} Uninformed Absent Days × ₹${(p.awolPenaltyAmountPerDay ?? 500).toLocaleString("en-IN")}/day = ₹${Math.round(p.awolPenaltyTotal).toLocaleString("en-IN")}${p.baseFineAndDamages > 0 ? ` (+ ₹${Math.round(p.baseFineAndDamages).toLocaleString("en-IN")} Fine & Damages)` : ""}.`,
+      });
+    } else {
+      out.push({ id: "fineAndDamages", text: `Fine & Damages = ₹${Math.round(p.deductions.fineAndDamages).toLocaleString("en-IN")} penalty / property damage recovery deduction.` });
+    }
+  }
   if (p.deductions.otherDeductions > 0) out.push({ id: "otherDeductions", text: `Other Deductions = ₹${Math.round(p.deductions.otherDeductions).toLocaleString("en-IN")} ad-hoc authorized deduction.` });
   if (p.absentDays && p.absentDays > 0) {
     out.push({ id: "lop", text: `Attendance Proration: ${p.daysWorked} of ${wd} working days worked (${p.absentDays} absent day(s)). Gross earnings are prorated accordingly without duplicate deduction.` });
@@ -710,8 +757,15 @@ export interface MonthlyAttendanceSummary {
   daysHalf: number;
   daysLeave: number;
   daysAbsent: number;
+  informedLopDays: number;
+  unexcusedAbsentDays: number;
   rawPresentDays: number;
   basePresentDays: number;
+  totalLateDays: number;
+  totalLateMinutes: number;
+  permissionMinutesUsedForLate: number;
+  lateConvertedHalfDays: number;
+  restDayWorkDays: number;
 }
 
 /**
@@ -722,10 +776,24 @@ export interface MonthlyAttendanceSummary {
  */
 export function computeMonthlyAttendanceSummary(
   attendance: any[],
-  emp: { id: string; name?: string; empCode?: string },
+  emp: { id: string; name?: string; empCode?: string; shiftId?: string; graceTime?: string },
   selectedMonth: string,
-  customRange?: { start?: string; end?: string }
+  customRange?: { start?: string; end?: string },
+  company?: Company,
+  leaves?: any[],
+  roster?: any[],
+  holidays?: any[]
 ): MonthlyAttendanceSummary {
+  const lateSummary = evaluateMonthlyLatePunches(
+    emp,
+    selectedMonth,
+    attendance || [],
+    leaves || [],
+    company || ({} as Company),
+    roster || [],
+    holidays || [],
+    customRange
+  );
   const todayStr = new Date().toISOString().slice(0, 10);
   const currentMonth = todayStr.slice(0, 7);
 
@@ -733,8 +801,9 @@ export function computeMonthlyAttendanceSummary(
     if (!a || !a.date) return false;
     const matchesEmp =
       a.employeeId === emp.id ||
-      (emp.name && a.employeeName === emp.name) ||
-      (emp.empCode && a.empCode === emp.empCode);
+      (emp.empCode && (a.empCode === emp.empCode || a.employeeId === emp.empCode)) ||
+      (a.employeeDbId && a.employeeDbId === emp.id) ||
+      (emp.name && a.employeeName && a.employeeName.trim().toLowerCase() === emp.name.trim().toLowerCase());
     if (!matchesEmp) return false;
 
     if (customRange?.start && customRange?.end) {
@@ -747,23 +816,14 @@ export function computeMonthlyAttendanceSummary(
     return true;
   });
 
-  // Deduplicate by date for each employee (priority: present > half-day > leave > absent)
-  const dateMap = new Map<string, any>();
-  rawAtt.forEach((rec) => {
-    const existing = dateMap.get(rec.date);
-    if (!existing) {
-      dateMap.set(rec.date, rec);
-    } else {
-      const sOld = (existing.status || "").toLowerCase().trim();
-      const sNew = (rec.status || "").toLowerCase().trim();
-      const priority = (s: string) => (s === "present" ? 3 : s.startsWith("half") ? 2 : s === "leave" ? 1 : 0);
-      if (priority(sNew) > priority(sOld)) {
-        dateMap.set(rec.date, rec);
-      }
-    }
-  });
-
-  const monthAtt = Array.from(dateMap.values());
+  // Helper to recognize Informed Leave / Excused Loss of Pay (IL)
+  const isInformedLeave = (a: any) => {
+    const s = (a.status || "").toLowerCase().trim();
+    if (s === "informed_leave" || s === "il") return true;
+    if (s === "leave" && (a.leaveType === "LOP" || a.isExcused)) return true;
+    if (a.leaveType === "LOP" && a.isExcused) return true;
+    return false;
+  };
 
   const isRestDayPendingOrRejected = (a: any) => {
     const isSun = a.date && new Date(a.date + "T12:00:00Z").getUTCDay() === 0;
@@ -771,15 +831,109 @@ export function computeMonthlyAttendanceSummary(
     return isRest && a.restDayWorkStatus !== "approved";
   };
 
-  const daysPresent = monthAtt.filter((a) => (a.status || "").toLowerCase().trim() === "present" && !isRestDayPendingOrRejected(a)).length;
-  const daysHalf = monthAtt.filter((a) => {
+  // Resolve effective attendance status matching Attendance Hub's evaluatePunctuality rules
+  const resolveEffectiveStatus = (a: any): "present" | "half-day" | "leave" | "informed_leave" | "absent" | "ignore" => {
+    if (isRestDayPendingOrRejected(a)) return "ignore";
+    if (isInformedLeave(a)) return "informed_leave";
     const s = (a.status || "").toLowerCase().trim();
-    return (s === "half-day" || s === "half_day" || s === "halfday") && !isRestDayPendingOrRejected(a);
-  }).length;
-  const daysLeave = monthAtt.filter((a) => (a.status || "").toLowerCase().trim() === "leave").length;
-  const daysAbsent = monthAtt.filter((a) => (a.status || "").toLowerCase().trim() === "absent").length;
+    if (s === "leave") return "leave";
+    if (s === "absent") return "absent";
+
+    const hasIn = Boolean(a.checkIn || a.clockIn || a.inTime);
+    const outVal = a.checkOut || a.clockOut || a.outTime;
+    const hasOut = Boolean(outVal && outVal !== "--:--" && outVal !== "-");
+    const isPastDate = Boolean(a.date && a.date < todayStr);
+    const isMissedOut = Boolean(
+      a.isMissedCheckout ||
+      (a.clockOut === "22:00" && (a.isAutoClosed || a.autoCloseReason)) ||
+      (hasIn && !hasOut && isPastDate && !a.regularized)
+    );
+
+    if (isMissedOut) {
+      const isLate = s === "late" || (a.punctuality || "").toLowerCase() === "late" || (Number(a.lateBy) || 0) > 0;
+      return isLate ? "absent" : "half-day";
+    }
+
+    if (
+      s === "half-day" ||
+      s === "half_day" ||
+      s === "halfday" ||
+      a.latePenaltyApplied === "half_day_converted" ||
+      lateSummary.byDate[a.date]?.latePenaltyApplied === "half_day_converted"
+    ) {
+      return "half-day";
+    }
+    if (
+      s === "present" ||
+      s === "late" ||
+      s === "on-time" ||
+      s === "on_time" ||
+      s === "grace" ||
+      s === "within-grace" ||
+      s === "within_grace"
+    ) {
+      return "present";
+    }
+
+    if ((Number(a.hoursWorked) || 0) >= 5) return "present";
+    if ((Number(a.hoursWorked) || 0) >= 3) return "half-day";
+
+    return "ignore";
+  };
+
+  // Deduplicate by date for each employee (priority: present > half-day > leave > informed_leave > absent)
+  const dateMap = new Map<string, any>();
+  rawAtt.forEach((rec) => {
+    const existing = dateMap.get(rec.date);
+    if (!existing) {
+      dateMap.set(rec.date, rec);
+    } else {
+      const priority = (r: any) => {
+        const eff = resolveEffectiveStatus(r);
+        if (eff === "present") return 4;
+        if (eff === "half-day") return 3;
+        if (eff === "leave") return 2;
+        if (eff === "informed_leave") return 1;
+        return 0;
+      };
+      if (priority(rec) > priority(existing)) {
+        dateMap.set(rec.date, rec);
+      }
+    }
+  });
+
+  const monthAtt = Array.from(dateMap.values());
+
+  const daysPresent = monthAtt.filter((a) => resolveEffectiveStatus(a) === "present").length;
+  const daysHalf = monthAtt.filter((a) => resolveEffectiveStatus(a) === "half-day").length;
+
+  // Paid leave only (deducted from balance or standard paid leave bank)
+  const daysLeave = monthAtt.filter((a) => resolveEffectiveStatus(a) === "leave").length;
+
+  // Informed Leave / Loss of Pay (approved absence with prior permission, amber, 0.0 paid days)
+  const informedLopDays = monthAtt.filter((a) => resolveEffectiveStatus(a) === "informed_leave").length;
+
+  // Unexcused Absent (uninformed absence, red, 0.0 paid days)
+  const unexcusedAbsentDays = monthAtt.filter((a) => resolveEffectiveStatus(a) === "absent").length;
+
+  // Total absent / LOP days
+  const daysAbsent = unexcusedAbsentDays + informedLopDays;
+
+  // Raw and Base present calculations (IL and A are strictly 0.0 paid days)
   const rawPresentDays = daysPresent + daysHalf * 0.5;
   const basePresentDays = rawPresentDays + daysLeave;
+
+  // Rest day / Sunday / Holiday working days (approved rest day work where employee was present)
+  const restDayWorkDays = monthAtt.filter((a) => {
+    const isSun = a.date && new Date(a.date + "T12:00:00Z").getUTCDay() === 0;
+    const isHoliday = (holidays || []).some((h: any) => h.date === a.date);
+    const isRest = Boolean(isSun || isHoliday || a.isRestDayWork);
+    const eff = resolveEffectiveStatus(a);
+    return isRest && (eff === "present" || eff === "half-day") && a.restDayWorkStatus === "approved";
+  }).reduce((sum, a) => {
+    const eff = resolveEffectiveStatus(a);
+    return sum + (eff === "half-day" ? 0.5 : 1);
+  }, 0);
 
   return {
     monthAtt,
@@ -787,8 +941,14 @@ export function computeMonthlyAttendanceSummary(
     daysHalf,
     daysLeave,
     daysAbsent,
+    informedLopDays,
+    unexcusedAbsentDays,
     rawPresentDays,
     basePresentDays,
+    totalLateDays: lateSummary.totalLateDays,
+    totalLateMinutes: lateSummary.totalLateMinutes,
+    permissionMinutesUsedForLate: lateSummary.permissionMinutesUsedForLate,
+    lateConvertedHalfDays: lateSummary.lateConvertedHalfDays,
+    restDayWorkDays,
   };
 }
-

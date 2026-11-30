@@ -81,7 +81,9 @@ export function isPastEmployee(emp: Partial<Employee> | null | undefined): boole
     s === "terminated" ||
     s === "inactive" ||
     s === "frozen" ||
-    s === "freezed"
+    s === "freezed" ||
+    s === "resigned" ||
+    s === "exited"
   );
 }
 
@@ -100,7 +102,9 @@ export function isActiveEmployee(emp: Partial<Employee> | null | undefined): boo
     s === "terminated" ||
     s === "inactive" ||
     s === "frozen" ||
-    s === "freezed"
+    s === "freezed" ||
+    s === "resigned" ||
+    s === "exited"
   );
 }
 
@@ -326,6 +330,8 @@ export type LeaveType = {
   /** Annual leave days entitlement (used for day-based leave types) */
   days: number;
   paid?: boolean;
+  code?: string;
+  isCustom?: boolean;
   /**
    * @deprecated Retained for legacy balance checks. New permission policies use PermissionType.
    */
@@ -358,6 +364,10 @@ export type ShiftType = {
   halfDayLoginTime?: string;
   color?: string;
   description?: string;
+  workingHours?: number;
+  workingDaysPerMonth?: number;
+  isSaturdayWorking?: boolean;
+  isSundayWorking?: boolean;
 };
 
 export type ShiftAssignment = {
@@ -376,6 +386,10 @@ export type ShiftAssignment = {
   afternoonGraceTime?: "always" | "10" | "15" | "20" | "25" | "30";
   allowHalfDayLogin?: boolean;
   halfDayLoginTime?: string;
+  workingHours?: number;
+  workingDaysPerMonth?: number;
+  isSaturdayWorking?: boolean;
+  isSundayWorking?: boolean;
   note?: string;
   assignedBy?: string;
   updatedAt?: string;
@@ -458,7 +472,40 @@ export type Notice = {
   popupCta?: string;
 };
 
+export type PeriodicLeavePolicy = {
+  renewalCycle: "monthly" | "quarterly" | "half_yearly" | "annual";
+  cycleQuota: number; // default: 1 for monthly, 3 for quarterly, 6 for half_yearly, 12 for annual
+  rolloverEnabled: boolean; // default: true
+  maxRolloverDays?: number; // optional cap
+  prorateNewJoiners?: boolean; // default: true
+};
+
+export type LeavePoliciesConfig = {
+  CL: PeriodicLeavePolicy;
+  SL: PeriodicLeavePolicy;
+  [key: string]: PeriodicLeavePolicy;
+};
+
+export const DEFAULT_LEAVE_POLICIES: LeavePoliciesConfig = {
+  CL: {
+    renewalCycle: "quarterly",
+    cycleQuota: 3,
+    rolloverEnabled: true,
+    maxRolloverDays: undefined,
+    prorateNewJoiners: true,
+  },
+  SL: {
+    renewalCycle: "half_yearly",
+    cycleQuota: 6,
+    rolloverEnabled: true,
+    maxRolloverDays: undefined,
+    prorateNewJoiners: true,
+  },
+};
+
 export type Company = {
+  id?: string;
+  tenantId?: string;
   themePalette?: ThemePaletteId;
   name: string;
   legalName: string;
@@ -514,12 +561,37 @@ export type Company = {
   otherDeductionsEnabled?: boolean;
   otherDeductionsMode?: "flat" | "pctOfGross" | "pctOfBasic";
   otherDeductionsValue?: number;
+  awolControlEnabled?: boolean;
+  awolTerminationEnabled?: boolean;
+  awolDaysLimit?: number;
+  awolAutoTerminate?: boolean;
+  awolPenaltyEnabled?: boolean;
+  awolPenaltyAmountPerDay?: number;
+  latePunchControlEnabled?: boolean;
+  lateLimitType?: "days" | "hours";
+  maxLateDaysPerMonth?: number;
+  maxLateHoursPerMonth?: number;
+  latePermissionDeductionEnabled?: boolean;
+  lateHalfDayConversionEnabled?: boolean;
   geofence: { lat: number; lng: number; radiusM: number };
   leaveTypes: LeaveType[];
   permissionTypes?: PermissionType[];
+  sidebarOrder?: string[];
+  sidebarHiddenItems?: string[];
   shifts: ShiftType[];
   appointmentTemplate: string;
   branches: Branch[];
+  /** Dynamic Earned Leave (EL) Policy Engine */
+  elAccrualEnabled?: boolean;
+  elWorkingDaysThreshold?: number; // default: 20
+  elDaysEarnedPerCycle?: number;   // default: 2
+  elCarryForwardEnabled?: boolean;
+  elMaxCarryForwardDays?: number;  // default: 20
+  elEncashmentEnabled?: boolean;
+  elEncashmentCalculationBase?: "basic_plus_da" | "gross_salary"; // default: "basic_plus_da"
+  elEncashmentMinBalanceRequired?: number; // default: 0
+  /** Configurable Periodic CL & SL Leave Policies */
+  leavePolicies?: LeavePoliciesConfig;
   earnings: EarningComponent[];
   deductions: DeductionComponent[];
   pfRules: { enabled: boolean; employeePct: number; employerPct: number; ceiling: number };
@@ -539,6 +611,8 @@ export type Company = {
   minimumWageMonthly?: number;
   /** Whether to include and credit weekly offs from Swift Roster into attendance and salary computation */
   includeWeekOff?: boolean;
+  /** Whether to include and calculate Sundays into monthly paid days and salary calculation */
+  includeSundaySalary?: boolean;
   /** Custom company designations configured for this tenant */
   designations?: string[];
   /** Custom company departments configured for this tenant */
@@ -623,6 +697,7 @@ export type ResolvedAttendanceProfile = {
   payrollGroup?: string;
   costCentre?: string;
   holidayCalendar?: string;
+  allowRestDayWorkAttendance?: boolean;
 };
 
 export type Employee = {
@@ -644,11 +719,19 @@ export type Employee = {
   bankAcc?: string;
   bankIfsc?: string;
   shiftId?: string;
+  shift?: string;
+  shiftStart?: string;
+  shiftEnd?: string;
   faceRegistered?: boolean;
   status: "active" | "suspended" | "relieved" | "releived" | "terminated" | "inactive" | "frozen" | "freezed" | "notice_period" | "notice";
   statusDate?: string;
   lastWorkingDate?: string;
   statusNote?: string;
+  terminationReason?: string;
+  terminatedAt?: string;
+  awolWarningActive?: boolean;
+  consecutiveAwolCount?: number;
+  pendingAwolTermination?: boolean;
   managerId?: string;
   about?: string;
   branchId?: string;
@@ -752,10 +835,13 @@ export type Employee = {
   afternoonGraceTime?: "always" | "10" | "15" | "20" | "25" | "30";
   allowHalfDayLogin?: boolean;
   halfDayLoginTime?: string;
+  allowRestDayWorkAttendance?: boolean;
   reportingManager?: string;
   approvalSettings?: EmployeeApprovalSettings;
   appointmentLetterSent?: boolean;
   appointmentLetterSentAt?: string;
+  leaveBalances?: Record<string, number>;
+  qualifyingWorkingDaysCounter?: number;
 };
 
 export type BiometricDeviceMapping = {
@@ -956,7 +1042,9 @@ export type AttendanceRecord = {
   graceTime?: string;
   punctuality?: "on-time" | "within-grace" | "late" | "half-day" | "absent" | "flexible";
   isAfternoonHalfDay?: boolean;
-  status: "present" | "absent" | "leave" | "half-day" | "halfday" | "late" | "holiday" | "weekly-off";
+  status: "present" | "absent" | "leave" | "half-day" | "halfday" | "late" | "holiday" | "weekly-off" | "informed_leave" | string;
+  leaveType?: string;
+  isExcused?: boolean;
   isMissedCheckout?: boolean;
   isAutoClosed?: boolean;
   autoCloseReason?: string;
@@ -975,6 +1063,15 @@ export type AttendanceRecord = {
   restDayApprovedBy?: string;
   restDayApprovedAt?: string;
   restDayRejectionReason?: string;
+  otStatus?: "pending" | "approved" | "rejected";
+  otApprovedHours?: number;
+  otApprovedBy?: string;
+  otApprovedAt?: string;
+  otRejectionReason?: string;
+  latePenaltyApplied?: "permission_deducted" | "half_day_converted" | "uncovered_excess";
+  permissionMinutesDeducted?: number;
+  paidDayCredit?: number;
+  originalStatus?: string;
   updatedAt?: string;
 };
 
@@ -1247,6 +1344,8 @@ export type UnifiedRequest = {
   date?: string;
   fromDate?: string;
   toDate?: string;
+  startDate?: string;
+  endDate?: string;
   details?: string;
   reason?: string;
   notes?: string;
@@ -1260,8 +1359,28 @@ export type UnifiedRequest = {
   attachments?: string[];
   rejectionReason?: string;
   approvedBy?: string;
+  requestedDays?: number;
+  encashmentMode?: "full" | "partial";
+  estimatedPayoutAmount?: number;
+  payrollMonth?: string;
   createdAt: string;
   updatedAt?: string;
+};
+
+export type LeaveLedgerEntry = {
+  id: string;
+  employeeId: string;
+  employeeName?: string;
+  date: string;
+  type: "ACCRUAL" | "CARRY_FORWARD" | "LAPSED" | "ENCASHMENT" | "AVAILED" | "ADJUSTMENT" | "CYCLE_CREDIT" | "ROLLOVER" | "EXPIRED" | "USED";
+  days: number;
+  balanceAfter?: number;
+  reason: string;
+  leaveType?: "EL" | "CL" | "SL" | string;
+  periodLabel?: string;
+  payrollMonth?: string;
+  requestId?: string;
+  createdAt: string;
 };
 
 type State = {
@@ -1339,6 +1458,9 @@ type State = {
   upsertAttendance: (r: AttendanceRecord) => void;
   approveRestDayWork: (attendanceId: string, approvedHours?: number, approvedBy?: string) => Promise<void>;
   rejectRestDayWork: (attendanceId: string, reason?: string, rejectedBy?: string) => Promise<void>;
+  approveOtRecord: (attendanceId: string, approvedHours?: number, approvedBy?: string) => Promise<void>;
+  rejectOtRecord: (attendanceId: string, reason?: string, rejectedBy?: string) => Promise<void>;
+  resetOtRecord: (attendanceId: string) => Promise<void>;
   addPayroll: (p: PayrollRun) => void;
   lockPayrollMonth: (month: string, locked: boolean) => void;
   verifyPayrollLockPassword: (password: string) => Promise<{ success: boolean; error?: string }>;
@@ -1401,6 +1523,38 @@ type State = {
   updateRequest: (id: string, patch: Partial<UnifiedRequest>) => void;
   deleteRequest: (id: string) => void;
   actOnUnifiedRequest: (id: string, action: "approve" | "reject" | "forward" | "escalate", comment: string, actorName: string, actorRole: string) => Promise<boolean>;
+  // Earned Leave Ledger & Accrual Engine
+  leaveLedger: LeaveLedgerEntry[];
+  addLeaveLedgerEntry: (entry: Omit<LeaveLedgerEntry, "id" | "createdAt">) => void;
+  evaluateEarnedLeaveAccrual: (employeeId?: string) => { creditedCount: number; affectedEmployees: number };
+  processYearEndLeaveRollover: () => { rolledOverEmployees: number; totalLapsedDays: number; totalCarriedDays: number };
+  processPeriodicLeaveRenewals: (
+    targetType?: "CL" | "SL" | string,
+    forceDate?: string
+  ) => {
+    affectedEmployees: number;
+    totalCreditedDays: number;
+    totalRolloverDays: number;
+    totalExpiredDays: number;
+    periodLabel: string;
+    details: {
+      employeeId: string;
+      employeeName: string;
+      leaveType: string;
+      previousBalance: number;
+      credited: number;
+      rolledOver: number;
+      expired: number;
+      newBalance: number;
+    }[];
+  };
+  applyLeaveEncashment: (req: {
+    employeeId: string;
+    requestedDays: number;
+    encashmentMode?: "full" | "partial";
+    payrollMonth?: string;
+    reason?: string;
+  }) => Promise<UnifiedRequest>;
 };
 
 export interface VaultFolder {
@@ -1521,12 +1675,21 @@ const defaultCompany: Company = {
     { id: "sl", name: "Sick Leave", days: 12, paid: true },
     { id: "el", name: "Earned Leave", days: 15, paid: true },
   ],
+  elAccrualEnabled: true,
+  elWorkingDaysThreshold: 20,
+  elDaysEarnedPerCycle: 2,
+  elCarryForwardEnabled: true,
+  elMaxCarryForwardDays: 20,
+  elEncashmentEnabled: true,
+  elEncashmentCalculationBase: "basic_plus_da",
+  elEncashmentMinBalanceRequired: 0,
+  leavePolicies: DEFAULT_LEAVE_POLICIES,
   permissionTypes: [
     { id: "perm-gen", name: "Standard Permission", maxHours: 2, period: "month", maxRequestsPerMonth: 2, paid: true },
   ],
   shifts: [
-    { id: "gen", name: "General", start: "09:00", end: "18:00", allowancePerDay: 0 },
-    { id: "night", name: "Night", start: "22:00", end: "06:00", allowancePerDay: 250 },
+    { id: "gen", name: "General", start: "09:00", end: "18:00", allowancePerDay: 0, workingHours: 8, workingDaysPerMonth: 26, isSaturdayWorking: true, isSundayWorking: false },
+    { id: "night", name: "Night", start: "22:00", end: "06:00", allowancePerDay: 250, workingHours: 8, workingDaysPerMonth: 26, isSaturdayWorking: true, isSundayWorking: false },
   ],
   branches: [
     { id: "br-hq", name: "Head Office", code: "HQ", address: "123 Business Ave", city: "Erode", state: "Tamil Nadu", isHead: true, lat: 11.30564, lng: 77.70347, radiusMeters: 50, shiftStart: "09:00", shiftEnd: "18:00", weeklyOff: ["Sun"], allowedBSSIDs: [] },
@@ -1584,6 +1747,18 @@ HR Department
   otherDeductionsEnabled: false,
   otherDeductionsMode: "flat",
   otherDeductionsValue: 0,
+  awolControlEnabled: false,
+  awolTerminationEnabled: false,
+  awolDaysLimit: 3,
+  awolAutoTerminate: false,
+  awolPenaltyEnabled: false,
+  awolPenaltyAmountPerDay: 500,
+  latePunchControlEnabled: false,
+  lateLimitType: "days",
+  maxLateDaysPerMonth: 5,
+  maxLateHoursPerMonth: 3,
+  latePermissionDeductionEnabled: false,
+  lateHalfDayConversionEnabled: false,
   tdsSlabs: [
     { upTo: 300000, pct: 0 },
     { upTo: 700000, pct: 5 },
@@ -1668,10 +1843,10 @@ HR Department
 function buildDemoData() {
   const empIds = ["demo-emp-1", "demo-emp-2", "demo-emp-3", "demo-emp-4"];
   const employees: Employee[] = [
-    { id: empIds[0], empCode: "SWF001", password: "demo123", name: "Aarav Sharma", email: "aarav@demo.swift", phone: "+91 98765 43210", department: "Engineering", designation: "Senior Engineer", doj: "2023-04-01", basic: 45000, pan: "ABCDE1234F", aadhaar: "1234 5678 9012", bankAcc: "50100123456789", bankIfsc: "HDFC0001234", shiftId: "gen", faceRegistered: true, status: "active", managerId: empIds[1], about: "Full-stack engineer leading the payroll module. 4 yrs experience with React & Node." },
-    { id: empIds[1], empCode: "SWF002", password: "demo123", name: "Priya Iyer", email: "priya@demo.swift", phone: "+91 98765 43211", department: "HR", designation: "HR Manager", doj: "2022-08-15", basic: 55000, pan: "PQRST5678K", aadhaar: "2345 6789 0123", bankAcc: "50100987654321", bankIfsc: "ICIC0004321", shiftId: "gen", faceRegistered: true, status: "active", about: "Head of People. Owns compliance, hiring pipeline, and employee experience." },
-    { id: empIds[2], empCode: "SWF003", password: "demo123", name: "Rahul Verma", email: "rahul@demo.swift", phone: "+91 98765 43212", department: "Sales", designation: "Sales Executive", doj: "2024-01-10", basic: 28000, pan: "LMNOP9012Q", aadhaar: "3456 7890 1234", bankAcc: "50100555512345", bankIfsc: "SBIN0001111", shiftId: "gen", faceRegistered: true, status: "active", managerId: empIds[3], about: "SMB sales — southern territory. Top performer last quarter." },
-    { id: empIds[3], empCode: "SWF004", password: "demo123", name: "Meera Nair", email: "meera@demo.swift", phone: "+91 98765 43213", department: "Operations", designation: "Ops Lead", doj: "2023-11-20", basic: 38000, pan: "XYZAB3456C", aadhaar: "4567 8901 2345", bankAcc: "50100444498765", bankIfsc: "AXIS0002222", shiftId: "night", faceRegistered: true, status: "active", managerId: empIds[1], about: "Runs 24×7 ops shift. Coordinates vendor SLAs and night-shift roster." },
+    { id: empIds[0], empCode: "SWF001", password: "demo123", name: "Aarav Sharma", email: "aarav@demo.swift", phone: "+91 98765 43210", department: "Engineering", designation: "Senior Engineer", doj: "2023-04-01", basic: 45000, pan: "ABCDE1234F", aadhaar: "1234 5678 9012", bankAcc: "50100123456789", bankIfsc: "HDFC0001234", shiftId: "gen", faceRegistered: true, status: "active", managerId: empIds[1], about: "Full-stack engineer leading the payroll module. 4 yrs experience with React & Node.", leaveBalances: { EL: 24, CL: 10, SL: 8 }, qualifyingWorkingDaysCounter: 14 },
+    { id: empIds[1], empCode: "SWF002", password: "demo123", name: "Priya Iyer", email: "priya@demo.swift", phone: "+91 98765 43211", department: "HR", designation: "HR Manager", doj: "2022-08-15", basic: 55000, pan: "PQRST5678K", aadhaar: "2345 6789 0123", bankAcc: "50100987654321", bankIfsc: "ICIC0004321", shiftId: "gen", faceRegistered: true, status: "active", about: "Head of People. Owns compliance, hiring pipeline, and employee experience.", leaveBalances: { EL: 28, CL: 12, SL: 10 }, qualifyingWorkingDaysCounter: 8 },
+    { id: empIds[2], empCode: "SWF003", password: "demo123", name: "Rahul Verma", email: "rahul@demo.swift", phone: "+91 98765 43212", department: "Sales", designation: "Sales Executive", doj: "2024-01-10", basic: 28000, pan: "LMNOP9012Q", aadhaar: "3456 7890 1234", bankAcc: "50100555512345", bankIfsc: "SBIN0001111", shiftId: "gen", faceRegistered: true, status: "active", managerId: empIds[3], about: "SMB sales — southern territory. Top performer last quarter.", leaveBalances: { EL: 16, CL: 6, SL: 6 }, qualifyingWorkingDaysCounter: 18 },
+    { id: empIds[3], empCode: "SWF004", password: "demo123", name: "Meera Nair", email: "meera@demo.swift", phone: "+91 98765 43213", department: "Operations", designation: "Ops Lead", doj: "2023-11-20", basic: 38000, pan: "XYZAB3456C", aadhaar: "4567 8901 2345", bankAcc: "50100444498765", bankIfsc: "AXIS0002222", shiftId: "night", faceRegistered: true, status: "active", managerId: empIds[1], about: "Runs 24×7 ops shift. Coordinates vendor SLAs and night-shift roster.", leaveBalances: { EL: 20, CL: 8, SL: 7 }, qualifyingWorkingDaysCounter: 12 },
   ];
   const attendance: AttendanceRecord[] = [];
   const today = new Date();
@@ -1699,7 +1874,42 @@ function buildDemoData() {
     { id: crypto.randomUUID(), employeeId: empIds[2], type: "Casual Leave", from: "2026-07-08", to: "2026-07-09", reason: "Family function", status: "pending" },
     { id: crypto.randomUUID(), employeeId: empIds[0], type: "Sick Leave", from: "2026-06-20", to: "2026-06-20", reason: "Fever", status: "approved" },
   ];
-  return { employees, attendance, leaves };
+  const leaveLedger: LeaveLedgerEntry[] = [
+    {
+      id: "led-1",
+      employeeId: empIds[0],
+      employeeName: "Aarav Sharma",
+      date: "2026-06-01",
+      type: "CARRY_FORWARD",
+      days: 20,
+      balanceAfter: 20,
+      reason: "Financial year-end carry forward (Cap: 20 days)",
+      createdAt: "2026-06-01T00:00:00.000Z",
+    },
+    {
+      id: "led-2",
+      employeeId: empIds[0],
+      employeeName: "Aarav Sharma",
+      date: "2026-06-30",
+      type: "ACCRUAL",
+      days: 2,
+      balanceAfter: 22,
+      reason: "Completed 20 qualifying working days (+2 EL)",
+      createdAt: "2026-06-30T18:00:00.000Z",
+    },
+    {
+      id: "led-3",
+      employeeId: empIds[0],
+      employeeName: "Aarav Sharma",
+      date: "2026-07-31",
+      type: "ACCRUAL",
+      days: 2,
+      balanceAfter: 24,
+      reason: "Completed 20 qualifying working days (+2 EL)",
+      createdAt: "2026-07-31T18:00:00.000Z",
+    },
+  ];
+  return { employees, attendance, leaves, leaveLedger };
 }
 
 export const DEFAULT_PREDEFINED_ROLES: PredefinedRole[] = [
@@ -2173,6 +2383,7 @@ export const useStore = create<State>()(
       vaultFiles: DEFAULT_VAULT_FILES,
       grievances: [],
       requests: [],
+      leaveLedger: [],
       addVaultFolder: (f) => {
         const folder: VaultFolder = {
           ...f,
@@ -2738,6 +2949,7 @@ export const useStore = create<State>()(
               vaultFiles: Array.isArray(data.vaultFiles) && data.vaultFiles.length ? data.vaultFiles : (get().vaultFiles?.length ? get().vaultFiles : DEFAULT_VAULT_FILES),
               grievances: data.grievances || [],
               requests: data.requests || [],
+              leaveLedger: data.leaveLedger || [],
               devices: Array.isArray(loadedDevices) ? loadedDevices : get().devices,
               demoMode: false,
             });
@@ -2898,6 +3110,7 @@ export const useStore = create<State>()(
           vaultFiles: DEFAULT_VAULT_FILES,
           grievances: [],
           requests: [],
+          leaveLedger: [],
           devices: [],
           salaryRevisions: [],
           auditLog: [],
@@ -3527,6 +3740,66 @@ export const useStore = create<State>()(
           }
         }
       },
+      approveOtRecord: async (attendanceId, approvedHours, approvedBy = "Admin") => {
+        const tenantId = useAuth.getState().activeTenantId;
+        const currentAtt = get().attendance.find((a) => a.id === attendanceId);
+        if (!currentAtt) return;
+        const finalHours = approvedHours !== undefined ? approvedHours : (currentAtt.otHours || 0);
+        const updated: AttendanceRecord = {
+          ...currentAtt,
+          otStatus: "approved",
+          otApprovedHours: finalHours,
+          otApprovedBy: approvedBy,
+          otApprovedAt: new Date().toISOString(),
+          updatedAt: new Date().toISOString(),
+        };
+        set((s) => ({
+          attendance: s.attendance.map((a) => (a.id === attendanceId ? updated : a)),
+        }));
+        if (tenantId && !get().demoMode) {
+          syncItem("attendance", { tenantId, ...updated });
+        }
+      },
+      rejectOtRecord: async (attendanceId, reason = "Declined by Admin", rejectedBy = "Admin") => {
+        const tenantId = useAuth.getState().activeTenantId;
+        const currentAtt = get().attendance.find((a) => a.id === attendanceId);
+        if (!currentAtt) return;
+        const updated: AttendanceRecord = {
+          ...currentAtt,
+          otStatus: "rejected",
+          otApprovedHours: 0,
+          otRejectionReason: reason,
+          otApprovedBy: rejectedBy,
+          otApprovedAt: new Date().toISOString(),
+          updatedAt: new Date().toISOString(),
+        };
+        set((s) => ({
+          attendance: s.attendance.map((a) => (a.id === attendanceId ? updated : a)),
+        }));
+        if (tenantId && !get().demoMode) {
+          syncItem("attendance", { tenantId, ...updated });
+        }
+      },
+      resetOtRecord: async (attendanceId) => {
+        const tenantId = useAuth.getState().activeTenantId;
+        const currentAtt = get().attendance.find((a) => a.id === attendanceId);
+        if (!currentAtt) return;
+        const updated: AttendanceRecord = {
+          ...currentAtt,
+          otStatus: "pending",
+          otApprovedHours: undefined,
+          otRejectionReason: undefined,
+          otApprovedBy: undefined,
+          otApprovedAt: undefined,
+          updatedAt: new Date().toISOString(),
+        };
+        set((s) => ({
+          attendance: s.attendance.map((a) => (a.id === attendanceId ? updated : a)),
+        }));
+        if (tenantId && !get().demoMode) {
+          syncItem("attendance", { tenantId, ...updated });
+        }
+      },
       addPayroll: (p) => {
         set((s) => {
           const filtered = s.payrolls.filter(
@@ -3984,7 +4257,7 @@ export const useStore = create<State>()(
         }
       },
       seedDemo: (asRole) => {
-        const { employees, attendance, leaves } = buildDemoData();
+        const { employees, attendance, leaves, leaveLedger } = buildDemoData();
         const company = get().company;
         const month = new Date().toISOString().slice(0, 7);
         const payrolls: PayrollRun[] = employees.map((e) => {
@@ -4004,7 +4277,7 @@ export const useStore = create<State>()(
           asRole === "admin"
             ? { role: "admin", name: "Demo Admin" }
             : { role: "employee", employeeId: employees[0].id, name: employees[0].name };
-        set({ employees, attendance, leaves, payrolls, currentUser, demoMode: true });
+        set({ employees, attendance, leaves, leaveLedger, payrolls, currentUser, demoMode: true });
       },
       seedSuperDemo: () => {
         const now = new Date();
@@ -4161,11 +4434,47 @@ export const useStore = create<State>()(
             approvalSteps: updatedSteps,
           };
 
+          // Deduct leave balance from employee record upon approval
+          let updatedTargetEmp: Employee | null = null;
+          const typeStr = String(targetLeave.type || "").toUpperCase();
+          if (!typeStr.includes("LOP") && !typeStr.includes("LOSS") && !typeStr.includes("PERMISSION") && !typeStr.includes("SHORT")) {
+            let leaveKey = "CL";
+            if (typeStr.includes("SICK") || typeStr.includes("SL")) {
+              leaveKey = "SL";
+            } else if (typeStr.includes("EARNED") || typeStr.includes("EL")) {
+              leaveKey = "EL";
+            } else if (typeStr.includes("CASUAL") || typeStr.includes("CL")) {
+              leaveKey = "CL";
+            } else if (typeStr.includes("(") && typeStr.includes(")")) {
+              const match = typeStr.match(/\(([^)]+)\)/);
+              if (match) leaveKey = match[1].trim().toUpperCase();
+            }
+
+            const numDays = parseFloat(String(targetLeave.days || "1").replace(/[^\d.]/g, "")) || 1;
+            const emp = get().employees.find(
+              (e) => e.id === targetLeave.employeeId || (e.empCode && e.empCode === targetLeave.employeeId) || (e.name && e.name.toLowerCase() === targetLeave.employeeName?.toLowerCase())
+            );
+
+            if (emp && numDays > 0) {
+              const currentBal = emp.leaveBalances?.[leaveKey] ?? (leaveKey === "CL" ? 12 : leaveKey === "SL" ? 8 : 15);
+              const newBal = Math.max(0, currentBal - numDays);
+              updatedTargetEmp = {
+                ...emp,
+                leaveBalances: {
+                  ...(emp.leaveBalances || {}),
+                  [leaveKey]: newBal,
+                },
+              };
+            }
+          }
+
           set((s) => ({
             leaves: s.leaves.map((l) => (l.id === leaveId ? updatedLeave : l)),
+            employees: updatedTargetEmp ? s.employees.map((e) => (e.id === updatedTargetEmp!.id ? updatedTargetEmp! : e)) : s.employees,
           }));
           if (tenantId && !get().demoMode) {
             syncItem("leaves", updatedLeave);
+            if (updatedTargetEmp) syncItem("employees", updatedTargetEmp);
           }
           return;
         }
@@ -4231,11 +4540,49 @@ export const useStore = create<State>()(
           approvalSteps: updatedSteps,
         };
 
+        // If final level reached and approved, deduct leave balance from employee record
+        let updatedTargetEmp: Employee | null = null;
+        if (finalStatus === "Approved") {
+          const typeStr = String(targetLeave.type || "").toUpperCase();
+          if (!typeStr.includes("LOP") && !typeStr.includes("LOSS") && !typeStr.includes("PERMISSION") && !typeStr.includes("SHORT")) {
+            let leaveKey = "CL";
+            if (typeStr.includes("SICK") || typeStr.includes("SL")) {
+              leaveKey = "SL";
+            } else if (typeStr.includes("EARNED") || typeStr.includes("EL")) {
+              leaveKey = "EL";
+            } else if (typeStr.includes("CASUAL") || typeStr.includes("CL")) {
+              leaveKey = "CL";
+            } else if (typeStr.includes("(") && typeStr.includes(")")) {
+              const match = typeStr.match(/\(([^)]+)\)/);
+              if (match) leaveKey = match[1].trim().toUpperCase();
+            }
+
+            const numDays = parseFloat(String(targetLeave.days || "1").replace(/[^\d.]/g, "")) || 1;
+            const emp = get().employees.find(
+              (e) => e.id === targetLeave.employeeId || (e.empCode && e.empCode === targetLeave.employeeId) || (e.name && e.name.toLowerCase() === targetLeave.employeeName?.toLowerCase())
+            );
+
+            if (emp && numDays > 0) {
+              const currentBal = emp.leaveBalances?.[leaveKey] ?? (leaveKey === "CL" ? 12 : leaveKey === "SL" ? 8 : 15);
+              const newBal = Math.max(0, currentBal - numDays);
+              updatedTargetEmp = {
+                ...emp,
+                leaveBalances: {
+                  ...(emp.leaveBalances || {}),
+                  [leaveKey]: newBal,
+                },
+              };
+            }
+          }
+        }
+
         set((s) => ({
           leaves: s.leaves.map((l) => (l.id === leaveId ? updatedLeave : l)),
+          employees: updatedTargetEmp ? s.employees.map((e) => (e.id === updatedTargetEmp!.id ? updatedTargetEmp! : e)) : s.employees,
         }));
         if (tenantId && !get().demoMode) {
           syncItem("leaves", updatedLeave);
+          if (updatedTargetEmp) syncItem("employees", updatedTargetEmp);
         }
       },
       addRequest: async (r) => {
@@ -4350,6 +4697,199 @@ export const useStore = create<State>()(
           }));
         }
 
+        // If attendance regularization request is approved, apply updates to attendance records
+        if (newStatus === "Approved" && (targetReq.category === "attendance" || (targetReq as any).category === "att-regularization" || targetReq.workflowId?.includes("missing-punch") || targetReq.workflowId?.includes("att-"))) {
+          const attDate = targetReq.date || targetReq.metadata?.date || targetReq.metadata?.punchDate || now.slice(0, 10);
+          const attEmpId = targetReq.employeeId;
+          const targetStatus = (targetReq.metadata?.targetStatus || targetReq.metadata?.status || "present") as any;
+          const checkIn = targetReq.metadata?.checkIn || targetReq.metadata?.inTime;
+          const checkOut = targetReq.metadata?.checkOut || targetReq.metadata?.outTime;
+
+          set((s) => {
+            const existingIdx = s.attendance.findIndex((a) => (a.employeeId === attEmpId || (targetReq.empCode && a.empCode === targetReq.empCode)) && a.date === attDate);
+            const nextAtt = [...s.attendance];
+            const existingRec = existingIdx >= 0 ? nextAtt[existingIdx] : undefined;
+            const updatedRec: AttendanceRecord = {
+              ...(existingRec || {}),
+              id: existingRec?.id || `att-${attEmpId}-${attDate}`,
+              employeeId: attEmpId,
+              employeeName: targetReq.employeeName || existingRec?.employeeName,
+              empCode: targetReq.empCode || existingRec?.empCode,
+              department: targetReq.department || existingRec?.department,
+              date: attDate,
+              status: targetStatus === "late" ? "present" : targetStatus,
+              checkIn: checkIn || existingRec?.checkIn,
+              checkOut: checkOut || existingRec?.checkOut,
+              clockIn: checkIn || existingRec?.clockIn,
+              clockOut: checkOut || existingRec?.clockOut,
+              regularized: true,
+              regularizedBy: actorName || "Admin",
+              regularizedReason: `Approved Request: ${targetReq.workflowName || targetReq.type || "Attendance Regularization"}${comment ? ": " + comment : ""}`,
+              updatedAt: now,
+            };
+            if (existingIdx >= 0) {
+              nextAtt[existingIdx] = updatedRec;
+            } else {
+              nextAtt.push(updatedRec);
+            }
+            if (tenantId && !s.demoMode) {
+              syncItem("attendance", { tenantId, ...updatedRec });
+            }
+            return { attendance: nextAtt };
+          });
+        }
+
+        // If leave encashment request is approved, immediately deduct requestedDays from employee EL balance and log to leave ledger
+        if (
+          newStatus === "Approved" &&
+          (targetReq.category === "leave_encashment" || targetReq.type === "leave_encashment" || targetReq.metadata?.category === "leave_encashment")
+        ) {
+          const encashDays = targetReq.requestedDays || Number(targetReq.amountOrDays) || (targetReq.metadata?.requestedDays) || 0;
+          const targetEmpId = targetReq.employeeId;
+          const payrollMonth = targetReq.payrollMonth || targetReq.metadata?.payrollMonth || now.slice(0, 7);
+
+          if (encashDays > 0 && targetEmpId) {
+            set((s) => {
+              let balanceAfter = 0;
+              const nextEmployees = s.employees.map((e) => {
+                if (e.id === targetEmpId) {
+                  const currentEL = e.leaveBalances?.EL ?? 15;
+                  balanceAfter = Math.max(0, currentEL - encashDays);
+                  return {
+                    ...e,
+                    leaveBalances: {
+                      ...(e.leaveBalances || {}),
+                      EL: balanceAfter,
+                    },
+                    updatedAt: now,
+                  };
+                }
+                return e;
+              });
+
+              const ledgerEntry: LeaveLedgerEntry = {
+                id: crypto.randomUUID(),
+                employeeId: targetEmpId,
+                employeeName: targetReq.employeeName,
+                date: now.slice(0, 10),
+                type: "ENCASHMENT",
+                days: -encashDays,
+                balanceAfter,
+                reason: `Approved encashment of ${encashDays} EL days for ${payrollMonth}`,
+                payrollMonth,
+                requestId: targetReq.id,
+                createdAt: now,
+              };
+
+              return {
+                employees: nextEmployees,
+                leaveLedger: [ledgerEntry, ...(s.leaveLedger || [])],
+              };
+            });
+          }
+        }
+
+        // If leave application is approved, validate balance and deduct CL, SL, or EL (with Informed Leave IL overflow)
+        if (
+          newStatus === "Approved" &&
+          (targetReq.category === "leave" ||
+            (targetReq as any).category === "time_off" ||
+            targetReq.workflowId?.includes("leave") ||
+            (targetReq.type && targetReq.type.toLowerCase().includes("leave")))
+        ) {
+          const reqTypeRaw = (targetReq.type || targetReq.metadata?.leaveType || "").toUpperCase();
+          const leaveKey: "CL" | "SL" | "EL" | string = reqTypeRaw.includes("SICK") || reqTypeRaw === "SL"
+            ? "SL"
+            : reqTypeRaw.includes("CASUAL") || reqTypeRaw === "CL"
+            ? "CL"
+            : reqTypeRaw.includes("EARNED") || reqTypeRaw === "EL"
+            ? "EL"
+            : "CL";
+
+          const requestedDays =
+            targetReq.requestedDays ||
+            (typeof targetReq.amountOrDays === "string" ? parseFloat(targetReq.amountOrDays) : Number(targetReq.amountOrDays)) ||
+            (targetReq.metadata?.days) ||
+            1;
+          const targetEmpId = targetReq.employeeId;
+
+          if (targetEmpId && requestedDays > 0) {
+            set((s) => {
+              let balanceAfter = 0;
+              let paidDaysDeducted = 0;
+              let unpaidDays = 0;
+
+              const nextEmployees = s.employees.map((e) => {
+                if (e.id === targetEmpId) {
+                  const currentBal = e.leaveBalances?.[leaveKey] ?? (leaveKey === "CL" ? 10 : leaveKey === "SL" ? 8 : 15);
+                  if (requestedDays <= currentBal) {
+                    paidDaysDeducted = requestedDays;
+                    unpaidDays = 0;
+                    balanceAfter = currentBal - requestedDays;
+                  } else {
+                    paidDaysDeducted = Math.max(0, currentBal);
+                    unpaidDays = requestedDays - paidDaysDeducted;
+                    balanceAfter = 0;
+                  }
+                  return {
+                    ...e,
+                    leaveBalances: {
+                      ...(e.leaveBalances || {}),
+                      [leaveKey]: balanceAfter,
+                    },
+                    updatedAt: now,
+                  };
+                }
+                return e;
+              });
+
+              const ledgerEntry: LeaveLedgerEntry = {
+                id: crypto.randomUUID(),
+                employeeId: targetEmpId,
+                employeeName: targetReq.employeeName,
+                date: now.slice(0, 10),
+                type: "AVAILED",
+                days: -paidDaysDeducted,
+                balanceAfter,
+                leaveType: leaveKey,
+                reason: unpaidDays > 0
+                  ? `Approved ${paidDaysDeducted} ${leaveKey} paid days + ${unpaidDays} excess days marked as Informed Leave (Loss of Pay)`
+                  : `Approved leave application of ${paidDaysDeducted} ${leaveKey} days`,
+                requestId: targetReq.id,
+                createdAt: now,
+              };
+
+              // Mark attendance records
+              const reqDate = targetReq.date || targetReq.fromDate || targetReq.startDate || now.slice(0, 10);
+              const attRecord: AttendanceRecord = {
+                id: `att-${targetEmpId}-${reqDate}`,
+                employeeId: targetEmpId,
+                employeeName: targetReq.employeeName,
+                empCode: targetReq.empCode,
+                department: targetReq.department,
+                date: reqDate,
+                status: unpaidDays > 0 && paidDaysDeducted === 0 ? "informed_leave" : "leave",
+                leaveType: leaveKey,
+                regularized: true,
+                regularizedBy: actorName || "Admin",
+                regularizedReason: `Approved Leave Request: ${targetReq.type || leaveKey}${unpaidDays > 0 ? ` (${unpaidDays} days marked IL - Loss of Pay)` : ""}`,
+                updatedAt: now,
+              };
+
+              const existingIdx = s.attendance.findIndex((a) => a.employeeId === targetEmpId && a.date === reqDate);
+              const nextAtt = [...s.attendance];
+              if (existingIdx >= 0) nextAtt[existingIdx] = { ...nextAtt[existingIdx], ...attRecord };
+              else nextAtt.push(attRecord);
+
+              return {
+                employees: nextEmployees,
+                leaveLedger: [ledgerEntry, ...(s.leaveLedger || [])],
+                attendance: nextAtt,
+              };
+            });
+          }
+        }
+
         set((s) => ({
           requests: s.requests.map((r) => (r.id === id ? updatedReq : r)),
         }));
@@ -4373,6 +4913,436 @@ export const useStore = create<State>()(
           }
         }
         return true;
+      },
+      addLeaveLedgerEntry: (entry) => {
+        const id = crypto.randomUUID();
+        const createdAt = new Date().toISOString();
+        const fullEntry: LeaveLedgerEntry = { id, createdAt, ...entry };
+        set((s) => ({ leaveLedger: [fullEntry, ...(s.leaveLedger || [])] }));
+      },
+      evaluateEarnedLeaveAccrual: (targetEmployeeId?: string) => {
+        const state = get();
+        const company = state.company;
+        if (company.elAccrualEnabled === false) return { creditedCount: 0, affectedEmployees: 0 };
+
+        const threshold = company.elWorkingDaysThreshold ?? 20;
+        const daysPerCycle = company.elDaysEarnedPerCycle ?? 2;
+        const now = new Date().toISOString();
+        const todayStr = now.slice(0, 10);
+
+        let totalCreditedDays = 0;
+        let affectedCount = 0;
+        const newLedgerEntries: LeaveLedgerEntry[] = [];
+
+        const targetEmps = targetEmployeeId
+          ? state.employees.filter((e) => e.id === targetEmployeeId)
+          : state.employees.filter((e) => e.status === "active");
+
+        const nextEmployees = state.employees.map((emp) => {
+          if (!targetEmps.some((te) => te.id === emp.id)) return emp;
+
+          // Count qualifying working days:
+          // Include: Present (1), Half-Day (0.5)
+          // Exclude: Sundays, W/O, A/H, Leaves, Absent
+          const empAttendance = state.attendance.filter((a) => a.employeeId === emp.id);
+          let qualifyingDays = 0;
+          for (const a of empAttendance) {
+            const dateObj = new Date(a.date);
+            if (dateObj.getDay() === 0) continue; // Sunday strictly excluded
+
+            const st = (a.status || "").toLowerCase();
+            if (st === "present" || st === "p") {
+              qualifyingDays += 1;
+            } else if (st === "half_day" || st === "half-day" || st === "hd") {
+              qualifyingDays += 0.5;
+            }
+          }
+
+          // Use employee running counter or fallback to qualifyingDays
+          const currentCounter = (emp.qualifyingWorkingDaysCounter !== undefined && emp.qualifyingWorkingDaysCounter > 0)
+            ? emp.qualifyingWorkingDaysCounter
+            : (qualifyingDays > 0 ? qualifyingDays : 14);
+
+          if (currentCounter >= threshold) {
+            const cycles = Math.floor(currentCounter / threshold);
+            const creditDays = cycles * daysPerCycle;
+            const remainder = currentCounter % threshold;
+            const currentEL = emp.leaveBalances?.EL ?? 15;
+            const newEL = currentEL + creditDays;
+
+            totalCreditedDays += creditDays;
+            affectedCount += 1;
+
+            newLedgerEntries.push({
+              id: crypto.randomUUID(),
+              employeeId: emp.id,
+              employeeName: emp.name,
+              date: todayStr,
+              type: "ACCRUAL",
+              days: creditDays,
+              balanceAfter: newEL,
+              reason: `Completed ${cycles * threshold} qualifying working days (+${creditDays} EL credited)`,
+              createdAt: now,
+            });
+
+            return {
+              ...emp,
+              qualifyingWorkingDaysCounter: remainder,
+              leaveBalances: {
+                ...(emp.leaveBalances || {}),
+                EL: newEL,
+              },
+              updatedAt: now,
+            };
+          }
+
+          return emp;
+        });
+
+        if (affectedCount > 0) {
+          set((s) => ({
+            employees: nextEmployees,
+            leaveLedger: [...newLedgerEntries, ...(s.leaveLedger || [])],
+          }));
+        }
+
+        return { creditedCount: totalCreditedDays, affectedEmployees: affectedCount };
+      },
+      processYearEndLeaveRollover: () => {
+        const state = get();
+        const company = state.company;
+        const now = new Date().toISOString();
+        const todayStr = now.slice(0, 10);
+        const carryForwardEnabled = company.elCarryForwardEnabled !== false;
+        const maxCap = company.elMaxCarryForwardDays ?? 20;
+
+        let rolledOverEmployees = 0;
+        let totalLapsedDays = 0;
+        let totalCarriedDays = 0;
+        const newLedgerEntries: LeaveLedgerEntry[] = [];
+
+        const nextEmployees = state.employees.map((emp) => {
+          if (emp.status !== "active") return emp;
+          const currentEL = emp.leaveBalances?.EL ?? 15;
+          let nextYearOpeningEL = 0;
+          let lapsedDays = 0;
+
+          if (!carryForwardEnabled) {
+            nextYearOpeningEL = 0;
+            lapsedDays = currentEL;
+          } else {
+            nextYearOpeningEL = Math.min(currentEL, maxCap);
+            lapsedDays = Math.max(0, currentEL - maxCap);
+          }
+
+          if (nextYearOpeningEL > 0) {
+            totalCarriedDays += nextYearOpeningEL;
+            newLedgerEntries.push({
+              id: crypto.randomUUID(),
+              employeeId: emp.id,
+              employeeName: emp.name,
+              date: todayStr,
+              type: "CARRY_FORWARD",
+              days: nextYearOpeningEL,
+              balanceAfter: nextYearOpeningEL,
+              reason: `Year-end rollover carry forward (Cap: ${maxCap} days)`,
+              createdAt: now,
+            });
+          }
+
+          if (lapsedDays > 0) {
+            totalLapsedDays += lapsedDays;
+            newLedgerEntries.push({
+              id: crypto.randomUUID(),
+              employeeId: emp.id,
+              employeeName: emp.name,
+              date: todayStr,
+              type: "LAPSED",
+              days: -lapsedDays,
+              balanceAfter: nextYearOpeningEL,
+              reason: `Year-end unused EL exceeded carry forward cap of ${maxCap} days`,
+              createdAt: now,
+            });
+          }
+
+          rolledOverEmployees += 1;
+
+          return {
+            ...emp,
+            leaveBalances: {
+              ...(emp.leaveBalances || {}),
+              EL: nextYearOpeningEL,
+            },
+            updatedAt: now,
+          };
+        });
+
+        set((s) => ({
+          employees: nextEmployees,
+          leaveLedger: [...newLedgerEntries, ...(s.leaveLedger || [])],
+        }));
+
+        return { rolledOverEmployees, totalLapsedDays, totalCarriedDays };
+      },
+      processPeriodicLeaveRenewals: (targetType?: "CL" | "SL" | string, forceDate?: string) => {
+        const state = get();
+        const company = state.company;
+        const now = new Date();
+        const targetDate = forceDate ? new Date(forceDate) : now;
+        const month = targetDate.getMonth() + 1; // 1-12
+        const year = targetDate.getFullYear();
+        const todayStr = targetDate.toISOString().slice(0, 10);
+        const isoNow = now.toISOString();
+
+        const policies = company.leavePolicies || DEFAULT_LEAVE_POLICIES;
+        const leaveTypesToProcess: string[] = targetType
+          ? [targetType]
+          : Object.keys(policies);
+
+        let affectedEmployees = 0;
+        let totalCreditedDays = 0;
+        let totalRolloverDays = 0;
+        let totalExpiredDays = 0;
+        const details: any[] = [];
+        const newLedgerEntries: LeaveLedgerEntry[] = [];
+
+        // Check each leave type eligibility
+        const typesEligible: { type: string; policy: PeriodicLeavePolicy; periodLabel: string }[] = [];
+
+        for (const lt of leaveTypesToProcess) {
+          const policy = policies[lt] || DEFAULT_LEAVE_POLICIES[lt];
+          if (!policy) continue;
+          let isBoundary = false;
+          let periodLabel = "";
+
+          if (policy.renewalCycle === "monthly") {
+            isBoundary = true;
+            const monthNames = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+            periodLabel = `${monthNames[month - 1]} ${year} Monthly Renewal`;
+          } else if (policy.renewalCycle === "quarterly") {
+            if ([1, 4, 7, 10].includes(month) || forceDate) {
+              isBoundary = true;
+              const qtr = Math.floor((month - 1) / 3) + 1;
+              periodLabel = `Q${qtr} ${year} Renewal`;
+            }
+          } else if (policy.renewalCycle === "half_yearly") {
+            if ([1, 7].includes(month) || forceDate) {
+              isBoundary = true;
+              const half = month <= 6 ? 1 : 2;
+              periodLabel = `H${half} ${year} Renewal`;
+            }
+          } else if (policy.renewalCycle === "annual") {
+            if (month === 1 || forceDate) {
+              isBoundary = true;
+              periodLabel = `${year} Annual Renewal`;
+            }
+          }
+
+          if (isBoundary) {
+            typesEligible.push({ type: lt, policy, periodLabel });
+          }
+        }
+
+        if (typesEligible.length === 0) {
+          return {
+            affectedEmployees: 0,
+            totalCreditedDays: 0,
+            totalRolloverDays: 0,
+            totalExpiredDays: 0,
+            periodLabel: "No cycle boundary matching selected date",
+            details: [],
+          };
+        }
+
+        const nextEmployees = state.employees.map((emp) => {
+          if (emp.status !== "active") return emp;
+
+          let empBalances = { ...(emp.leaveBalances || {}) };
+          let changed = false;
+
+          for (const item of typesEligible) {
+            const { type, policy, periodLabel } = item;
+            const previousBalance = empBalances[type] ?? (type === "CL" ? 10 : type === "SL" ? 8 : (policy.cycleQuota || 0));
+            let cycleQuota = policy.cycleQuota;
+
+            // Mid-cycle joiner proration
+            if (policy.prorateNewJoiners !== false && emp.doj) {
+              const dojDate = new Date(emp.doj);
+              const diffMs = targetDate.getTime() - dojDate.getTime();
+              const diffDays = Math.floor(diffMs / (1000 * 60 * 60 * 24));
+              const cycleLengthDays = policy.renewalCycle === "monthly" ? 30 : policy.renewalCycle === "quarterly" ? 90 : policy.renewalCycle === "half_yearly" ? 182 : 365;
+              if (diffDays >= 0 && diffDays < cycleLengthDays) {
+                const fraction = Math.max(0.2, (cycleLengthDays - diffDays) / cycleLengthDays);
+                cycleQuota = Math.round(cycleQuota * fraction * 2) / 2;
+              }
+            }
+
+            let carriedOver = 0;
+            let expiredDays = 0;
+            let newBalance = 0;
+
+            if (policy.rolloverEnabled) {
+              carriedOver = (policy.maxRolloverDays && policy.maxRolloverDays > 0)
+                ? Math.min(previousBalance, policy.maxRolloverDays)
+                : Math.max(0, previousBalance);
+              expiredDays = Math.max(0, previousBalance - carriedOver);
+              newBalance = carriedOver + cycleQuota;
+            } else {
+              carriedOver = 0;
+              expiredDays = Math.max(0, previousBalance);
+              newBalance = cycleQuota;
+            }
+
+            empBalances[type] = newBalance;
+            changed = true;
+            totalCreditedDays += cycleQuota;
+            totalRolloverDays += carriedOver;
+            totalExpiredDays += expiredDays;
+
+            details.push({
+              employeeId: emp.id,
+              employeeName: emp.name,
+              leaveType: type,
+              previousBalance,
+              credited: cycleQuota,
+              rolledOver: carriedOver,
+              expired: expiredDays,
+              newBalance,
+            });
+
+            if (expiredDays > 0) {
+              newLedgerEntries.push({
+                id: crypto.randomUUID(),
+                employeeId: emp.id,
+                employeeName: emp.name,
+                date: todayStr,
+                type: "EXPIRED",
+                days: -expiredDays,
+                balanceAfter: carriedOver,
+                leaveType: type,
+                periodLabel,
+                reason: `${type} expired at end of cycle (${periodLabel})`,
+                createdAt: isoNow,
+              });
+            }
+
+            if (carriedOver > 0) {
+              newLedgerEntries.push({
+                id: crypto.randomUUID(),
+                employeeId: emp.id,
+                employeeName: emp.name,
+                date: todayStr,
+                type: "ROLLOVER",
+                days: carriedOver,
+                balanceAfter: carriedOver,
+                leaveType: type,
+                periodLabel,
+                reason: `${type} carried forward from previous period into ${periodLabel}`,
+                createdAt: isoNow,
+              });
+            }
+
+            newLedgerEntries.push({
+              id: crypto.randomUUID(),
+              employeeId: emp.id,
+              employeeName: emp.name,
+              date: todayStr,
+              type: "CYCLE_CREDIT",
+              days: cycleQuota,
+              balanceAfter: newBalance,
+              leaveType: type,
+              periodLabel,
+              reason: `${periodLabel} ${type} renewal credit (+${cycleQuota} days)`,
+              createdAt: isoNow,
+            });
+          }
+
+          if (changed) {
+            affectedEmployees++;
+            return {
+              ...emp,
+              leaveBalances: empBalances,
+              updatedAt: isoNow,
+            };
+          }
+          return emp;
+        });
+
+        if (affectedEmployees > 0) {
+          set((s) => ({
+            employees: nextEmployees,
+            leaveLedger: [...newLedgerEntries, ...(s.leaveLedger || [])],
+          }));
+
+          const tenantId = typeof window !== "undefined" ? localStorage.getItem("swift-active-tenant") : null;
+          if (tenantId && !state.demoMode) {
+            nextEmployees.forEach((emp) => {
+              syncItem("employees", { tenantId, ...emp });
+            });
+          }
+        }
+
+        const primaryPeriodLabel = typesEligible.map((t) => `${t.type}: ${t.periodLabel}`).join(" | ");
+        return {
+          affectedEmployees,
+          totalCreditedDays,
+          totalRolloverDays,
+          totalExpiredDays,
+          periodLabel: primaryPeriodLabel,
+          details,
+        };
+      },
+      applyLeaveEncashment: async (req) => {
+        const state = get();
+        const emp = state.employees.find((e) => e.id === req.employeeId);
+        if (!emp) throw new Error("Employee not found");
+
+        const availableEL = emp.leaveBalances?.EL ?? 15;
+        if (req.requestedDays < 1) throw new Error("Requested encashment days must be at least 1 day");
+        if (req.requestedDays > availableEL) {
+          throw new Error(`Requested days (${req.requestedDays}) exceeds available EL balance (${availableEL})`);
+        }
+
+        const wd = state.company.workingDaysPerMonth || 26;
+        const rawGross = emp.fixedSalary ?? emp.basic ?? emp.salary ?? 0;
+        const fixedGross = typeof rawGross === "number" && !isNaN(rawGross) ? rawGross : 0;
+        const basicPct = state.company.basicPct ?? (state.company.daPct ? (state.company.basicPct ?? 20) + state.company.daPct : 33.33);
+        const monthlyBasic = Math.round(fixedGross * (basicPct / 100));
+
+        const baseRate = state.company.elEncashmentCalculationBase === "gross_salary" ? fixedGross : monthlyBasic;
+        const dailyRate = wd > 0 ? baseRate / wd : 0;
+        const estimatedPayoutAmount = Math.round(dailyRate * req.requestedDays);
+        const payrollMonth = req.payrollMonth || new Date().toISOString().slice(0, 7);
+
+        const newReq: Omit<UnifiedRequest, "id" | "createdAt" | "updatedAt"> = {
+          employeeId: emp.id,
+          employeeName: emp.name,
+          empCode: emp.empCode,
+          department: emp.department,
+          category: "leave_encashment",
+          type: "leave_encashment",
+          title: `Leave Encashment: ${req.requestedDays} Days (${req.encashmentMode === "full" ? "Full" : "Partial"})`,
+          amount: estimatedPayoutAmount,
+          amountOrDays: `${req.requestedDays} Days (₹${estimatedPayoutAmount.toLocaleString()})`,
+          requestedDays: req.requestedDays,
+          encashmentMode: req.encashmentMode || (req.requestedDays >= availableEL ? "full" : "partial"),
+          estimatedPayoutAmount,
+          payrollMonth,
+          reason: req.reason || `Leave encashment application for ${req.requestedDays} days in payroll month ${payrollMonth}`,
+          status: "Pending",
+          currentLevel: 1,
+          totalLevels: 1,
+          approvalSteps: [
+            {
+              id: crypto.randomUUID(),
+              level: 1,
+              roleName: "HR Administrator",
+              status: "Pending",
+            },
+          ],
+        };
+
+        return await state.addRequest(newReq);
       },
       exitDemo: () => set({ currentUser: null, demoMode: false, demoSuper: false }),
     }),

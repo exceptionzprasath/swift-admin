@@ -9,56 +9,47 @@
 // Additionally, you should also exclude this file from your linter and/or formatter to prevent it from being checked or modified.
 
 import { Route as rootRouteImport } from './routes/__root'
-import { Route as SuperAdminRouteImport } from './routes/super-admin'
-import { Route as OnboardingRouteImport } from './routes/onboarding'
-import { Route as LoginRouteImport } from './routes/login'
-import { Route as AdminRouteImport } from './routes/admin'
 import { Route as IndexRouteImport } from './routes/index'
+import { Route as AdminRouteImport } from './routes/admin'
+import { Route as LoginRouteImport } from './routes/login'
+import { Route as OnboardingRouteImport } from './routes/onboarding'
+import { Route as SuperAdminRouteImport } from './routes/super-admin'
 import { Route as AdminIndexRouteImport } from './routes/admin.index'
-import { Route as AdminWhatsappRouteImport } from './routes/admin.whatsapp'
-import { Route as AdminVaultRouteImport } from './routes/admin.vault'
-import { Route as AdminTeamChatRouteImport } from './routes/admin.team-chat'
-import { Route as AdminSubscriptionRouteImport } from './routes/admin.subscription'
-import { Route as AdminShiftRosterRouteImport } from './routes/admin.shift-roster'
-import { Route as AdminSettingsRouteImport } from './routes/admin.settings'
-import { Route as AdminSalaryRevisionRouteImport } from './routes/admin.salary-revision'
-import { Route as AdminRolesRouteImport } from './routes/admin.roles'
-import { Route as AdminRequestsRouteImport } from './routes/admin.requests'
-import { Route as AdminReportsRouteImport } from './routes/admin.reports'
-import { Route as AdminRenewalsRouteImport } from './routes/admin.renewals'
-import { Route as AdminPayrollRouteImport } from './routes/admin.payroll'
-import { Route as AdminPastEmployeesRouteImport } from './routes/admin.past-employees'
-import { Route as AdminOrgRouteImport } from './routes/admin.org'
-import { Route as AdminNoticesRouteImport } from './routes/admin.notices'
-import { Route as AdminLifecycleRouteImport } from './routes/admin.lifecycle'
-import { Route as AdminLeaveCalendarRouteImport } from './routes/admin.leave-calendar'
-import { Route as AdminGrievancesRouteImport } from './routes/admin.grievances'
-import { Route as AdminEmployeesRouteImport } from './routes/admin.employees'
-import { Route as AdminDocumentsRouteImport } from './routes/admin.documents'
-import { Route as AdminDocumentationAltRouteImport } from './routes/admin.documentation-alt'
-import { Route as AdminComplianceDocsRouteImport } from './routes/admin.compliance-docs'
-import { Route as AdminComplianceRouteImport } from './routes/admin.compliance'
-import { Route as AdminCommonAttendanceRouteImport } from './routes/admin.common-attendance'
-import { Route as AdminBranchesRouteImport } from './routes/admin.branches'
-import { Route as AdminAuditRouteImport } from './routes/admin.audit'
-import { Route as AdminAttendanceRouteImport } from './routes/admin.attendance'
-import { Route as AdminAssetsRouteImport } from './routes/admin.assets'
-import { Route as AdminApprovalSettingsRouteImport } from './routes/admin.approval-settings'
 import { Route as AdminAiRouteImport } from './routes/admin.ai'
+import { Route as AdminAppHubRouteImport } from './routes/admin.app-hub'
+import { Route as AdminApprovalSettingsRouteImport } from './routes/admin.approval-settings'
+import { Route as AdminAssetsRouteImport } from './routes/admin.assets'
+import { Route as AdminAttendanceRouteImport } from './routes/admin.attendance'
+import { Route as AdminAuditRouteImport } from './routes/admin.audit'
+import { Route as AdminBranchesRouteImport } from './routes/admin.branches'
+import { Route as AdminCommonAttendanceRouteImport } from './routes/admin.common-attendance'
+import { Route as AdminComplianceRouteImport } from './routes/admin.compliance'
+import { Route as AdminComplianceDocsRouteImport } from './routes/admin.compliance-docs'
+import { Route as AdminDocumentationAltRouteImport } from './routes/admin.documentation-alt'
+import { Route as AdminDocumentsRouteImport } from './routes/admin.documents'
+import { Route as AdminEmployeesRouteImport } from './routes/admin.employees'
+import { Route as AdminGrievancesRouteImport } from './routes/admin.grievances'
+import { Route as AdminLeaveCalendarRouteImport } from './routes/admin.leave-calendar'
+import { Route as AdminLifecycleRouteImport } from './routes/admin.lifecycle'
+import { Route as AdminNoticesRouteImport } from './routes/admin.notices'
+import { Route as AdminOrgRouteImport } from './routes/admin.org'
+import { Route as AdminPastEmployeesRouteImport } from './routes/admin.past-employees'
+import { Route as AdminPayrollRouteImport } from './routes/admin.payroll'
+import { Route as AdminRenewalsRouteImport } from './routes/admin.renewals'
+import { Route as AdminReportsRouteImport } from './routes/admin.reports'
+import { Route as AdminRequestsRouteImport } from './routes/admin.requests'
+import { Route as AdminRolesRouteImport } from './routes/admin.roles'
+import { Route as AdminSalaryRevisionRouteImport } from './routes/admin.salary-revision'
+import { Route as AdminSettingsRouteImport } from './routes/admin.settings'
+import { Route as AdminShiftRosterRouteImport } from './routes/admin.shift-roster'
+import { Route as AdminSubscriptionRouteImport } from './routes/admin.subscription'
+import { Route as AdminTeamChatRouteImport } from './routes/admin.team-chat'
+import { Route as AdminVaultRouteImport } from './routes/admin.vault'
+import { Route as AdminWhatsappRouteImport } from './routes/admin.whatsapp'
 
-const SuperAdminRoute = SuperAdminRouteImport.update({
-  id: '/super-admin',
-  path: '/super-admin',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const OnboardingRoute = OnboardingRouteImport.update({
-  id: '/onboarding',
-  path: '/onboarding',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const LoginRoute = LoginRouteImport.update({
-  id: '/login',
-  path: '/login',
+const IndexRoute = IndexRouteImport.update({
+  id: '/',
+  path: '/',
   getParentRoute: () => rootRouteImport,
 } as any)
 const AdminRoute = AdminRouteImport.update({
@@ -66,9 +57,19 @@ const AdminRoute = AdminRouteImport.update({
   path: '/admin',
   getParentRoute: () => rootRouteImport,
 } as any)
-const IndexRoute = IndexRouteImport.update({
-  id: '/',
-  path: '/',
+const LoginRoute = LoginRouteImport.update({
+  id: '/login',
+  path: '/login',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const OnboardingRoute = OnboardingRouteImport.update({
+  id: '/onboarding',
+  path: '/onboarding',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const SuperAdminRoute = SuperAdminRouteImport.update({
+  id: '/super-admin',
+  path: '/super-admin',
   getParentRoute: () => rootRouteImport,
 } as any)
 const AdminIndexRoute = AdminIndexRouteImport.update({
@@ -76,144 +77,14 @@ const AdminIndexRoute = AdminIndexRouteImport.update({
   path: '/',
   getParentRoute: () => AdminRoute,
 } as any)
-const AdminWhatsappRoute = AdminWhatsappRouteImport.update({
-  id: '/whatsapp',
-  path: '/whatsapp',
+const AdminAiRoute = AdminAiRouteImport.update({
+  id: '/ai',
+  path: '/ai',
   getParentRoute: () => AdminRoute,
 } as any)
-const AdminVaultRoute = AdminVaultRouteImport.update({
-  id: '/vault',
-  path: '/vault',
-  getParentRoute: () => AdminRoute,
-} as any)
-const AdminTeamChatRoute = AdminTeamChatRouteImport.update({
-  id: '/team-chat',
-  path: '/team-chat',
-  getParentRoute: () => AdminRoute,
-} as any)
-const AdminSubscriptionRoute = AdminSubscriptionRouteImport.update({
-  id: '/subscription',
-  path: '/subscription',
-  getParentRoute: () => AdminRoute,
-} as any)
-const AdminShiftRosterRoute = AdminShiftRosterRouteImport.update({
-  id: '/shift-roster',
-  path: '/shift-roster',
-  getParentRoute: () => AdminRoute,
-} as any)
-const AdminSettingsRoute = AdminSettingsRouteImport.update({
-  id: '/settings',
-  path: '/settings',
-  getParentRoute: () => AdminRoute,
-} as any)
-const AdminSalaryRevisionRoute = AdminSalaryRevisionRouteImport.update({
-  id: '/salary-revision',
-  path: '/salary-revision',
-  getParentRoute: () => AdminRoute,
-} as any)
-const AdminRolesRoute = AdminRolesRouteImport.update({
-  id: '/roles',
-  path: '/roles',
-  getParentRoute: () => AdminRoute,
-} as any)
-const AdminRequestsRoute = AdminRequestsRouteImport.update({
-  id: '/requests',
-  path: '/requests',
-  getParentRoute: () => AdminRoute,
-} as any)
-const AdminReportsRoute = AdminReportsRouteImport.update({
-  id: '/reports',
-  path: '/reports',
-  getParentRoute: () => AdminRoute,
-} as any)
-const AdminRenewalsRoute = AdminRenewalsRouteImport.update({
-  id: '/renewals',
-  path: '/renewals',
-  getParentRoute: () => AdminRoute,
-} as any)
-const AdminPayrollRoute = AdminPayrollRouteImport.update({
-  id: '/payroll',
-  path: '/payroll',
-  getParentRoute: () => AdminRoute,
-} as any)
-const AdminPastEmployeesRoute = AdminPastEmployeesRouteImport.update({
-  id: '/past-employees',
-  path: '/past-employees',
-  getParentRoute: () => AdminRoute,
-} as any)
-const AdminOrgRoute = AdminOrgRouteImport.update({
-  id: '/org',
-  path: '/org',
-  getParentRoute: () => AdminRoute,
-} as any)
-const AdminNoticesRoute = AdminNoticesRouteImport.update({
-  id: '/notices',
-  path: '/notices',
-  getParentRoute: () => AdminRoute,
-} as any)
-const AdminLifecycleRoute = AdminLifecycleRouteImport.update({
-  id: '/lifecycle',
-  path: '/lifecycle',
-  getParentRoute: () => AdminRoute,
-} as any)
-const AdminLeaveCalendarRoute = AdminLeaveCalendarRouteImport.update({
-  id: '/leave-calendar',
-  path: '/leave-calendar',
-  getParentRoute: () => AdminRoute,
-} as any)
-const AdminGrievancesRoute = AdminGrievancesRouteImport.update({
-  id: '/grievances',
-  path: '/grievances',
-  getParentRoute: () => AdminRoute,
-} as any)
-const AdminEmployeesRoute = AdminEmployeesRouteImport.update({
-  id: '/employees',
-  path: '/employees',
-  getParentRoute: () => AdminRoute,
-} as any)
-const AdminDocumentsRoute = AdminDocumentsRouteImport.update({
-  id: '/documents',
-  path: '/documents',
-  getParentRoute: () => AdminRoute,
-} as any)
-const AdminDocumentationAltRoute = AdminDocumentationAltRouteImport.update({
-  id: '/documentation-alt',
-  path: '/documentation-alt',
-  getParentRoute: () => AdminRoute,
-} as any)
-const AdminComplianceDocsRoute = AdminComplianceDocsRouteImport.update({
-  id: '/compliance-docs',
-  path: '/compliance-docs',
-  getParentRoute: () => AdminRoute,
-} as any)
-const AdminComplianceRoute = AdminComplianceRouteImport.update({
-  id: '/compliance',
-  path: '/compliance',
-  getParentRoute: () => AdminRoute,
-} as any)
-const AdminCommonAttendanceRoute = AdminCommonAttendanceRouteImport.update({
-  id: '/common-attendance',
-  path: '/common-attendance',
-  getParentRoute: () => AdminRoute,
-} as any)
-const AdminBranchesRoute = AdminBranchesRouteImport.update({
-  id: '/branches',
-  path: '/branches',
-  getParentRoute: () => AdminRoute,
-} as any)
-const AdminAuditRoute = AdminAuditRouteImport.update({
-  id: '/audit',
-  path: '/audit',
-  getParentRoute: () => AdminRoute,
-} as any)
-const AdminAttendanceRoute = AdminAttendanceRouteImport.update({
-  id: '/attendance',
-  path: '/attendance',
-  getParentRoute: () => AdminRoute,
-} as any)
-const AdminAssetsRoute = AdminAssetsRouteImport.update({
-  id: '/assets',
-  path: '/assets',
+const AdminAppHubRoute = AdminAppHubRouteImport.update({
+  id: '/app-hub',
+  path: '/app-hub',
   getParentRoute: () => AdminRoute,
 } as any)
 const AdminApprovalSettingsRoute = AdminApprovalSettingsRouteImport.update({
@@ -221,9 +92,144 @@ const AdminApprovalSettingsRoute = AdminApprovalSettingsRouteImport.update({
   path: '/approval-settings',
   getParentRoute: () => AdminRoute,
 } as any)
-const AdminAiRoute = AdminAiRouteImport.update({
-  id: '/ai',
-  path: '/ai',
+const AdminAssetsRoute = AdminAssetsRouteImport.update({
+  id: '/assets',
+  path: '/assets',
+  getParentRoute: () => AdminRoute,
+} as any)
+const AdminAttendanceRoute = AdminAttendanceRouteImport.update({
+  id: '/attendance',
+  path: '/attendance',
+  getParentRoute: () => AdminRoute,
+} as any)
+const AdminAuditRoute = AdminAuditRouteImport.update({
+  id: '/audit',
+  path: '/audit',
+  getParentRoute: () => AdminRoute,
+} as any)
+const AdminBranchesRoute = AdminBranchesRouteImport.update({
+  id: '/branches',
+  path: '/branches',
+  getParentRoute: () => AdminRoute,
+} as any)
+const AdminCommonAttendanceRoute = AdminCommonAttendanceRouteImport.update({
+  id: '/common-attendance',
+  path: '/common-attendance',
+  getParentRoute: () => AdminRoute,
+} as any)
+const AdminComplianceRoute = AdminComplianceRouteImport.update({
+  id: '/compliance',
+  path: '/compliance',
+  getParentRoute: () => AdminRoute,
+} as any)
+const AdminComplianceDocsRoute = AdminComplianceDocsRouteImport.update({
+  id: '/compliance-docs',
+  path: '/compliance-docs',
+  getParentRoute: () => AdminRoute,
+} as any)
+const AdminDocumentationAltRoute = AdminDocumentationAltRouteImport.update({
+  id: '/documentation-alt',
+  path: '/documentation-alt',
+  getParentRoute: () => AdminRoute,
+} as any)
+const AdminDocumentsRoute = AdminDocumentsRouteImport.update({
+  id: '/documents',
+  path: '/documents',
+  getParentRoute: () => AdminRoute,
+} as any)
+const AdminEmployeesRoute = AdminEmployeesRouteImport.update({
+  id: '/employees',
+  path: '/employees',
+  getParentRoute: () => AdminRoute,
+} as any)
+const AdminGrievancesRoute = AdminGrievancesRouteImport.update({
+  id: '/grievances',
+  path: '/grievances',
+  getParentRoute: () => AdminRoute,
+} as any)
+const AdminLeaveCalendarRoute = AdminLeaveCalendarRouteImport.update({
+  id: '/leave-calendar',
+  path: '/leave-calendar',
+  getParentRoute: () => AdminRoute,
+} as any)
+const AdminLifecycleRoute = AdminLifecycleRouteImport.update({
+  id: '/lifecycle',
+  path: '/lifecycle',
+  getParentRoute: () => AdminRoute,
+} as any)
+const AdminNoticesRoute = AdminNoticesRouteImport.update({
+  id: '/notices',
+  path: '/notices',
+  getParentRoute: () => AdminRoute,
+} as any)
+const AdminOrgRoute = AdminOrgRouteImport.update({
+  id: '/org',
+  path: '/org',
+  getParentRoute: () => AdminRoute,
+} as any)
+const AdminPastEmployeesRoute = AdminPastEmployeesRouteImport.update({
+  id: '/past-employees',
+  path: '/past-employees',
+  getParentRoute: () => AdminRoute,
+} as any)
+const AdminPayrollRoute = AdminPayrollRouteImport.update({
+  id: '/payroll',
+  path: '/payroll',
+  getParentRoute: () => AdminRoute,
+} as any)
+const AdminRenewalsRoute = AdminRenewalsRouteImport.update({
+  id: '/renewals',
+  path: '/renewals',
+  getParentRoute: () => AdminRoute,
+} as any)
+const AdminReportsRoute = AdminReportsRouteImport.update({
+  id: '/reports',
+  path: '/reports',
+  getParentRoute: () => AdminRoute,
+} as any)
+const AdminRequestsRoute = AdminRequestsRouteImport.update({
+  id: '/requests',
+  path: '/requests',
+  getParentRoute: () => AdminRoute,
+} as any)
+const AdminRolesRoute = AdminRolesRouteImport.update({
+  id: '/roles',
+  path: '/roles',
+  getParentRoute: () => AdminRoute,
+} as any)
+const AdminSalaryRevisionRoute = AdminSalaryRevisionRouteImport.update({
+  id: '/salary-revision',
+  path: '/salary-revision',
+  getParentRoute: () => AdminRoute,
+} as any)
+const AdminSettingsRoute = AdminSettingsRouteImport.update({
+  id: '/settings',
+  path: '/settings',
+  getParentRoute: () => AdminRoute,
+} as any)
+const AdminShiftRosterRoute = AdminShiftRosterRouteImport.update({
+  id: '/shift-roster',
+  path: '/shift-roster',
+  getParentRoute: () => AdminRoute,
+} as any)
+const AdminSubscriptionRoute = AdminSubscriptionRouteImport.update({
+  id: '/subscription',
+  path: '/subscription',
+  getParentRoute: () => AdminRoute,
+} as any)
+const AdminTeamChatRoute = AdminTeamChatRouteImport.update({
+  id: '/team-chat',
+  path: '/team-chat',
+  getParentRoute: () => AdminRoute,
+} as any)
+const AdminVaultRoute = AdminVaultRouteImport.update({
+  id: '/vault',
+  path: '/vault',
+  getParentRoute: () => AdminRoute,
+} as any)
+const AdminWhatsappRoute = AdminWhatsappRouteImport.update({
+  id: '/whatsapp',
+  path: '/whatsapp',
   getParentRoute: () => AdminRoute,
 } as any)
 
@@ -234,6 +240,7 @@ export interface FileRoutesByFullPath {
   '/onboarding': typeof OnboardingRoute
   '/super-admin': typeof SuperAdminRoute
   '/admin/ai': typeof AdminAiRoute
+  '/admin/app-hub': typeof AdminAppHubRoute
   '/admin/approval-settings': typeof AdminApprovalSettingsRoute
   '/admin/assets': typeof AdminAssetsRoute
   '/admin/attendance': typeof AdminAttendanceRoute
@@ -271,6 +278,7 @@ export interface FileRoutesByTo {
   '/onboarding': typeof OnboardingRoute
   '/super-admin': typeof SuperAdminRoute
   '/admin/ai': typeof AdminAiRoute
+  '/admin/app-hub': typeof AdminAppHubRoute
   '/admin/approval-settings': typeof AdminApprovalSettingsRoute
   '/admin/assets': typeof AdminAssetsRoute
   '/admin/attendance': typeof AdminAttendanceRoute
@@ -310,6 +318,7 @@ export interface FileRoutesById {
   '/onboarding': typeof OnboardingRoute
   '/super-admin': typeof SuperAdminRoute
   '/admin/ai': typeof AdminAiRoute
+  '/admin/app-hub': typeof AdminAppHubRoute
   '/admin/approval-settings': typeof AdminApprovalSettingsRoute
   '/admin/assets': typeof AdminAssetsRoute
   '/admin/attendance': typeof AdminAttendanceRoute
@@ -350,6 +359,7 @@ export interface FileRouteTypes {
     | '/onboarding'
     | '/super-admin'
     | '/admin/ai'
+    | '/admin/app-hub'
     | '/admin/approval-settings'
     | '/admin/assets'
     | '/admin/attendance'
@@ -387,6 +397,7 @@ export interface FileRouteTypes {
     | '/onboarding'
     | '/super-admin'
     | '/admin/ai'
+    | '/admin/app-hub'
     | '/admin/approval-settings'
     | '/admin/assets'
     | '/admin/attendance'
@@ -425,6 +436,7 @@ export interface FileRouteTypes {
     | '/onboarding'
     | '/super-admin'
     | '/admin/ai'
+    | '/admin/app-hub'
     | '/admin/approval-settings'
     | '/admin/assets'
     | '/admin/attendance'
@@ -467,25 +479,11 @@ export interface RootRouteChildren {
 
 declare module '@tanstack/react-router' {
   interface FileRoutesByPath {
-    '/super-admin': {
-      id: '/super-admin'
-      path: '/super-admin'
-      fullPath: '/super-admin'
-      preLoaderRoute: typeof SuperAdminRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/onboarding': {
-      id: '/onboarding'
-      path: '/onboarding'
-      fullPath: '/onboarding'
-      preLoaderRoute: typeof OnboardingRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/login': {
-      id: '/login'
-      path: '/login'
-      fullPath: '/login'
-      preLoaderRoute: typeof LoginRouteImport
+    '/': {
+      id: '/'
+      path: '/'
+      fullPath: '/'
+      preLoaderRoute: typeof IndexRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/admin': {
@@ -495,11 +493,25 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AdminRouteImport
       parentRoute: typeof rootRouteImport
     }
-    '/': {
-      id: '/'
-      path: '/'
-      fullPath: '/'
-      preLoaderRoute: typeof IndexRouteImport
+    '/login': {
+      id: '/login'
+      path: '/login'
+      fullPath: '/login'
+      preLoaderRoute: typeof LoginRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/onboarding': {
+      id: '/onboarding'
+      path: '/onboarding'
+      fullPath: '/onboarding'
+      preLoaderRoute: typeof OnboardingRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/super-admin': {
+      id: '/super-admin'
+      path: '/super-admin'
+      fullPath: '/super-admin'
+      preLoaderRoute: typeof SuperAdminRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/admin/': {
@@ -509,200 +521,18 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AdminIndexRouteImport
       parentRoute: typeof AdminRoute
     }
-    '/admin/whatsapp': {
-      id: '/admin/whatsapp'
-      path: '/whatsapp'
-      fullPath: '/admin/whatsapp'
-      preLoaderRoute: typeof AdminWhatsappRouteImport
+    '/admin/ai': {
+      id: '/admin/ai'
+      path: '/ai'
+      fullPath: '/admin/ai'
+      preLoaderRoute: typeof AdminAiRouteImport
       parentRoute: typeof AdminRoute
     }
-    '/admin/vault': {
-      id: '/admin/vault'
-      path: '/vault'
-      fullPath: '/admin/vault'
-      preLoaderRoute: typeof AdminVaultRouteImport
-      parentRoute: typeof AdminRoute
-    }
-    '/admin/team-chat': {
-      id: '/admin/team-chat'
-      path: '/team-chat'
-      fullPath: '/admin/team-chat'
-      preLoaderRoute: typeof AdminTeamChatRouteImport
-      parentRoute: typeof AdminRoute
-    }
-    '/admin/subscription': {
-      id: '/admin/subscription'
-      path: '/subscription'
-      fullPath: '/admin/subscription'
-      preLoaderRoute: typeof AdminSubscriptionRouteImport
-      parentRoute: typeof AdminRoute
-    }
-    '/admin/shift-roster': {
-      id: '/admin/shift-roster'
-      path: '/shift-roster'
-      fullPath: '/admin/shift-roster'
-      preLoaderRoute: typeof AdminShiftRosterRouteImport
-      parentRoute: typeof AdminRoute
-    }
-    '/admin/settings': {
-      id: '/admin/settings'
-      path: '/settings'
-      fullPath: '/admin/settings'
-      preLoaderRoute: typeof AdminSettingsRouteImport
-      parentRoute: typeof AdminRoute
-    }
-    '/admin/salary-revision': {
-      id: '/admin/salary-revision'
-      path: '/salary-revision'
-      fullPath: '/admin/salary-revision'
-      preLoaderRoute: typeof AdminSalaryRevisionRouteImport
-      parentRoute: typeof AdminRoute
-    }
-    '/admin/roles': {
-      id: '/admin/roles'
-      path: '/roles'
-      fullPath: '/admin/roles'
-      preLoaderRoute: typeof AdminRolesRouteImport
-      parentRoute: typeof AdminRoute
-    }
-    '/admin/requests': {
-      id: '/admin/requests'
-      path: '/requests'
-      fullPath: '/admin/requests'
-      preLoaderRoute: typeof AdminRequestsRouteImport
-      parentRoute: typeof AdminRoute
-    }
-    '/admin/reports': {
-      id: '/admin/reports'
-      path: '/reports'
-      fullPath: '/admin/reports'
-      preLoaderRoute: typeof AdminReportsRouteImport
-      parentRoute: typeof AdminRoute
-    }
-    '/admin/renewals': {
-      id: '/admin/renewals'
-      path: '/renewals'
-      fullPath: '/admin/renewals'
-      preLoaderRoute: typeof AdminRenewalsRouteImport
-      parentRoute: typeof AdminRoute
-    }
-    '/admin/payroll': {
-      id: '/admin/payroll'
-      path: '/payroll'
-      fullPath: '/admin/payroll'
-      preLoaderRoute: typeof AdminPayrollRouteImport
-      parentRoute: typeof AdminRoute
-    }
-    '/admin/past-employees': {
-      id: '/admin/past-employees'
-      path: '/past-employees'
-      fullPath: '/admin/past-employees'
-      preLoaderRoute: typeof AdminPastEmployeesRouteImport
-      parentRoute: typeof AdminRoute
-    }
-    '/admin/org': {
-      id: '/admin/org'
-      path: '/org'
-      fullPath: '/admin/org'
-      preLoaderRoute: typeof AdminOrgRouteImport
-      parentRoute: typeof AdminRoute
-    }
-    '/admin/notices': {
-      id: '/admin/notices'
-      path: '/notices'
-      fullPath: '/admin/notices'
-      preLoaderRoute: typeof AdminNoticesRouteImport
-      parentRoute: typeof AdminRoute
-    }
-    '/admin/lifecycle': {
-      id: '/admin/lifecycle'
-      path: '/lifecycle'
-      fullPath: '/admin/lifecycle'
-      preLoaderRoute: typeof AdminLifecycleRouteImport
-      parentRoute: typeof AdminRoute
-    }
-    '/admin/leave-calendar': {
-      id: '/admin/leave-calendar'
-      path: '/leave-calendar'
-      fullPath: '/admin/leave-calendar'
-      preLoaderRoute: typeof AdminLeaveCalendarRouteImport
-      parentRoute: typeof AdminRoute
-    }
-    '/admin/grievances': {
-      id: '/admin/grievances'
-      path: '/grievances'
-      fullPath: '/admin/grievances'
-      preLoaderRoute: typeof AdminGrievancesRouteImport
-      parentRoute: typeof AdminRoute
-    }
-    '/admin/employees': {
-      id: '/admin/employees'
-      path: '/employees'
-      fullPath: '/admin/employees'
-      preLoaderRoute: typeof AdminEmployeesRouteImport
-      parentRoute: typeof AdminRoute
-    }
-    '/admin/documents': {
-      id: '/admin/documents'
-      path: '/documents'
-      fullPath: '/admin/documents'
-      preLoaderRoute: typeof AdminDocumentsRouteImport
-      parentRoute: typeof AdminRoute
-    }
-    '/admin/documentation-alt': {
-      id: '/admin/documentation-alt'
-      path: '/documentation-alt'
-      fullPath: '/admin/documentation-alt'
-      preLoaderRoute: typeof AdminDocumentationAltRouteImport
-      parentRoute: typeof AdminRoute
-    }
-    '/admin/compliance-docs': {
-      id: '/admin/compliance-docs'
-      path: '/compliance-docs'
-      fullPath: '/admin/compliance-docs'
-      preLoaderRoute: typeof AdminComplianceDocsRouteImport
-      parentRoute: typeof AdminRoute
-    }
-    '/admin/compliance': {
-      id: '/admin/compliance'
-      path: '/compliance'
-      fullPath: '/admin/compliance'
-      preLoaderRoute: typeof AdminComplianceRouteImport
-      parentRoute: typeof AdminRoute
-    }
-    '/admin/common-attendance': {
-      id: '/admin/common-attendance'
-      path: '/common-attendance'
-      fullPath: '/admin/common-attendance'
-      preLoaderRoute: typeof AdminCommonAttendanceRouteImport
-      parentRoute: typeof AdminRoute
-    }
-    '/admin/branches': {
-      id: '/admin/branches'
-      path: '/branches'
-      fullPath: '/admin/branches'
-      preLoaderRoute: typeof AdminBranchesRouteImport
-      parentRoute: typeof AdminRoute
-    }
-    '/admin/audit': {
-      id: '/admin/audit'
-      path: '/audit'
-      fullPath: '/admin/audit'
-      preLoaderRoute: typeof AdminAuditRouteImport
-      parentRoute: typeof AdminRoute
-    }
-    '/admin/attendance': {
-      id: '/admin/attendance'
-      path: '/attendance'
-      fullPath: '/admin/attendance'
-      preLoaderRoute: typeof AdminAttendanceRouteImport
-      parentRoute: typeof AdminRoute
-    }
-    '/admin/assets': {
-      id: '/admin/assets'
-      path: '/assets'
-      fullPath: '/admin/assets'
-      preLoaderRoute: typeof AdminAssetsRouteImport
+    '/admin/app-hub': {
+      id: '/admin/app-hub'
+      path: '/app-hub'
+      fullPath: '/admin/app-hub'
+      preLoaderRoute: typeof AdminAppHubRouteImport
       parentRoute: typeof AdminRoute
     }
     '/admin/approval-settings': {
@@ -712,11 +542,200 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AdminApprovalSettingsRouteImport
       parentRoute: typeof AdminRoute
     }
-    '/admin/ai': {
-      id: '/admin/ai'
-      path: '/ai'
-      fullPath: '/admin/ai'
-      preLoaderRoute: typeof AdminAiRouteImport
+    '/admin/assets': {
+      id: '/admin/assets'
+      path: '/assets'
+      fullPath: '/admin/assets'
+      preLoaderRoute: typeof AdminAssetsRouteImport
+      parentRoute: typeof AdminRoute
+    }
+    '/admin/attendance': {
+      id: '/admin/attendance'
+      path: '/attendance'
+      fullPath: '/admin/attendance'
+      preLoaderRoute: typeof AdminAttendanceRouteImport
+      parentRoute: typeof AdminRoute
+    }
+    '/admin/audit': {
+      id: '/admin/audit'
+      path: '/audit'
+      fullPath: '/admin/audit'
+      preLoaderRoute: typeof AdminAuditRouteImport
+      parentRoute: typeof AdminRoute
+    }
+    '/admin/branches': {
+      id: '/admin/branches'
+      path: '/branches'
+      fullPath: '/admin/branches'
+      preLoaderRoute: typeof AdminBranchesRouteImport
+      parentRoute: typeof AdminRoute
+    }
+    '/admin/common-attendance': {
+      id: '/admin/common-attendance'
+      path: '/common-attendance'
+      fullPath: '/admin/common-attendance'
+      preLoaderRoute: typeof AdminCommonAttendanceRouteImport
+      parentRoute: typeof AdminRoute
+    }
+    '/admin/compliance': {
+      id: '/admin/compliance'
+      path: '/compliance'
+      fullPath: '/admin/compliance'
+      preLoaderRoute: typeof AdminComplianceRouteImport
+      parentRoute: typeof AdminRoute
+    }
+    '/admin/compliance-docs': {
+      id: '/admin/compliance-docs'
+      path: '/compliance-docs'
+      fullPath: '/admin/compliance-docs'
+      preLoaderRoute: typeof AdminComplianceDocsRouteImport
+      parentRoute: typeof AdminRoute
+    }
+    '/admin/documentation-alt': {
+      id: '/admin/documentation-alt'
+      path: '/documentation-alt'
+      fullPath: '/admin/documentation-alt'
+      preLoaderRoute: typeof AdminDocumentationAltRouteImport
+      parentRoute: typeof AdminRoute
+    }
+    '/admin/documents': {
+      id: '/admin/documents'
+      path: '/documents'
+      fullPath: '/admin/documents'
+      preLoaderRoute: typeof AdminDocumentsRouteImport
+      parentRoute: typeof AdminRoute
+    }
+    '/admin/employees': {
+      id: '/admin/employees'
+      path: '/employees'
+      fullPath: '/admin/employees'
+      preLoaderRoute: typeof AdminEmployeesRouteImport
+      parentRoute: typeof AdminRoute
+    }
+    '/admin/grievances': {
+      id: '/admin/grievances'
+      path: '/grievances'
+      fullPath: '/admin/grievances'
+      preLoaderRoute: typeof AdminGrievancesRouteImport
+      parentRoute: typeof AdminRoute
+    }
+    '/admin/leave-calendar': {
+      id: '/admin/leave-calendar'
+      path: '/leave-calendar'
+      fullPath: '/admin/leave-calendar'
+      preLoaderRoute: typeof AdminLeaveCalendarRouteImport
+      parentRoute: typeof AdminRoute
+    }
+    '/admin/lifecycle': {
+      id: '/admin/lifecycle'
+      path: '/lifecycle'
+      fullPath: '/admin/lifecycle'
+      preLoaderRoute: typeof AdminLifecycleRouteImport
+      parentRoute: typeof AdminRoute
+    }
+    '/admin/notices': {
+      id: '/admin/notices'
+      path: '/notices'
+      fullPath: '/admin/notices'
+      preLoaderRoute: typeof AdminNoticesRouteImport
+      parentRoute: typeof AdminRoute
+    }
+    '/admin/org': {
+      id: '/admin/org'
+      path: '/org'
+      fullPath: '/admin/org'
+      preLoaderRoute: typeof AdminOrgRouteImport
+      parentRoute: typeof AdminRoute
+    }
+    '/admin/past-employees': {
+      id: '/admin/past-employees'
+      path: '/past-employees'
+      fullPath: '/admin/past-employees'
+      preLoaderRoute: typeof AdminPastEmployeesRouteImport
+      parentRoute: typeof AdminRoute
+    }
+    '/admin/payroll': {
+      id: '/admin/payroll'
+      path: '/payroll'
+      fullPath: '/admin/payroll'
+      preLoaderRoute: typeof AdminPayrollRouteImport
+      parentRoute: typeof AdminRoute
+    }
+    '/admin/renewals': {
+      id: '/admin/renewals'
+      path: '/renewals'
+      fullPath: '/admin/renewals'
+      preLoaderRoute: typeof AdminRenewalsRouteImport
+      parentRoute: typeof AdminRoute
+    }
+    '/admin/reports': {
+      id: '/admin/reports'
+      path: '/reports'
+      fullPath: '/admin/reports'
+      preLoaderRoute: typeof AdminReportsRouteImport
+      parentRoute: typeof AdminRoute
+    }
+    '/admin/requests': {
+      id: '/admin/requests'
+      path: '/requests'
+      fullPath: '/admin/requests'
+      preLoaderRoute: typeof AdminRequestsRouteImport
+      parentRoute: typeof AdminRoute
+    }
+    '/admin/roles': {
+      id: '/admin/roles'
+      path: '/roles'
+      fullPath: '/admin/roles'
+      preLoaderRoute: typeof AdminRolesRouteImport
+      parentRoute: typeof AdminRoute
+    }
+    '/admin/salary-revision': {
+      id: '/admin/salary-revision'
+      path: '/salary-revision'
+      fullPath: '/admin/salary-revision'
+      preLoaderRoute: typeof AdminSalaryRevisionRouteImport
+      parentRoute: typeof AdminRoute
+    }
+    '/admin/settings': {
+      id: '/admin/settings'
+      path: '/settings'
+      fullPath: '/admin/settings'
+      preLoaderRoute: typeof AdminSettingsRouteImport
+      parentRoute: typeof AdminRoute
+    }
+    '/admin/shift-roster': {
+      id: '/admin/shift-roster'
+      path: '/shift-roster'
+      fullPath: '/admin/shift-roster'
+      preLoaderRoute: typeof AdminShiftRosterRouteImport
+      parentRoute: typeof AdminRoute
+    }
+    '/admin/subscription': {
+      id: '/admin/subscription'
+      path: '/subscription'
+      fullPath: '/admin/subscription'
+      preLoaderRoute: typeof AdminSubscriptionRouteImport
+      parentRoute: typeof AdminRoute
+    }
+    '/admin/team-chat': {
+      id: '/admin/team-chat'
+      path: '/team-chat'
+      fullPath: '/admin/team-chat'
+      preLoaderRoute: typeof AdminTeamChatRouteImport
+      parentRoute: typeof AdminRoute
+    }
+    '/admin/vault': {
+      id: '/admin/vault'
+      path: '/vault'
+      fullPath: '/admin/vault'
+      preLoaderRoute: typeof AdminVaultRouteImport
+      parentRoute: typeof AdminRoute
+    }
+    '/admin/whatsapp': {
+      id: '/admin/whatsapp'
+      path: '/whatsapp'
+      fullPath: '/admin/whatsapp'
+      preLoaderRoute: typeof AdminWhatsappRouteImport
       parentRoute: typeof AdminRoute
     }
   }
@@ -724,6 +743,7 @@ declare module '@tanstack/react-router' {
 
 interface AdminRouteChildren {
   AdminAiRoute: typeof AdminAiRoute
+  AdminAppHubRoute: typeof AdminAppHubRoute
   AdminApprovalSettingsRoute: typeof AdminApprovalSettingsRoute
   AdminAssetsRoute: typeof AdminAssetsRoute
   AdminAttendanceRoute: typeof AdminAttendanceRoute
@@ -758,6 +778,7 @@ interface AdminRouteChildren {
 
 const AdminRouteChildren: AdminRouteChildren = {
   AdminAiRoute: AdminAiRoute,
+  AdminAppHubRoute: AdminAppHubRoute,
   AdminApprovalSettingsRoute: AdminApprovalSettingsRoute,
   AdminAssetsRoute: AdminAssetsRoute,
   AdminAttendanceRoute: AdminAttendanceRoute,

@@ -6,6 +6,25 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
+import { Badge } from "@/components/ui/badge";
+import { Switch } from "@/components/ui/switch";
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+  DialogDescription,
+  DialogFooter,
+} from "@/components/ui/dialog";
+import { cn } from "@/lib/utils";
+import {
+  DEFAULT_SIDEBAR_ITEMS,
+  getSavedSidebarOrder,
+  saveSidebarOrder,
+  getSavedHiddenSidebarItems,
+  saveHiddenSidebarItems,
+  type NavItemConfig,
+} from "@/lib/sidebar-config";
 import {
   Calculator,
   ArrowRight,
@@ -28,10 +47,20 @@ import {
   ScanFace,
   ShieldCheck,
   Lock,
+  AlertTriangle,
+  ShieldAlert,
+  IndianRupee,
+  Clock,
+  CalendarDays,
+  Timer,
+  PanelLeft,
+  RotateCcw,
+  Search,
+  GripVertical,
 } from "lucide-react";
-import { Switch } from "@/components/ui/switch";
+import { Reorder, useDragControls, AnimatePresence, motion } from "framer-motion";
 import { toast } from "sonner";
-import { useState } from "react";
+import { useState, useEffect, useMemo } from "react";
 
 export const Route = createFileRoute("/admin/settings")({
   head: () => ({ meta: [{ title: "Company Settings · CreatonsHR" }] }),
@@ -49,7 +78,9 @@ function SettingsPage() {
   const { theme, setTheme, setThemePalette } = useStore();
   const [saving, setSaving] = useState(false);
   const [paletteDropdownOpen, setPaletteDropdownOpen] = useState(false);
-  const [showKioskPassword, setShowKioskPassword] = useState(false);
+  const [isKioskConfigOpen, setIsKioskConfigOpen] = useState(false);
+  const [savingKioskConfig, setSavingKioskConfig] = useState(false);
+  const [showKioskPass, setShowKioskPass] = useState(false);
 
   const activePaletteId = company.themePalette || "swift-teal";
   const activePalette = getPalette(activePaletteId);
@@ -166,13 +197,6 @@ function SettingsPage() {
     }
   };
 
-  const num = (k: keyof typeof company) => (
-    <Input
-      type="number"
-      value={company[k] as number}
-      onChange={(e) => setCompany({ [k]: +e.target.value || 0 } as any)}
-    />
-  );
   const str = (k: keyof typeof company) => (
     <Input value={company[k] as string} onChange={(e) => setCompany({ [k]: e.target.value } as any)} />
   );
@@ -182,7 +206,7 @@ function SettingsPage() {
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
         <div>
           <p className="text-sm text-muted-foreground">
-            Manage company profile, working hours, document assets, office locations, and templates.
+            Manage company profile, document branding assets, color theme, and navigation panel layout.
           </p>
         </div>
         <Button
@@ -347,6 +371,9 @@ function SettingsPage() {
           </div>
         </div>
       </div>
+
+      {/* Edit Side panel Section */}
+      <SidebarOrderEditor />
 
       {/* Dashboard Hero Banner & Live Notification Settings */}
       <div className="rounded-2xl border border-border bg-card p-6 shadow-xs space-y-6">
@@ -889,42 +916,12 @@ function SettingsPage() {
         </div>
       </div>
 
-      {/* Direct Banner to Dedicated Payroll Screen */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-5 rounded-2xl bg-gradient-to-r from-primary/10 via-primary/5 to-card border border-primary/20 shadow-xs">
-        <div className="flex items-center gap-3.5">
-          <div className="p-3 rounded-xl bg-primary text-primary-foreground shadow-sm">
-            <Calculator className="h-6 w-6" />
-          </div>
-          <div>
-            <h3 className="font-display font-bold text-base text-foreground">
-              Looking for Salary Structures & Statutory Configuration?
-            </h3>
-            <p className="text-xs text-muted-foreground mt-0.5">
-              All payroll components, allowances (DA, HRA, OA, CA, LTA), PF, ESI, Professional Tax, and Monthly Runs are now in the dedicated Payroll screen.
-            </p>
-          </div>
-        </div>
-        <Link to="/admin/payroll">
-          <Button className="font-semibold gap-1.5 rounded-xl text-xs h-9">
-            <span>Open Payroll Master</span>
-            <ArrowRight className="h-3.5 w-3.5" />
-          </Button>
-        </Link>
-      </div>
-
       {/* Company Profile */}
       <Card title="Company Profile">
         <Field label="Display Name">{str("name")}</Field>
         <Field label="Legal Name">{str("legalName")}</Field>
         <Field label="Address">{str("address")}</Field>
         <Field label="GSTIN">{str("gstin")}</Field>
-      </Card>
-
-      {/* Working Time */}
-      <Card title="Working Time & Shift Policy">
-        <Field label="Working Days / Month">{num("workingDaysPerMonth")}</Field>
-        <Field label="Working Hours / Day">{num("workingHoursPerDay")}</Field>
-        <Field label="Overtime Multiplier">{num("otMultiplier")}</Field>
       </Card>
 
       {/* Document Assets */}
@@ -952,103 +949,166 @@ function SettingsPage() {
         </Field>
       </Card>
 
-      {/* Shifts */}
-      <Card title="Company Shifts">
-        <div className="col-span-3 space-y-2">
-          {company.shifts.map((s, i) => (
-            <div key={s.id} className="grid grid-cols-5 gap-2">
-              <Input
-                value={s.name}
-                onChange={(e) => {
-                  const copy = [...company.shifts];
-                  copy[i] = { ...s, name: e.target.value };
-                  setCompany({ shifts: copy });
-                }}
-              />
-              <Input
-                value={s.start}
-                onChange={(e) => {
-                  const copy = [...company.shifts];
-                  copy[i] = { ...s, start: e.target.value };
-                  setCompany({ shifts: copy });
-                }}
-              />
-              <Input
-                value={s.end}
-                onChange={(e) => {
-                  const copy = [...company.shifts];
-                  copy[i] = { ...s, end: e.target.value };
-                  setCompany({ shifts: copy });
-                }}
-              />
-              <Input
-                type="number"
-                placeholder="₹ per day"
-                value={s.allowancePerDay}
-                onChange={(e) => {
-                  const copy = [...company.shifts];
-                  copy[i] = { ...s, allowancePerDay: +e.target.value || 0 };
-                  setCompany({ shifts: copy });
-                }}
-              />
-              <Button
-                variant="ghost"
-                onClick={() => setCompany({ shifts: company.shifts.filter((_, j) => j !== i) })}
-              >
-                Remove
-              </Button>
-            </div>
-          ))}
-          <Button
-            variant="outline"
-            onClick={() =>
-              setCompany({
-                shifts: [
-                  ...company.shifts,
-                  { id: crypto.randomUUID(), name: "New Shift", start: "09:00", end: "18:00", allowancePerDay: 0 },
-                ],
-              })
-            }
-          >
-            Add Shift
-          </Button>
+      {/* Operational & Module-Specific Policy Settings Directory */}
+      <div className="space-y-4 pt-2">
+        <div>
+          <h3 className="font-display font-bold text-base text-foreground flex items-center gap-2">
+            <Sliders className="h-5 w-5 text-primary" />
+            <span>Operational &amp; Module Policy Settings</span>
+          </h3>
+          <p className="text-xs text-muted-foreground mt-0.5">
+            Operational rules, leave policies, shift configurations, and payroll statutory settings have been streamlined into their respective modules for direct, contextual configuration.
+          </p>
         </div>
-      </Card>
 
-      {/* Common Logins Portal / Attendance Kiosk */}
-      <Card title="Common Logins Portal (Attendance Kiosk)">
-        <div className="col-span-3 space-y-4">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-4 rounded-xl border border-primary/20 bg-primary/5">
-            <div className="space-y-1">
-              <div className="flex items-center gap-2">
-                <ScanFace className="h-4 w-4 text-primary" />
-                <span className="font-semibold text-sm text-foreground">Common Attendance Kiosk Portal</span>
-                <span
-                  className={`text-[11px] font-medium px-2.5 py-0.5 rounded-full ${
-                    company.commonPortal?.enabled || company.commonPortalEnabled
-                      ? "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30"
-                      : "bg-muted text-muted-foreground border border-border"
-                  }`}
-                >
-                  {company.commonPortal?.enabled || company.commonPortalEnabled ? "Enabled" : "Disabled"}
-                </span>
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          {/* Shift Roster & Workday Policies */}
+          <div className="p-5 rounded-2xl border border-border/80 bg-card hover:border-primary/40 hover:shadow-xs transition-all flex flex-col justify-between gap-4">
+            <div className="flex items-start gap-3.5">
+              <div className="p-3 rounded-xl bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 shrink-0">
+                <Clock className="h-5 w-5" />
               </div>
-              <p className="text-xs text-muted-foreground max-w-2xl">
-                Enable a shared kiosk portal for employees and staff who do not have personal mobile phones.
-                When enabled, configure dedicated login credentials below. Signing in with these credentials on the Workspace Admin login page opens a dedicated full-screen Facial Authentication & Employee Code Attendance Dashboard.
-              </p>
+              <div className="space-y-1">
+                <h4 className="font-bold text-sm text-foreground flex items-center gap-2">
+                  <span>Shift Roster &amp; Workday Policies</span>
+                </h4>
+                <p className="text-xs text-muted-foreground leading-relaxed">
+                  Configure company shift profiles, working hours per day, monthly target days, weekend working rules, and late punch deduction thresholds.
+                </p>
+              </div>
             </div>
+            <div className="flex items-center justify-between pt-2 border-t border-border/60">
+              <span className="text-[11px] text-muted-foreground font-mono">Attendance &gt; Shift Roster</span>
+              <Link to="/admin/shift-roster" search={{ tab: "settings" } as any}>
+                <Button variant="outline" size="sm" className="h-8 text-xs font-semibold gap-1.5 rounded-xl border-indigo-500/30 text-indigo-600 dark:text-indigo-400 hover:bg-indigo-500/10">
+                  <span>Manage Shift Policies</span>
+                  <ArrowRight className="h-3.5 w-3.5" />
+                </Button>
+              </Link>
+            </div>
+          </div>
 
-            <div className="flex items-center gap-3 shrink-0">
-              <span className="text-xs font-medium text-muted-foreground">
-                {company.commonPortal?.enabled || company.commonPortalEnabled ? "Enabled" : "Disabled"}
-              </span>
+          {/* Leave Management & Policy Engine */}
+          <div className="p-5 rounded-2xl border border-border/80 bg-card hover:border-primary/40 hover:shadow-xs transition-all flex flex-col justify-between gap-4">
+            <div className="flex items-start gap-3.5">
+              <div className="p-3 rounded-xl bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 shrink-0">
+                <CalendarDays className="h-5 w-5" />
+              </div>
+              <div className="space-y-1">
+                <h4 className="font-bold text-sm text-foreground flex items-center gap-2">
+                  <span>Leave &amp; Permission Policy Engine</span>
+                </h4>
+                <p className="text-xs text-muted-foreground leading-relaxed">
+                  Configure working-day Earned Leave (EL) accruals, Casual Leave (CL) &amp; Sick Leave (SL) periodic renewals, carry forward caps, encashments, and AWOL controls.
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center justify-between pt-2 border-t border-border/60">
+              <span className="text-[11px] text-muted-foreground font-mono">Attendance &gt; Leave Management</span>
+              <Link to="/admin/leave-calendar" search={{ tab: "leave-policy" } as any}>
+                <Button variant="outline" size="sm" className="h-8 text-xs font-semibold gap-1.5 rounded-xl border-emerald-500/30 text-emerald-600 dark:text-emerald-400 hover:bg-emerald-500/10">
+                  <span>Manage Leave Policies</span>
+                  <ArrowRight className="h-3.5 w-3.5" />
+                </Button>
+              </Link>
+            </div>
+          </div>
+
+          {/* Payroll & Statutory Master */}
+          <div className="p-5 rounded-2xl border border-border/80 bg-card hover:border-primary/40 hover:shadow-xs transition-all flex flex-col justify-between gap-4">
+            <div className="flex items-start gap-3.5">
+              <div className="p-3 rounded-xl bg-sky-500/10 text-sky-600 dark:text-sky-400 shrink-0">
+                <Calculator className="h-5 w-5" />
+              </div>
+              <div className="space-y-1">
+                <h4 className="font-bold text-sm text-foreground flex items-center gap-2">
+                  <span>Payroll &amp; Statutory Master</span>
+                </h4>
+                <p className="text-xs text-muted-foreground leading-relaxed">
+                  Manage salary structures, allowances (DA, HRA, OA, CA, LTA), EPF, ESIC, Professional Tax, TDS tax regimes, and monthly pay runs.
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center justify-between pt-2 border-t border-border/60">
+              <span className="text-[11px] text-muted-foreground font-mono">Payroll Screen</span>
+              <Link to="/admin/payroll">
+                <Button variant="outline" size="sm" className="h-8 text-xs font-semibold gap-1.5 rounded-xl border-sky-500/30 text-sky-600 dark:text-sky-400 hover:bg-sky-500/10">
+                  <span>Open Payroll Master</span>
+                  <ArrowRight className="h-3.5 w-3.5" />
+                </Button>
+              </Link>
+            </div>
+          </div>
+
+          {/* Common Attendance Kiosk */}
+          <div className="p-5 rounded-2xl border border-border/80 bg-card hover:border-primary/40 hover:shadow-xs transition-all flex flex-col justify-between gap-4">
+            <div className="flex items-start gap-3.5">
+              <div className="p-3 rounded-xl bg-purple-500/10 text-purple-600 dark:text-purple-400 shrink-0">
+                <ScanFace className="h-5 w-5" />
+              </div>
+              <div className="space-y-1">
+                <h4 className="font-bold text-sm text-foreground flex items-center gap-2">
+                  <span>Common Attendance Kiosk Portal</span>
+                </h4>
+                <p className="text-xs text-muted-foreground leading-relaxed">
+                  Configure shared terminal credentials, gate location title, live facial recognition match, and launch the full-screen kiosk dashboard.
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center justify-between pt-2 border-t border-border/60">
+              <span className="text-[11px] text-muted-foreground font-mono">Attendance &gt; Kiosk Portal</span>
+              <div className="flex items-center gap-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setIsKioskConfigOpen(true)}
+                  className="h-8 text-xs font-semibold gap-1.5 rounded-xl border-border hover:bg-muted"
+                >
+                  <ScanFace className="h-3.5 w-3.5 text-primary" />
+                  <span>Configure Kiosk</span>
+                </Button>
+                <Link to="/admin/common-attendance" search={{ from: "admin" } as any}>
+                  <Button variant="outline" size="sm" className="h-8 text-xs font-semibold gap-1.5 rounded-xl border-purple-500/30 text-purple-600 dark:text-purple-400 hover:bg-purple-500/10">
+                    <span>Launch Terminal</span>
+                    <ArrowRight className="h-3.5 w-3.5" />
+                  </Button>
+                </Link>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* Attendance Kiosk Settings Dialog (Admin Protected) */}
+      <Dialog open={isKioskConfigOpen} onOpenChange={setIsKioskConfigOpen}>
+        <DialogContent className="max-w-lg">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <ScanFace className="h-5 w-5 text-primary" />
+              <span>Attendance Kiosk Settings</span>
+            </DialogTitle>
+            <DialogDescription className="text-xs">
+              Configure credentials, gate title, and authentication rules for this company's common attendance terminal.
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="space-y-4 py-2 text-xs">
+            {/* Kiosk Enable Toggle */}
+            <div className="flex items-center justify-between p-3.5 rounded-xl border border-primary/20 bg-primary/5">
+              <div className="space-y-0.5">
+                <span className="font-semibold text-foreground text-xs">Kiosk Portal Status</span>
+                <p className="text-[11px] text-muted-foreground">
+                  Allow shared terminal authentication on login page
+                </p>
+              </div>
               <Switch
                 checked={Boolean(company.commonPortal?.enabled || company.commonPortalEnabled)}
                 onCheckedChange={(checked) => {
                   setCompany({
                     commonPortalEnabled: checked,
                     commonPortal: {
+                      ...(company.commonPortal || {}),
                       enabled: checked,
                       username: company.commonPortal?.username || company.commonPortalUsername || "kiosk@creatonshr.com",
                       password: company.commonPortal?.password || company.commonPortalPassword || "kiosk123",
@@ -1058,347 +1118,609 @@ function SettingsPage() {
                     commonPortalUsername: company.commonPortal?.username || company.commonPortalUsername || "kiosk@creatonshr.com",
                     commonPortalPassword: company.commonPortal?.password || company.commonPortalPassword || "kiosk123",
                   });
-                  toast.success(checked ? "Common Logins Portal Enabled" : "Common Logins Portal Disabled");
+                }}
+              />
+            </div>
+
+            {/* Username & Password */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="space-y-1.5">
+                <Label className="text-xs font-semibold text-foreground">Kiosk Username / Terminal ID</Label>
+                <Input
+                  placeholder="e.g. inkpen.in, kiosk@creatonshr.com"
+                  value={company.commonPortal?.username || company.commonPortalUsername || ""}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setCompany({
+                      commonPortalUsername: val,
+                      commonPortal: {
+                        ...(company.commonPortal || { enabled: true }),
+                        username: val,
+                      },
+                    });
+                  }}
+                  className="text-xs font-medium"
+                />
+                <p className="text-[10px] text-muted-foreground">Used on login page to launch kiosk.</p>
+              </div>
+
+              <div className="space-y-1.5">
+                <Label className="text-xs font-semibold text-foreground">Kiosk Password</Label>
+                <div className="relative">
+                  <Input
+                    type={showKioskPass ? "text" : "password"}
+                    placeholder="Terminal password"
+                    value={company.commonPortal?.password || company.commonPortalPassword || ""}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setCompany({
+                        commonPortalPassword: val,
+                        commonPortal: {
+                          ...(company.commonPortal || { enabled: true }),
+                          password: val,
+                        },
+                      });
+                    }}
+                    className="text-xs font-medium pr-8"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowKioskPass(!showKioskPass)}
+                    className="absolute right-2.5 top-2.5 text-muted-foreground hover:text-foreground cursor-pointer"
+                  >
+                    {showKioskPass ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+                  </button>
+                </div>
+                <p className="text-[10px] text-muted-foreground">Authenticate shared terminal.</p>
+              </div>
+            </div>
+
+            {/* Terminal Banner / Title */}
+            <div className="space-y-1.5">
+              <Label className="text-xs font-semibold text-foreground">Terminal Title / Gate Location</Label>
+              <Input
+                placeholder="e.g. Main Factory Gate 1 Kiosk / Reception Terminal"
+                value={company.commonPortal?.portalTitle || ""}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setCompany({
+                    commonPortal: {
+                      ...(company.commonPortal || { enabled: true }),
+                      portalTitle: val,
+                    },
+                  });
+                }}
+                className="text-xs"
+              />
+              <p className="text-[10px] text-muted-foreground">Displayed at top header of the kiosk screen.</p>
+            </div>
+
+            {/* Face Match Requirement */}
+            <div className="flex items-center justify-between p-3 rounded-xl border border-border bg-muted/20">
+              <div className="space-y-0.5">
+                <span className="font-semibold text-foreground text-xs">Biometric Face Matching</span>
+                <p className="text-[10px] text-muted-foreground">
+                  Verify captured live face with enrolled employee profile before marking punch
+                </p>
+              </div>
+              <Switch
+                checked={company.commonPortal?.requireFaceMatch ?? true}
+                onCheckedChange={(checked) => {
+                  setCompany({
+                    commonPortal: {
+                      ...(company.commonPortal || { enabled: true }),
+                      requireFaceMatch: checked,
+                    },
+                  });
                 }}
               />
             </div>
           </div>
 
-          {(company.commonPortal?.enabled || company.commonPortalEnabled) && (
-            <div className="space-y-4 p-4 rounded-xl border border-border bg-card/60">
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <Field label="Kiosk Login Username / ID (Used in Admin Login Page)">
-                  <Input
-                    placeholder="e.g. kiosk@creatonshr.com or KIOSK01"
-                    value={company.commonPortal?.username || company.commonPortalUsername || ""}
-                    onChange={(e) => {
-                      const val = e.target.value;
-                      setCompany({
-                        commonPortalUsername: val,
-                        commonPortal: {
-                          ...(company.commonPortal || { enabled: true }),
-                          username: val,
-                        },
-                      });
-                    }}
-                  />
-                  <p className="text-[11px] text-muted-foreground mt-1">
-                    Enter this ID or username on the Admin Panel login page.
-                  </p>
-                </Field>
+          <DialogFooter className="gap-2 sm:gap-0">
+            <Button variant="outline" onClick={() => setIsKioskConfigOpen(false)}>
+              Cancel
+            </Button>
+            <Button
+              onClick={async () => {
+                setSavingKioskConfig(true);
+                try {
+                  await saveAllCompanySettings?.();
+                  toast.success("Attendance Kiosk settings saved to cloud database!");
+                  setIsKioskConfigOpen(false);
+                } catch (e: any) {
+                  toast.error("Failed to save kiosk settings: " + (e?.message || e));
+                } finally {
+                  setSavingKioskConfig(false);
+                }
+              }}
+              disabled={savingKioskConfig}
+              className="gap-1.5 bg-primary text-primary-foreground font-semibold"
+            >
+              {savingKioskConfig ? <Clock className="h-3.5 w-3.5 animate-spin" /> : <Check className="h-3.5 w-3.5" />}
+              <span>{savingKioskConfig ? "Saving..." : "Save Kiosk Settings"}</span>
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
-                <Field label="Kiosk Login Password">
-                  <div className="relative">
-                    <Input
-                      type={showKioskPassword ? "text" : "password"}
-                      placeholder="Enter a secure password for this kiosk terminal"
-                      value={company.commonPortal?.password || company.commonPortalPassword || ""}
-                      onChange={(e) => {
-                        const val = e.target.value;
-                        setCompany({
-                          commonPortalPassword: val,
-                          commonPortal: {
-                            ...(company.commonPortal || { enabled: true }),
-                            password: val,
-                          },
-                        });
-                      }}
-                    />
-                    <button
-                      type="button"
-                      onClick={() => setShowKioskPassword(!showKioskPassword)}
-                      className="absolute right-3 top-2.5 text-muted-foreground hover:text-foreground transition-colors"
-                      title={showKioskPassword ? "Hide password" : "Show password"}
-                    >
-                      {showKioskPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                    </button>
-                  </div>
-                  <p className="text-[11px] text-muted-foreground mt-1">
-                    Password used to authenticate this common attendance terminal.
-                  </p>
-                </Field>
-              </div>
+    </div>
+  );
+}
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-1 items-end">
-                <Field label="Kiosk Terminal Name / Gate Location (Optional)">
-                  <Input
-                    placeholder="e.g. Main Factory Gate 1 Kiosk / Reception Terminal"
-                    value={company.commonPortal?.portalTitle || ""}
-                    onChange={(e) => {
-                      const val = e.target.value;
-                      setCompany({
-                        commonPortal: {
-                          ...(company.commonPortal || { enabled: true }),
-                          portalTitle: val,
-                        },
-                      });
-                    }}
-                  />
-                  <p className="text-[11px] text-muted-foreground mt-1">
-                    Custom banner title displayed on the attendance screen.
-                  </p>
-                </Field>
+/**
+ * Draggable Reorder Item for Sidebar Items using framer-motion
+ */
+function SidebarReorderItem({
+  id,
+  index,
+  item,
+  isHidden,
+  cannotHide,
+  onToggleHide,
+}: {
+  id: string;
+  index: number;
+  item: NavItemConfig;
+  isHidden: boolean;
+  cannotHide: boolean;
+  onToggleHide: (id: string) => void;
+}) {
+  const controls = useDragControls();
+  const Icon = item.icon;
 
-                <div>
-                  <Link to="/admin/common-attendance">
-                    <Button
-                      type="button"
-                      variant="outline"
-                      className="w-full h-10 border-primary/30 text-primary hover:bg-primary/10 flex items-center justify-center gap-2 font-medium"
-                    >
-                      <ScanFace className="h-4 w-4" /> Open Common Attendance Dashboard
-                    </Button>
-                  </Link>
-                </div>
-              </div>
+  return (
+    <Reorder.Item
+      value={id}
+      dragListener={false}
+      dragControls={controls}
+      className={cn(
+        "flex items-center justify-between gap-3 p-3 rounded-2xl border transition-colors select-none",
+        isHidden
+          ? "bg-muted/30 border-dashed border-border/70 opacity-60"
+          : "bg-card border-border/90 hover:border-primary/40 shadow-2xs"
+      )}
+      whileDrag={{
+        scale: 1.02,
+        boxShadow: "0 12px 28px -4px rgba(0, 0, 0, 0.18)",
+        zIndex: 50,
+      }}
+    >
+      {/* Left Details */}
+      <div className="flex items-center gap-3 min-w-0">
+        {/* Drag Handle */}
+        <div
+          onPointerDown={(e) => controls.start(e)}
+          className="p-1.5 rounded-lg hover:bg-muted text-muted-foreground/50 hover:text-foreground cursor-grab active:cursor-grabbing touch-none transition-colors shrink-0"
+          title="Drag to reorder"
+        >
+          <GripVertical className="h-4 w-4" />
+        </div>
 
-              <div className="rounded-lg bg-amber-500/10 border border-amber-500/25 p-3 text-xs text-amber-800 dark:text-amber-300 flex items-start gap-2.5">
-                <ShieldCheck className="h-4 w-4 shrink-0 mt-0.5 text-amber-600 dark:text-amber-400" />
-                <div className="leading-relaxed">
-                  <strong>Workflow Guide:</strong> On any PC, tablet, or gate terminal device, navigate to the Workspace Admin Login page and sign in with the <strong>Username</strong> and <strong>Password</strong> configured above. It will directly launch the dedicated <strong>Common Attendance Dashboard</strong> with Employee Code search and live face recognition! Click <strong>Save All Settings</strong> to save these credentials to the cloud database.
-                </div>
-              </div>
-            </div>
+        {/* Position Index Badge */}
+        <span className="h-7 w-7 rounded-xl bg-muted/60 text-muted-foreground font-mono font-bold text-xs flex items-center justify-center shrink-0">
+          {index + 1}
+        </span>
+
+        {/* Icon */}
+        <div
+          className={cn(
+            "h-8 w-8 rounded-xl flex items-center justify-center shrink-0 border",
+            isHidden
+              ? "bg-muted text-muted-foreground border-border"
+              : "bg-primary/10 text-primary border-primary/20 shadow-inner"
+          )}
+        >
+          <Icon className="h-4 w-4" />
+        </div>
+
+        {/* Label */}
+        <div className="flex items-center gap-2 min-w-0">
+          <span
+            className={cn(
+              "font-medium text-xs sm:text-sm text-foreground truncate",
+              isHidden && "line-through text-muted-foreground"
+            )}
+          >
+            {item.label}
+          </span>
+          {item.badge === "AI" && (
+            <Badge className="bg-primary/15 text-primary border-primary/25 text-[10px] py-0 px-1.5 font-bold">
+              AI
+            </Badge>
+          )}
+          {item.comingSoon && (
+            <Badge className="bg-amber-500/15 text-amber-600 dark:text-amber-400 border-amber-500/25 text-[10px] py-0 px-1.5 font-bold">
+              Soon
+            </Badge>
           )}
         </div>
-      </Card>
+      </div>
 
-      {/* Leave Types */}
-      <Card title="Leave Policy Types">
-        <div className="col-span-3 space-y-3">
-          {/* Column header */}
-          <div className="grid grid-cols-[1fr_130px_100px_36px] gap-3 text-xs text-muted-foreground font-medium px-1">
-            <span>Leave Type Name</span>
-            <span>Days / Year</span>
-            <span className="text-center">Type</span>
-            <span />
+      {/* Right Controls: Visibility Toggle Button */}
+      <div className="flex items-center gap-1 shrink-0">
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon"
+          className={cn(
+            "h-8 w-8 rounded-lg transition-colors",
+            isHidden
+              ? "text-rose-500 hover:text-rose-600 hover:bg-rose-500/10"
+              : "text-muted-foreground hover:text-foreground hover:bg-muted"
+          )}
+          disabled={cannotHide}
+          onClick={() => onToggleHide(id)}
+          title={
+            cannotHide
+              ? "Required item cannot be hidden"
+              : isHidden
+              ? "Show in side panel"
+              : "Hide from side panel"
+          }
+        >
+          {isHidden ? <EyeOff className="h-4 w-4 text-rose-500" /> : <Eye className="h-4 w-4" />}
+        </Button>
+      </div>
+    </Reorder.Item>
+  );
+}
+
+/**
+ * Static row rendered during search filtering (drag is disabled while filtered)
+ */
+function SidebarFilteredItem({
+  id,
+  index,
+  item,
+  isHidden,
+  cannotHide,
+  onToggleHide,
+}: {
+  id: string;
+  index: number;
+  item: NavItemConfig;
+  isHidden: boolean;
+  cannotHide: boolean;
+  onToggleHide: (id: string) => void;
+}) {
+  const Icon = item.icon;
+
+  return (
+    <div
+      className={cn(
+        "flex items-center justify-between gap-3 p-3 rounded-2xl border transition-colors",
+        isHidden
+          ? "bg-muted/30 border-dashed border-border/70 opacity-60"
+          : "bg-card border-border/90 shadow-2xs"
+      )}
+    >
+      <div className="flex items-center gap-3 min-w-0">
+        <span className="h-7 w-7 rounded-xl bg-muted/60 text-muted-foreground font-mono font-bold text-xs flex items-center justify-center shrink-0">
+          {index + 1}
+        </span>
+        <div
+          className={cn(
+            "h-8 w-8 rounded-xl flex items-center justify-center shrink-0 border",
+            isHidden
+              ? "bg-muted text-muted-foreground border-border"
+              : "bg-primary/10 text-primary border-primary/20 shadow-inner"
+          )}
+        >
+          <Icon className="h-4 w-4" />
+        </div>
+        <div className="flex items-center gap-2 min-w-0">
+          <span
+            className={cn(
+              "font-medium text-xs sm:text-sm text-foreground truncate",
+              isHidden && "line-through text-muted-foreground"
+            )}
+          >
+            {item.label}
+          </span>
+          {item.badge === "AI" && (
+            <Badge className="bg-primary/15 text-primary border-primary/25 text-[10px] py-0 px-1.5 font-bold">
+              AI
+            </Badge>
+          )}
+          {item.comingSoon && (
+            <Badge className="bg-amber-500/15 text-amber-600 dark:text-amber-400 border-amber-500/25 text-[10px] py-0 px-1.5 font-bold">
+              Soon
+            </Badge>
+          )}
+        </div>
+      </div>
+      <div className="flex items-center gap-1 shrink-0">
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon"
+          className={cn(
+            "h-8 w-8 rounded-lg transition-colors",
+            isHidden
+              ? "text-rose-500 hover:text-rose-600 hover:bg-rose-500/10"
+              : "text-muted-foreground hover:text-foreground hover:bg-muted"
+          )}
+          disabled={cannotHide}
+          onClick={() => onToggleHide(id)}
+          title={
+            cannotHide
+              ? "Required item cannot be hidden"
+              : isHidden
+              ? "Show in side panel"
+              : "Hide from side panel"
+          }
+        >
+          {isHidden ? <EyeOff className="h-4 w-4 text-rose-500" /> : <Eye className="h-4 w-4" />}
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * Edit Side panel Component
+ * Allows live drag-and-drop reordering, and visibility toggling of left sidebar items
+ * Collapsible by default for a minimal UI, opens downward with smooth animated transition.
+ * Persisted per company / tenant in backend config.
+ */
+function SidebarOrderEditor() {
+  const { company, setCompany } = useStore();
+  const { activeTenantId } = useAuth();
+  const [isOpen, setIsOpen] = useState(false);
+
+  const [order, setOrder] = useState<string[]>(() => {
+    return company.sidebarOrder && company.sidebarOrder.length > 0
+      ? company.sidebarOrder
+      : getSavedSidebarOrder(activeTenantId);
+  });
+  const [hidden, setHidden] = useState<string[]>(() => {
+    return company.sidebarHiddenItems ?? getSavedHiddenSidebarItems(activeTenantId);
+  });
+  const [search, setSearch] = useState("");
+
+  const hiddenSet = useMemo(() => new Set(hidden), [hidden]);
+  const itemMap = useMemo(() => new Map(DEFAULT_SIDEBAR_ITEMS.map((i) => [i.id, i])), []);
+
+  // Sync when company state updates (e.g. from backend or tenant switch)
+  useEffect(() => {
+    if (company.sidebarOrder && company.sidebarOrder.length > 0) {
+      setOrder(company.sidebarOrder);
+    } else {
+      setOrder(getSavedSidebarOrder(activeTenantId));
+    }
+    if (company.sidebarHiddenItems) {
+      setHidden(company.sidebarHiddenItems);
+    } else {
+      setHidden(getSavedHiddenSidebarItems(activeTenantId));
+    }
+  }, [company.sidebarOrder, company.sidebarHiddenItems, activeTenantId]);
+
+  const handleReorder = (newOrder: string[]) => {
+    setOrder(newOrder);
+    setCompany({
+      sidebarOrder: newOrder,
+    });
+    saveSidebarOrder(newOrder, activeTenantId);
+  };
+
+  const updateState = (newOrder: string[], newHidden: string[]) => {
+    setOrder(newOrder);
+    setHidden(newHidden);
+    setCompany({
+      sidebarOrder: newOrder,
+      sidebarHiddenItems: newHidden,
+    });
+    saveSidebarOrder(newOrder, activeTenantId);
+    saveHiddenSidebarItems(newHidden, activeTenantId);
+  };
+
+  const handleToggleHide = (id: string) => {
+    if (id === "dashboard" || id === "settings") {
+      toast.error("Dashboard and Settings cannot be hidden from the side panel");
+      return;
+    }
+    const nextHidden = hiddenSet.has(id)
+      ? hidden.filter((h) => h !== id)
+      : [...hidden, id];
+    updateState(order, nextHidden);
+    const item = itemMap.get(id);
+    if (hiddenSet.has(id)) {
+      toast.success(`"${item?.label || id}" is now visible in the side panel`);
+    } else {
+      toast.info(`"${item?.label || id}" is now hidden from the side panel`);
+    }
+  };
+
+  const handleReset = () => {
+    const defaultIds = DEFAULT_SIDEBAR_ITEMS.map((i) => i.id);
+    updateState(defaultIds, []);
+    toast.success("Side panel order & visibility reset to defaults!");
+  };
+
+  const q = search.toLowerCase().trim();
+  const displayedOrder = useMemo(() => {
+    if (!q) return order;
+    return order.filter((id) => {
+      const item = itemMap.get(id);
+      if (!item) return false;
+      return (
+        item.label.toLowerCase().includes(q) ||
+        (item.badge && String(item.badge).toLowerCase().includes(q))
+      );
+    });
+  }, [order, q, itemMap]);
+
+  return (
+    <div className="rounded-2xl border border-border bg-card p-5 sm:p-6 shadow-xs transition-all duration-200">
+      {/* Clickable Header that toggles expand/collapse downward */}
+      <div
+        role="button"
+        tabIndex={0}
+        onClick={() => setIsOpen((prev) => !prev)}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" || e.key === " ") {
+            e.preventDefault();
+            setIsOpen((prev) => !prev);
+          }
+        }}
+        className="flex items-center justify-between gap-4 cursor-pointer select-none group"
+      >
+        <div className="flex items-center gap-3 min-w-0">
+          <div className="p-2.5 rounded-xl bg-primary/10 text-primary transition-colors group-hover:bg-primary/15 shrink-0">
+            <PanelLeft className="h-5 w-5" />
           </div>
-          {company.leaveTypes.map((l, i) => (
-            <div key={l.id} className="grid grid-cols-[1fr_130px_100px_36px] gap-3 items-center">
-              {/* Name */}
-              <Input
-                value={l.name}
-                placeholder="e.g. Casual Leave"
-                onChange={(e) => {
-                  const copy = [...company.leaveTypes];
-                  copy[i] = { ...l, name: e.target.value };
-                  setCompany({ leaveTypes: copy });
-                }}
-              />
-              {/* Annual days */}
-              <div className="flex items-center gap-1.5">
-                <Input
-                  type="number"
-                  value={l.days}
-                  min={0}
-                  placeholder="12"
-                  onChange={(e) => {
-                    const copy = [...company.leaveTypes];
-                    copy[i] = { ...l, days: +e.target.value || 0 };
-                    setCompany({ leaveTypes: copy });
-                  }}
-                />
-                <span className="text-xs text-muted-foreground whitespace-nowrap">days</span>
-              </div>
-              {/* Paid / Unpaid toggle */}
-              <button
-                type="button"
-                onClick={() => {
-                  const copy = [...company.leaveTypes];
-                  copy[i] = { ...l, paid: l.paid === false ? true : false };
-                  setCompany({ leaveTypes: copy });
-                }}
-                className={`py-1.5 px-3 rounded-lg border text-xs font-semibold transition-colors ${
-                  l.paid !== false
-                    ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/20"
-                    : "bg-muted text-muted-foreground border-border"
-                }`}
-              >
-                {l.paid !== false ? "Paid" : "Unpaid"}
-              </button>
-              {/* Remove */}
-              <Button
-                variant="ghost"
-                size="icon"
-                className="h-8 w-8 text-destructive hover:text-destructive"
-                onClick={() => setCompany({ leaveTypes: company.leaveTypes.filter((_, j) => j !== i) })}
-              >
-                ×
-              </Button>
+          <div className="min-w-0">
+            <div className="flex items-center gap-2 flex-wrap">
+              <h2 className="font-display font-semibold text-base sm:text-lg text-foreground group-hover:text-primary transition-colors">
+                Edit Side panel
+              </h2>
+              <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-primary/10 text-primary border border-primary/20">
+                Drag & Drop
+              </span>
+              {hidden.length > 0 && (
+                <Badge variant="secondary" className="text-[10px] font-medium">
+                  {hidden.length} hidden
+                </Badge>
+              )}
             </div>
-          ))}
-          <p className="text-[11px] text-muted-foreground">
-            Define annual day-based leave quotas for employees. Employees can apply for full-day or half-day leaves against these entitlements.
-          </p>
-          <Button
-            variant="outline"
-            onClick={() =>
-              setCompany({
-                leaveTypes: [...company.leaveTypes, { id: crypto.randomUUID(), name: "New Leave", days: 6, paid: true }],
-              })
-            }
-          >
-            + Add Leave Type
-          </Button>
-        </div>
-      </Card>
-
-      {/* Permission Policy Types (Separate Standalone Section) */}
-      <Card title="Permission Policy Types">
-        <div className="col-span-3 space-y-3">
-          {/* Column header */}
-          <div className="grid grid-cols-[1fr_130px_130px_140px_100px_36px] gap-3 text-xs text-muted-foreground font-medium px-1">
-            <span>Permission Type Name</span>
-            <span>Allowed Hours</span>
-            <span>Reset Frequency</span>
-            <span>Max Requests / Mo</span>
-            <span className="text-center">Type</span>
-            <span />
+            <p className="text-xs text-muted-foreground mt-0.5 truncate sm:text-clip">
+              {isOpen
+                ? "Drag and drop items to reorder; changes sync immediately for your company."
+                : "Customize order and visibility of items in your left side panel."}
+            </p>
           </div>
-          {(company.permissionTypes ?? [
-            { id: "perm-gen", name: "Standard Permission", maxHours: 2, period: "month", maxRequestsPerMonth: 2, paid: true }
-          ]).map((p, i) => {
-            const currentList = company.permissionTypes ?? [
-              { id: "perm-gen", name: "Standard Permission", maxHours: 2, period: "month", maxRequestsPerMonth: 2, paid: true }
-            ];
-            return (
-              <div key={p.id} className="grid grid-cols-[1fr_130px_130px_140px_100px_36px] gap-3 items-center">
-                {/* Name */}
-                <Input
-                  value={p.name}
-                  placeholder="e.g. Standard Permission"
-                  onChange={(e) => {
-                    const copy = [...currentList];
-                    copy[i] = { ...p, name: e.target.value };
-                    setCompany({ permissionTypes: copy });
-                  }}
-                />
-                {/* Allowed Hours */}
-                <div className="flex items-center gap-1.5">
-                  <Input
-                    type="number"
-                    value={p.maxHours}
-                    min={0.5}
-                    step={0.5}
-                    placeholder="2"
-                    onChange={(e) => {
-                      const copy = [...currentList];
-                      copy[i] = { ...p, maxHours: +e.target.value || 0 };
-                      setCompany({ permissionTypes: copy });
-                    }}
-                  />
-                  <span className="text-xs text-muted-foreground whitespace-nowrap">hrs</span>
-                </div>
-                {/* Reset Frequency / Period */}
-                <div className="flex items-center rounded-lg border border-border overflow-hidden text-xs">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const copy = [...currentList];
-                      copy[i] = { ...p, period: "month" };
-                      setCompany({ permissionTypes: copy });
-                    }}
-                    className={`flex-1 py-1.5 text-center transition-colors ${
-                      p.period === "month"
-                        ? "bg-primary text-primary-foreground font-semibold"
-                        : "text-muted-foreground hover:bg-muted/60"
-                    }`}
-                  >
-                    /Mo
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const copy = [...currentList];
-                      copy[i] = { ...p, period: "year" };
-                      setCompany({ permissionTypes: copy });
-                    }}
-                    className={`flex-1 py-1.5 text-center transition-colors ${
-                      p.period === "year"
-                        ? "bg-primary text-primary-foreground font-semibold"
-                        : "text-muted-foreground hover:bg-muted/60"
-                    }`}
-                  >
-                    /Yr
-                  </button>
-                </div>
-                {/* Max Requests Per Month */}
-                <div className="flex items-center gap-1.5">
-                  <Input
-                    type="number"
-                    value={p.maxRequestsPerMonth ?? ""}
-                    min={1}
-                    placeholder="e.g. 2"
-                    onChange={(e) => {
-                      const copy = [...currentList];
-                      const val = e.target.value === "" ? undefined : +e.target.value || 0;
-                      copy[i] = { ...p, maxRequestsPerMonth: val };
-                      setCompany({ permissionTypes: copy });
-                    }}
-                  />
-                  <span className="text-xs text-muted-foreground whitespace-nowrap">times</span>
-                </div>
-                {/* Paid / Unpaid toggle */}
-                <button
-                  type="button"
-                  onClick={() => {
-                    const copy = [...currentList];
-                    copy[i] = { ...p, paid: p.paid === false ? true : false };
-                    setCompany({ permissionTypes: copy });
-                  }}
-                  className={`py-1.5 px-3 rounded-lg border text-xs font-semibold transition-colors ${
-                    p.paid !== false
-                      ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/20"
-                      : "bg-muted text-muted-foreground border-border"
-                  }`}
-                >
-                  {p.paid !== false ? "Paid" : "Unpaid"}
-                </button>
-                {/* Remove */}
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  className="h-8 w-8 text-destructive hover:text-destructive"
-                  onClick={() =>
-                    setCompany({
-                      permissionTypes: currentList.filter((_, j) => j !== i),
-                    })
-                  }
-                >
-                  ×
-                </Button>
-              </div>
-            );
-          })}
-          <p className="text-[11px] text-muted-foreground">
-            Configure short-duration permission allowances (e.g. 2 hours per month). Employees apply in hours for late entry, early exit, or personal emergency. Quotas reset automatically based on the selected frequency (/Mo or /Yr).
-          </p>
-          <Button
-            variant="outline"
-            onClick={() => {
-              const currentList = company.permissionTypes ?? [
-                { id: "perm-gen", name: "Standard Permission", maxHours: 2, period: "month", maxRequestsPerMonth: 2, paid: true }
-              ];
-              setCompany({
-                permissionTypes: [
-                  ...currentList,
-                  {
-                    id: crypto.randomUUID(),
-                    name: "Personal Permission",
-                    maxHours: 2,
-                    period: "month",
-                    maxRequestsPerMonth: 2,
-                    paid: true,
-                  },
-                ],
-              });
-            }}
-          >
-            + Add Permission Type
-          </Button>
         </div>
-      </Card>
 
+        <div className="flex items-center gap-2 shrink-0">
+          <span className="text-xs font-medium text-muted-foreground group-hover:text-foreground hidden sm:inline transition-colors">
+            {isOpen ? "Collapse" : "Edit order"}
+          </span>
+          <div
+            className={cn(
+              "h-8 w-8 rounded-lg flex items-center justify-center text-muted-foreground group-hover:text-foreground group-hover:bg-muted transition-all duration-200",
+              isOpen && "rotate-180"
+            )}
+          >
+            <ChevronDown className="h-4 w-4" />
+          </div>
+        </div>
+      </div>
+
+      {/* Downward Smooth Opening Panel */}
+      <AnimatePresence initial={false}>
+        {isOpen && (
+          <motion.div
+            key="side-panel-editor-body"
+            initial={{ opacity: 0, height: 0 }}
+            animate={{ opacity: 1, height: "auto" }}
+            exit={{ opacity: 0, height: 0 }}
+            transition={{ duration: 0.28, ease: "easeInOut" }}
+            className="overflow-hidden"
+          >
+            <div className="pt-5 border-t border-border mt-5 space-y-5">
+              {/* Filter / Search & Quick Stats & Reset Default */}
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-muted-foreground">
+                <div className="flex items-center gap-2">
+                  <span className="font-semibold text-foreground">
+                    {order.length - hidden.length} of {order.length} items visible
+                  </span>
+                  {hidden.length > 0 && (
+                    <Badge variant="secondary" className="text-[10px] font-medium">
+                      {hidden.length} hidden
+                    </Badge>
+                  )}
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <div className="relative w-full sm:w-64">
+                    <Search className="h-3.5 w-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground pointer-events-none" />
+                    <Input
+                      value={search}
+                      onChange={(e) => setSearch(e.target.value)}
+                      placeholder="Search menu items..."
+                      className="h-8 pl-8 text-xs rounded-xl bg-background border-border/80"
+                    />
+                  </div>
+
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      handleReset();
+                    }}
+                    className="gap-1.5 rounded-xl font-medium text-xs h-8 border-border text-muted-foreground hover:text-foreground hover:bg-muted shrink-0"
+                    title="Reset to original side panel order"
+                  >
+                    <RotateCcw className="h-3.5 w-3.5" />
+                    <span>Reset</span>
+                  </Button>
+                </div>
+              </div>
+
+              {/* Drag & Drop Reorderable List */}
+              {q ? (
+                <div className="space-y-2 max-h-[520px] overflow-y-auto pr-1">
+                  <div className="text-xs text-muted-foreground bg-muted/40 p-2.5 rounded-xl border border-dashed border-border/80">
+                    Filtered by "{search}". Clear search input to drag and reorder menu items.
+                  </div>
+                  {displayedOrder.map((id: string) => {
+                    const actualIndex = order.indexOf(id);
+                    const item = itemMap.get(id);
+                    if (!item) return null;
+                    return (
+                      <SidebarFilteredItem
+                        key={id}
+                        id={id}
+                        index={actualIndex}
+                        item={item}
+                        isHidden={hiddenSet.has(id)}
+                        cannotHide={id === "dashboard" || id === "settings"}
+                        onToggleHide={handleToggleHide}
+                      />
+                    );
+                  })}
+                </div>
+              ) : (
+                <Reorder.Group
+                  axis="y"
+                  values={order}
+                  onReorder={handleReorder}
+                  className="space-y-2 max-h-[520px] overflow-y-auto pr-1"
+                >
+                  {order.map((id: string, index: number) => {
+                    const item = itemMap.get(id);
+                    if (!item) return null;
+                    return (
+                      <SidebarReorderItem
+                        key={id}
+                        id={id}
+                        index={index}
+                        item={item}
+                        isHidden={hiddenSet.has(id)}
+                        cannotHide={id === "dashboard" || id === "settings"}
+                        onToggleHide={handleToggleHide}
+                      />
+                    );
+                  })}
+                </Reorder.Group>
+              )}
+
+              {/* Footer Info Callout */}
+              <div className="p-3.5 rounded-2xl bg-muted/40 border border-border/80 text-xs text-muted-foreground flex items-center justify-between gap-3">
+                <div className="flex items-center gap-2">
+                  <Sparkles className="h-4 w-4 text-primary shrink-0" />
+                  <span>
+                    Changes to the side panel order auto-save per company and update your live sidebar immediately. Click <strong>Save Changes</strong> at the top to commit all settings to cloud storage.
+                  </span>
+                </div>
+              </div>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
     </div>
   );
 }

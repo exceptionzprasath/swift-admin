@@ -1,5 +1,5 @@
-import { createFileRoute } from "@tanstack/react-router";
-import { useState, useMemo } from "react";
+import { createFileRoute, useNavigate } from "@tanstack/react-router";
+import { useState, useMemo, useEffect } from "react";
 import { useStore, getBackendUrl, type Notice, type NoticePriority, type NoticeAudienceScope } from "@/lib/store";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -39,8 +39,17 @@ import { motion, AnimatePresence } from "framer-motion";
 
 export const Route = createFileRoute("/admin/notices")({
   head: () => ({ meta: [{ title: "Notice Board & Push Broadcast · CreatonsHR" }] }),
-  component: NoticesPage,
+  component: RedirectToAppHubNotices,
 });
+
+function RedirectToAppHubNotices() {
+  const navigate = useNavigate();
+  useEffect(() => {
+    navigate({ to: "/admin/app-hub", search: (prev: any) => ({ ...prev, tab: "notices" }) as any, replace: true });
+  }, [navigate]);
+
+  return <NoticesPage />;
+}
 
 // Sound chime simulator for push notification test
 function playPreviewChime() {
@@ -94,7 +103,7 @@ const PRESET_TEMPLATES = [
   },
 ];
 
-function NoticesPage() {
+export function NoticesPage({ isEmbedded = false }: { isEmbedded?: boolean } = {}) {
   const { notices, addNotice, deleteNotice, updateNotice, company, employees, currentUser } = useStore();
 
   // Active view tab
@@ -189,7 +198,7 @@ function NoticesPage() {
             imageUrl: imageUrl.trim() || undefined,
           }),
         }).catch((err) => console.log("[FCM Push] Backend dispatch offline or pending:", err));
-      } catch {}
+      } catch { }
     }
 
     // Switch to published notices tab to see the live entry
@@ -300,9 +309,8 @@ function NoticesPage() {
                       Notification Title
                     </Label>
                     <span
-                      className={`text-[11px] font-mono ${
-                        title.length > 55 ? "text-amber-500 font-bold" : "text-muted-foreground"
-                      }`}
+                      className={`text-[11px] font-mono ${title.length > 55 ? "text-amber-500 font-bold" : "text-muted-foreground"
+                        }`}
                     >
                       {title.length}/60
                     </span>
@@ -324,9 +332,8 @@ function NoticesPage() {
                       Notification Message
                     </Label>
                     <span
-                      className={`text-[11px] font-mono ${
-                        body.length > 150 ? "text-amber-500 font-bold" : "text-muted-foreground"
-                      }`}
+                      className={`text-[11px] font-mono ${body.length > 150 ? "text-amber-500 font-bold" : "text-muted-foreground"
+                        }`}
                     >
                       {body.length}/160
                     </span>
@@ -350,9 +357,8 @@ function NoticesPage() {
                       Notification Image URL (Optional)
                     </Label>
                     <span
-                      className={`text-[11px] font-mono ${
-                        imageUrl.length > 240 ? "text-amber-500 font-bold" : "text-muted-foreground"
-                      }`}
+                      className={`text-[11px] font-mono ${imageUrl.length > 240 ? "text-amber-500 font-bold" : "text-muted-foreground"
+                        }`}
                     >
                       {imageUrl.length}/250
                     </span>
@@ -719,11 +725,10 @@ function NoticeAdminRow({
             {n.priority !== "info" && (
               <Badge
                 variant="outline"
-                className={`text-[9px] uppercase px-1 py-0 font-bold ${
-                  n.priority === "urgent"
+                className={`text-[9px] uppercase px-1 py-0 font-bold ${n.priority === "urgent"
                     ? "bg-red-500/10 text-red-600 border-red-500/30"
                     : "bg-amber-500/10 text-amber-600 border-amber-500/30"
-                }`}
+                  }`}
               >
                 {n.priority}
               </Badge>

@@ -7,6 +7,8 @@ import { generateAppointmentPDF, generateAppointmentPDFBlob } from "@/lib/pdf";
 import { DEFAULT_TEMPLATES, downloadLetter, buildGenericTemplate, renderTemplate, buildVars, prepareDocAssets, generateLetterPDF, type LetterKey, saveAs } from "@/lib/documents";
 import JSZip from "jszip";
 import { calculateProfileCompletion, calculateOverallOnboarding, type ProfileCompletionResult } from "@/lib/profile-completion";
+import { PastEmployeesPage } from "./admin.past-employees";
+import { cn } from "@/lib/utils";
 
 import { Checkbox } from "@/components/ui/checkbox";
 import { Switch } from "@/components/ui/switch";
@@ -30,7 +32,7 @@ import {
   GraduationCap, Award, ShieldCheck, ScanFace, Save, X, ArrowRightLeft, DoorOpen, Pencil,
   FileSpreadsheet, Upload, Download, AlertTriangle, FileText, MapPin, Clock, Timer, Eye,
   KeyRound, RefreshCw, Copy, Check, Fingerprint, Database, ChevronDown, ShieldAlert,
-  UserX, Snowflake, MoreHorizontal, RotateCcw, FileCheck, AlertCircle, Mail, MailCheck,
+  UserX, Snowflake, MoreHorizontal, RotateCcw, FileCheck, AlertCircle, Mail, MailCheck, UserCheck,
 } from "lucide-react";
 import { sendAppointmentLetterForEmployee } from "@/lib/appointment-letter-service";
 import {
@@ -66,6 +68,7 @@ import {
 import { useAuth } from "@/lib/auth";
 import { useActiveRolePermissions } from "@/lib/roles-permissions";
 import { DeleteEmployeeDialog } from "@/components/delete-employee-dialog";
+import { AwolAlertBanner, EmployeeAwolBadge, useAwolEvaluator } from "@/components/attendance/AwolAlertBanner";
 
 export const Route = createFileRoute("/admin/employees")({
   head: () => ({ meta: [{ title: "Employees · CreatonsHR" }] }),
@@ -139,6 +142,7 @@ const empty: Omit<Employee, "id"> = {
   graceTime: "15",
   allowHalfDayLogin: true,
   halfDayLoginTime: "12:00",
+  allowRestDayWorkAttendance: false,
   pan: "",
   aadhaar: "",
   bankAcc: "",
@@ -189,78 +193,8 @@ const DOC_INSERT_AFTER: Record<string, FormStepKey> = {
 
 type FlowStep = { key: FormStepKey; title: string; icon: typeof User };
 
-export function renderEmployeeStatusBadge(status?: string, lastWorkingDate?: string) {
-  const s = (status || "active").toLowerCase().trim();
-  if (s === "suspended") {
-    return (
-      <Badge variant="outline" className="text-[11px] px-2.5 py-0.5 font-medium bg-amber-500/10 text-amber-700 dark:text-amber-400 border-amber-500/30 whitespace-nowrap gap-1.5">
-        <span className="h-1.5 w-1.5 rounded-full bg-amber-500 shrink-0" />
-        <span>Suspended</span>
-      </Badge>
-    );
-  }
-  if (s === "relieved" || s === "releived") {
-    return (
-      <Badge variant="outline" className="text-[11px] px-2.5 py-0.5 font-medium bg-purple-500/10 text-purple-700 dark:text-purple-400 border-purple-500/30 whitespace-nowrap gap-1.5">
-        <span className="h-1.5 w-1.5 rounded-full bg-purple-500 shrink-0" />
-        <span>Releived</span>
-      </Badge>
-    );
-  }
-  if (s === "terminated") {
-    return (
-      <Badge variant="outline" className="text-[11px] px-2.5 py-0.5 font-medium bg-rose-500/10 text-rose-700 dark:text-rose-400 border-rose-500/30 whitespace-nowrap gap-1.5">
-        <span className="h-1.5 w-1.5 rounded-full bg-rose-500 shrink-0" />
-        <span>Terminated</span>
-      </Badge>
-    );
-  }
-  if (s === "notice_period" || s === "notice") {
-    const todayStr = new Date().toISOString().slice(0, 10);
-    const isFinalDay = !!lastWorkingDate && todayStr === lastWorkingDate;
-    const isLwdPassed = !!lastWorkingDate && todayStr > lastWorkingDate;
-    return (
-      <div className="flex flex-col items-start gap-0.5">
-        <Badge
-          variant="outline"
-          className={`text-[11px] px-2.5 py-0.5 font-medium whitespace-nowrap gap-1.5 ${
-            isLwdPassed
-              ? "bg-rose-500/10 text-rose-700 dark:text-rose-400 border-rose-500/30"
-              : isFinalDay
-              ? "bg-amber-500/15 text-amber-700 dark:text-amber-400 border-amber-500/40 animate-pulse"
-              : "bg-orange-500/10 text-orange-700 dark:text-orange-400 border-orange-500/30"
-          }`}
-        >
-          <span
-            className={`h-1.5 w-1.5 rounded-full shrink-0 ${
-              isLwdPassed ? "bg-rose-500" : isFinalDay ? "bg-amber-500" : "bg-orange-500"
-            }`}
-          />
-          <span>{isLwdPassed ? "Notice Ended" : isFinalDay ? "Notice (Final Day)" : "Notice Period"}</span>
-        </Badge>
-        {lastWorkingDate && (
-          <span className="text-[10px] text-muted-foreground font-mono" title={`Last Working Day: ${lastWorkingDate}`}>
-            LWD: {lastWorkingDate}
-          </span>
-        )}
-      </div>
-    );
-  }
-  if (s === "frozen" || s === "freezed") {
-    return (
-      <Badge variant="outline" className="text-[11px] px-2.5 py-0.5 font-medium bg-sky-500/10 text-sky-700 dark:text-sky-400 border-sky-500/30 whitespace-nowrap gap-1.5">
-        <span className="h-1.5 w-1.5 rounded-full bg-sky-500 shrink-0" />
-        <span>Freezed</span>
-      </Badge>
-    );
-  }
-  return (
-    <Badge variant="outline" className="text-[11px] px-2.5 py-0.5 font-medium bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border-emerald-500/30 whitespace-nowrap gap-1.5">
-      <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 shrink-0" />
-      <span>Active</span>
-    </Badge>
-  );
-}
+import { renderEmployeeStatusBadge } from "@/components/employee-status-badge";
+export { renderEmployeeStatusBadge };
 
 function EmployeesPage() {
   const {
@@ -286,9 +220,11 @@ function EmployeesPage() {
   const {
     canViewPayroll,
     canViewDocumentation,
+    canViewLeaves,
   } = useActiveRolePermissions();
 
   const employees = useMemo(() => (rawEmployees || []).filter((e) => !isMockEmployee(e) && !isFrozenEmployee(e)), [rawEmployees]);
+  const awolSummary = useAwolEvaluator();
 
   useEffect(() => {
     purgeMockEmployees();
@@ -327,6 +263,7 @@ function EmployeesPage() {
   const [actionEmp, setActionEmp] = useState<Employee | null>(null);
   const [editingEmp, setEditingEmp] = useState<Employee | null>(null);
   const [docsEmp, setDocsEmp] = useState<Employee | null>(null);
+  const [docsTab, setDocsTab] = useState<"signed" | "uploads" | "leave-ledger">("signed");
   const [deleteConfirmEmp, setDeleteConfirmEmp] = useState<Employee | null>(null);
   const [freezeConfirmEmp, setFreezeConfirmEmp] = useState<Employee | null>(null);
   const [freezeReasonNote, setFreezeReasonNote] = useState<string>("");
@@ -335,7 +272,45 @@ function EmployeesPage() {
   const [onboardingFilter, setOnboardingFilter] = useState<"all" | "completed" | "incomplete">("all");
   const [inspectOnboardingEmp, setInspectOnboardingEmp] = useState<Employee | null>(null);
 
+  const [activeTab, setActiveTab] = useState<"active" | "past">(() => {
+    if (typeof window !== "undefined") {
+      const sp = new URLSearchParams(window.location.search);
+      if (sp.get("tab") === "past") return "past";
+    }
+    return "active";
+  });
+
+  useEffect(() => {
+    const handlePopState = () => {
+      const sp = new URLSearchParams(window.location.search);
+      setActiveTab(sp.get("tab") === "past" ? "past" : "active");
+    };
+    window.addEventListener("popstate", handlePopState);
+    return () => window.removeEventListener("popstate", handlePopState);
+  }, []);
+
+  const handleTabChange = (tab: "active" | "past") => {
+    setActiveTab(tab);
+    if (typeof window !== "undefined") {
+      const url = new URL(window.location.href);
+      if (tab === "past") {
+        url.searchParams.set("tab", "past");
+      } else {
+        url.searchParams.delete("tab");
+      }
+      window.history.pushState({}, "", url.toString());
+    }
+  };
+
   const activeEmployeesList = useMemo(() => employees.filter(isActiveEmployee), [employees]);
+
+  const pastEmployeesList = useMemo(() => {
+    return (rawEmployees || []).filter((e) => {
+      if (isMockEmployee(e)) return false;
+      const s = (e.status || "active").toLowerCase().trim();
+      return s === "suspended" || s === "relieved" || s === "releived" || s === "terminated" || s === "inactive" || s === "frozen" || s === "freezed";
+    });
+  }, [rawEmployees]);
   const overallOnboarding = useMemo(() => calculateOverallOnboarding(activeEmployeesList), [activeEmployeesList]);
 
   const employeesWithCompletion = useMemo(() => {
@@ -496,7 +471,98 @@ function EmployeesPage() {
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+      {/* Top Section Frosted Pill Tab Bar */}
+      <div className="flex items-center justify-between flex-wrap gap-4 pb-1">
+        <div className="inline-flex items-center gap-1 p-1 sm:gap-1.5 sm:p-1.5 rounded-full border border-primary/35 dark:border-primary/45 bg-card/75 dark:bg-card/50 backdrop-blur-xl shadow-xs shadow-primary/5">
+          <button
+            type="button"
+            onClick={() => handleTabChange("active")}
+            className={cn(
+              "relative px-4 sm:px-5 py-2 text-xs sm:text-sm font-medium rounded-full transition-colors flex items-center gap-2 select-none cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-ring",
+              activeTab === "active"
+                ? "text-primary-foreground font-semibold"
+                : "text-muted-foreground hover:text-foreground"
+            )}
+          >
+            {activeTab === "active" && (
+              <motion.div
+                layoutId="employeeSectionActivePill"
+                className="absolute inset-0 bg-primary rounded-full shadow-sm"
+                transition={{ type: "spring", stiffness: 450, damping: 32 }}
+              />
+            )}
+            <span className="relative z-10 flex items-center gap-2">
+              <UsersIcon className="h-4 w-4 shrink-0" />
+              <span>Active Employees</span>
+              <span
+                className={cn(
+                  "text-[11px] px-2 py-0.5 rounded-full font-mono font-medium transition-colors shrink-0",
+                  activeTab === "active"
+                    ? "bg-primary-foreground/20 text-primary-foreground"
+                    : "bg-muted text-muted-foreground"
+                )}
+              >
+                {activeEmployeesList.length}
+              </span>
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => handleTabChange("past")}
+            className={cn(
+              "relative px-4 sm:px-5 py-2 text-xs sm:text-sm font-medium rounded-full transition-colors flex items-center gap-2 select-none cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-ring",
+              activeTab === "past"
+                ? "text-primary-foreground font-semibold"
+                : "text-muted-foreground hover:text-foreground"
+            )}
+          >
+            {activeTab === "past" && (
+              <motion.div
+                layoutId="employeeSectionActivePill"
+                className="absolute inset-0 bg-primary rounded-full shadow-sm"
+                transition={{ type: "spring", stiffness: 450, damping: 32 }}
+              />
+            )}
+            <span className="relative z-10 flex items-center gap-2">
+              <UserX className="h-4 w-4 shrink-0" />
+              <span>Past Employees</span>
+              <span
+                className={cn(
+                  "text-[11px] px-2 py-0.5 rounded-full font-mono font-medium transition-colors shrink-0",
+                  activeTab === "past"
+                    ? "bg-primary-foreground/20 text-primary-foreground"
+                    : "bg-muted text-muted-foreground"
+                )}
+              >
+                {pastEmployeesList.length}
+              </span>
+            </span>
+          </button>
+        </div>
+      </div>
+
+      <AnimatePresence mode="wait">
+        {activeTab === "past" ? (
+          <motion.div
+            key="past-tab"
+            initial={{ opacity: 0, y: 6 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -6 }}
+            transition={{ duration: 0.18 }}
+          >
+            <PastEmployeesPage isEmbedded onSwitchToActive={() => handleTabChange("active")} />
+          </motion.div>
+        ) : (
+          <motion.div
+            key="active-tab"
+            initial={{ opacity: 0, y: 6 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -6 }}
+            transition={{ duration: 0.18 }}
+            className="space-y-6"
+          >
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <p className="text-sm text-muted-foreground">Guided 20-step registration with AI validation, bulk Excel import, autosave, and audit trail.</p>
         </div>
@@ -565,6 +631,11 @@ function EmployeesPage() {
         </div>
       )}
 
+
+      {/* ========================================================================= */}
+      {/* AWOL TERMINATION ALERT BANNER                                             */}
+      {/* ========================================================================= */}
+      <AwolAlertBanner />
 
       {/* ========================================================================= */}
       {/* ONBOARDING JOURNEY & COMPLIANCE OVERVIEW BAR                              */}
@@ -758,9 +829,10 @@ function EmployeesPage() {
                           {e.photoDataUrl ? <img src={e.photoDataUrl} className="h-full w-full object-cover" alt={e.name} /> : e.name.split(" ").slice(0, 2).map((s) => s[0]).join("")}
                         </div>
                         <div>
-                          <div className="font-medium flex items-center gap-1.5">
+                          <div className="font-medium flex items-center gap-1.5 flex-wrap">
                             <span>{e.name}</span>
                             <EmploymentTypeBadge type={e.employmentType} />
+                            <EmployeeAwolBadge employee={e} evaluation={awolSummary.byEmployeeId[e.id]} />
                             {(e.faceRegistered || (e.photoDataUrl && e.photoDataUrl.startsWith("http"))) && (
                               <Badge
                                 variant="outline"
@@ -922,11 +994,27 @@ function EmployeesPage() {
 
                           {canViewDocumentation && (
                             <DropdownMenuItem
-                              onClick={() => setDocsEmp(e)}
+                              onClick={() => {
+                                setDocsTab("signed");
+                                setDocsEmp(e);
+                              }}
                               className="gap-2 cursor-pointer"
                             >
                               <FileText className="h-4 w-4 text-sky-600" />
                               <span>Documents & Signatures</span>
+                            </DropdownMenuItem>
+                          )}
+
+                          {canViewLeaves && (
+                            <DropdownMenuItem
+                              onClick={() => {
+                                setDocsTab("leave-ledger");
+                                setDocsEmp(e);
+                              }}
+                              className="gap-2 cursor-pointer font-medium text-amber-700 dark:text-amber-400"
+                            >
+                              <Clock className="h-4 w-4 text-amber-600" />
+                              <span>Leave & Accrual Ledger</span>
                             </DropdownMenuItem>
                           )}
 
@@ -1048,6 +1136,7 @@ function EmployeesPage() {
         employee={docsEmp}
         open={!!docsEmp}
         onClose={() => setDocsEmp(null)}
+        initialTab={docsTab}
       />
       <DeleteEmployeeDialog
         employee={deleteConfirmEmp}
@@ -1499,6 +1588,9 @@ function EmployeesPage() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+          </motion.div>
+        )}
+      </AnimatePresence>
     </div>
   );
 }
@@ -1730,7 +1822,16 @@ function RegistrationWizard({ onDone, draftId }: { onDone: () => void; draftId?:
       }
     }
 
-    const emp = addEmployee({ ...form, faceRegistered: !!form.photoDataUrl || form.faceRegistered });
+    const selectedShiftObj = (company.shifts || []).find((s) => s.id === form.shiftId);
+    const shiftString = selectedShiftObj ? `${selectedShiftObj.name} Shift (${selectedShiftObj.start} - ${selectedShiftObj.end})` : form.shift;
+    const emp = addEmployee({
+      ...form,
+      shift: shiftString,
+      shiftStart: selectedShiftObj?.start || form.shiftStart,
+      shiftEnd: selectedShiftObj?.end || form.shiftEnd,
+      graceTime: selectedShiftObj?.graceTime || form.graceTime,
+      faceRegistered: !!form.photoDataUrl || form.faceRegistered,
+    });
     ensureJourney(emp.id);
     const p = computePayroll({ company, employee: emp, daysWorked: company.workingDaysPerMonth, otHours: 0, incentive: 0, shiftDays: 0, loan: 0, advance: 0, bonus: 0 });
     generateAppointmentPDF(company, emp, p);
@@ -3122,6 +3223,28 @@ function RegistrationWizard({ onDone, draftId }: { onDone: () => void; draftId?:
                         />
                       </div>
                     )}
+
+                    {/* Weekly Off & Holiday Attendance Toggle */}
+                    <div className="rounded-lg bg-muted/40 p-3 flex items-center justify-between gap-3 border border-border/70">
+                      <div className="space-y-0.5">
+                        <div className="text-xs font-semibold flex items-center gap-1.5">
+                          <UserCheck className="h-3.5 w-3.5 text-primary" />
+                          <span>Weekly Off &amp; Holiday Attendance (Rest Day Work)</span>
+                          <Badge variant="outline" className={`text-[9px] ${form.allowRestDayWorkAttendance === true ? "bg-emerald-500/10 text-emerald-700 border-emerald-500/30" : "bg-muted text-muted-foreground border-border"}`}>
+                            {form.allowRestDayWorkAttendance === true ? "Enabled" : "Restricted"}
+                          </Badge>
+                        </div>
+                        <p className="text-[11px] text-muted-foreground">
+                          {form.allowRestDayWorkAttendance === true
+                            ? "Employee is authorized to punch attendance on weekly offs and company holidays."
+                            : "Employee is restricted from marking attendance on weekly offs and holidays across app, kiosk, and manual entry."}
+                        </p>
+                      </div>
+                      <Switch
+                        checked={form.allowRestDayWorkAttendance === true}
+                        onCheckedChange={(checked) => setForm({ ...form, allowRestDayWorkAttendance: checked })}
+                      />
+                    </div>
                   </div>
                 </div>
               )}
@@ -3272,9 +3395,26 @@ function RegistrationWizard({ onDone, draftId }: { onDone: () => void; draftId?:
 }
 
 
-function EmployeeDocumentsDialog({ employee, open, onClose }: { employee: Employee | null; open: boolean; onClose: () => void }) {
-  const { company, docAssets, updateEmployee } = useStore();
-  const [activeTab, setActiveTab] = useState<"signed" | "uploads">("signed");
+function EmployeeDocumentsDialog({
+  employee,
+  open,
+  onClose,
+  initialTab = "signed",
+}: {
+  employee: Employee | null;
+  open: boolean;
+  onClose: () => void;
+  initialTab?: "signed" | "uploads" | "leave-ledger";
+}) {
+  const { company, docAssets, updateEmployee, leaveLedger } = useStore();
+  const [activeTab, setActiveTab] = useState<"signed" | "uploads" | "leave-ledger">(initialTab);
+  const [ledgerTypeFilter, setLedgerTypeFilter] = useState<"ALL" | "CL" | "SL" | "EL">("ALL");
+
+  useEffect(() => {
+    if (open) {
+      setActiveTab(initialTab);
+    }
+  }, [open, initialTab]);
   const [uploadType, setUploadType] = useState("Aadhaar Card");
   const [uploadName, setUploadName] = useState("");
   const [previewDocModal, setPreviewDocModal] = useState<EmployeeDocument | null>(null);
@@ -3517,9 +3657,10 @@ function EmployeeDocumentsDialog({ employee, open, onClose }: { employee: Employ
                 )}
               </div>
               <div>
-                <DialogTitle className="text-lg font-bold flex items-center gap-2">
+                <DialogTitle className="text-lg font-bold flex items-center gap-2 flex-wrap">
                   <span>{employee.name}</span>
                   <EmploymentTypeBadge type={employee.employmentType} />
+                  <EmployeeAwolBadge employee={employee} />
                   <Badge variant="outline" className="font-mono text-xs">
                     {employee.empCode}
                   </Badge>
@@ -3547,7 +3688,7 @@ function EmployeeDocumentsDialog({ employee, open, onClose }: { employee: Employ
         </DialogHeader>
 
         {/* Tab Selector */}
-        <div className="flex items-center gap-2 border-b border-border pb-2 pt-2">
+        <div className="flex items-center gap-2 border-b border-border pb-2 pt-2 flex-wrap">
           <Button
             size="sm"
             variant={activeTab === "signed" ? "secondary" : "ghost"}
@@ -3566,6 +3707,16 @@ function EmployeeDocumentsDialog({ employee, open, onClose }: { employee: Employ
           >
             <Upload className="h-3.5 w-3.5 text-sky-600" />
             <span>Employee Uploads &amp; KYC ({uploadedList.length})</span>
+          </Button>
+
+          <Button
+            size="sm"
+            variant={activeTab === "leave-ledger" ? "secondary" : "ghost"}
+            onClick={() => setActiveTab("leave-ledger")}
+            className="rounded-xl text-xs gap-1.5 font-semibold"
+          >
+            <Clock className="h-3.5 w-3.5 text-amber-600" />
+            <span>Leave &amp; Accrual Ledger</span>
           </Button>
         </div>
 
@@ -3759,6 +3910,211 @@ function EmployeeDocumentsDialog({ employee, open, onClose }: { employee: Employ
                 ))}
               </div>
             )}
+          </div>
+        )}
+
+        {/* Tab 3: Leave & Accrual Ledger */}
+        {activeTab === "leave-ledger" && (
+          <div className="space-y-4 py-2">
+            {/* Balance Overview Cards */}
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              {/* Casual Leave */}
+              <div className="p-3 rounded-2xl border border-sky-500/30 bg-sky-500/5 space-y-1.5">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="font-semibold text-sky-700 dark:text-sky-300">Casual Leave (CL)</span>
+                  <Badge variant="outline" className="text-[10px] uppercase font-mono border-sky-500/40 text-sky-700 dark:text-sky-300">
+                    {company.leavePolicies?.CL?.renewalCycle || "quarterly"}
+                  </Badge>
+                </div>
+                <div className="flex items-baseline gap-1.5">
+                  <span className="text-2xl font-black text-sky-700 dark:text-sky-200">
+                    {employee.leaveBalances?.CL ?? 0}
+                  </span>
+                  <span className="text-xs text-muted-foreground font-medium">Days Available</span>
+                </div>
+                <div className="text-[11px] text-muted-foreground flex items-center justify-between pt-1 border-t border-sky-500/20">
+                  <span>Quota: {company.leavePolicies?.CL?.cycleQuota ?? 3}d / cycle</span>
+                  <span className="font-medium text-foreground">
+                    {company.leavePolicies?.CL?.rolloverEnabled ? "Rollover ON" : "No Rollover"}
+                  </span>
+                </div>
+              </div>
+
+              {/* Sick Leave */}
+              <div className="p-3 rounded-2xl border border-rose-500/30 bg-rose-500/5 space-y-1.5">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="font-semibold text-rose-700 dark:text-rose-300">Sick Leave (SL)</span>
+                  <Badge variant="outline" className="text-[10px] uppercase font-mono border-rose-500/40 text-rose-700 dark:text-rose-300">
+                    {company.leavePolicies?.SL?.renewalCycle || "quarterly"}
+                  </Badge>
+                </div>
+                <div className="flex items-baseline gap-1.5">
+                  <span className="text-2xl font-black text-rose-700 dark:text-rose-200">
+                    {employee.leaveBalances?.SL ?? 0}
+                  </span>
+                  <span className="text-xs text-muted-foreground font-medium">Days Available</span>
+                </div>
+                <div className="text-[11px] text-muted-foreground flex items-center justify-between pt-1 border-t border-rose-500/20">
+                  <span>Quota: {company.leavePolicies?.SL?.cycleQuota ?? 3}d / cycle</span>
+                  <span className="font-medium text-foreground">
+                    {company.leavePolicies?.SL?.rolloverEnabled ? "Rollover ON" : "No Rollover"}
+                  </span>
+                </div>
+              </div>
+
+              {/* Earned Leave */}
+              <div className="p-3 rounded-2xl border border-emerald-500/30 bg-emerald-500/5 space-y-1.5">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="font-semibold text-emerald-700 dark:text-emerald-300">Earned Leave (EL)</span>
+                  <Badge variant="outline" className="text-[10px] uppercase font-mono border-emerald-500/40 text-emerald-700 dark:text-emerald-300">
+                    Accrual
+                  </Badge>
+                </div>
+                <div className="flex items-baseline gap-1.5">
+                  <span className="text-2xl font-black text-emerald-700 dark:text-emerald-200">
+                    {employee.leaveBalances?.EL ?? 0}
+                  </span>
+                  <span className="text-xs text-muted-foreground font-medium">Days Available</span>
+                </div>
+                <div className="text-[11px] text-muted-foreground flex items-center justify-between pt-1 border-t border-emerald-500/20">
+                  <span>
+                    Progress: <b>{employee.qualifyingWorkingDaysCounter ?? 0}</b> / {company.elWorkingDaysThreshold ?? 20} days
+                  </span>
+                  <span className="font-medium text-emerald-600 dark:text-emerald-400">
+                    +{company.elDaysEarnedPerCycle ?? 2}d / cycle
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            {/* Ledger Transactions Header & Filter */}
+            <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2 pt-2">
+              <div>
+                <h4 className="text-xs font-bold text-foreground flex items-center gap-1.5">
+                  <Clock className="h-4 w-4 text-primary" />
+                  <span>Audit Ledger Transactions</span>
+                </h4>
+                <p className="text-[11px] text-muted-foreground">
+                  Complete transparent history of periodic renewal credits, rollovers, accruals, and deductions.
+                </p>
+              </div>
+
+              {/* Filter pills */}
+              <div className="flex items-center gap-1 bg-muted/60 p-1 rounded-xl shrink-0">
+                {(["ALL", "CL", "SL", "EL"] as const).map((t) => (
+                  <button
+                    key={t}
+                    type="button"
+                    onClick={() => setLedgerTypeFilter(t)}
+                    className={`px-2.5 py-1 text-[11px] font-semibold rounded-lg transition-all ${
+                      ledgerTypeFilter === t
+                        ? "bg-background text-foreground shadow-xs"
+                        : "text-muted-foreground hover:text-foreground"
+                    }`}
+                  >
+                    {t}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Ledger Table */}
+            {(() => {
+              const empEntries = (leaveLedger || [])
+                .filter((e) => e.employeeId === employee.id)
+                .filter((e) => {
+                  if (ledgerTypeFilter === "ALL") return true;
+                  const eType = e.leaveType || "EL";
+                  return eType === ledgerTypeFilter;
+                })
+                .sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
+
+              if (empEntries.length === 0) {
+                return (
+                  <div className="p-8 text-center rounded-2xl border-2 border-dashed border-border bg-muted/10 space-y-2">
+                    <Clock className="h-8 w-8 mx-auto text-muted-foreground/60" />
+                    <div className="text-xs font-semibold text-foreground">No Leave Ledger Transactions Yet</div>
+                    <div className="text-[11px] text-muted-foreground max-w-sm mx-auto">
+                      Transactions will automatically log here whenever periodic cycles renew, qualifying working days accrue, or leave requests are approved.
+                    </div>
+                  </div>
+                );
+              }
+
+              return (
+                <div className="rounded-2xl border border-border/80 overflow-hidden bg-card">
+                  <div className="overflow-x-auto max-h-[360px] overflow-y-auto">
+                    <table className="w-full text-left text-xs">
+                      <thead className="bg-muted/50 text-[10px] uppercase font-bold text-muted-foreground tracking-wider sticky top-0 backdrop-blur-xs">
+                        <tr>
+                          <th className="py-2.5 px-3">Date</th>
+                          <th className="py-2.5 px-3">Type</th>
+                          <th className="py-2.5 px-3">Action</th>
+                          <th className="py-2.5 px-3 text-right">Days</th>
+                          <th className="py-2.5 px-3">Details / Reason</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-border/60">
+                        {empEntries.map((item) => {
+                          const leaveType = item.leaveType || "EL";
+                          const isCredit = item.days > 0;
+                          return (
+                            <tr key={item.id} className="hover:bg-muted/30 transition-colors">
+                              <td className="py-2.5 px-3 whitespace-nowrap font-mono text-[11px]">
+                                <div>{item.date}</div>
+                                {item.periodLabel && (
+                                  <span className="text-[9px] text-muted-foreground">{item.periodLabel}</span>
+                                )}
+                              </td>
+                              <td className="py-2.5 px-3 whitespace-nowrap">
+                                <Badge
+                                  variant="outline"
+                                  className={`text-[10px] font-bold font-mono ${
+                                    leaveType === "CL"
+                                      ? "border-sky-500/40 text-sky-600 dark:text-sky-400 bg-sky-500/10"
+                                      : leaveType === "SL"
+                                      ? "border-rose-500/40 text-rose-600 dark:text-rose-400 bg-rose-500/10"
+                                      : "border-emerald-500/40 text-emerald-600 dark:text-emerald-400 bg-emerald-500/10"
+                                  }`}
+                                >
+                                  {leaveType}
+                                </Badge>
+                              </td>
+                              <td className="py-2.5 px-3 whitespace-nowrap">
+                                <Badge
+                                  variant="secondary"
+                                  className={`text-[10px] font-semibold ${
+                                    item.type === "CYCLE_CREDIT" || item.type === "ACCRUAL"
+                                      ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
+                                      : item.type === "ROLLOVER"
+                                      ? "bg-sky-500/15 text-sky-700 dark:text-sky-300"
+                                      : item.type === "EXPIRED" || item.type === "LAPSED"
+                                      ? "bg-rose-500/15 text-rose-700 dark:text-rose-300"
+                                      : item.type === "ENCASHMENT"
+                                      ? "bg-teal-500/15 text-teal-700 dark:text-teal-300"
+                                      : "bg-amber-500/15 text-amber-700 dark:text-amber-300"
+                                  }`}
+                                >
+                                  {item.type}
+                                </Badge>
+                              </td>
+                              <td className="py-2.5 px-3 whitespace-nowrap text-right font-mono font-bold">
+                                <span className={isCredit ? "text-emerald-600 dark:text-emerald-400" : "text-rose-600 dark:text-rose-400"}>
+                                  {isCredit ? `+${item.days}` : item.days}
+                                </span>
+                              </td>
+                              <td className="py-2.5 px-3 text-muted-foreground text-[11px] max-w-xs truncate">
+                                {item.reason}
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              );
+            })()}
           </div>
         )}
 
@@ -5458,7 +5814,16 @@ function EditEmployeeDialog({ employee, open, onClose }: { employee: Employee | 
       }
     }
 
-    updateEmployee(employee.id, { ...form, faceRegistered: !!form.photoDataUrl || form.faceRegistered });
+    const selectedShiftObj = (company.shifts || []).find((s) => s.id === form.shiftId);
+    const shiftString = selectedShiftObj ? `${selectedShiftObj.name} Shift (${selectedShiftObj.start} - ${selectedShiftObj.end})` : form.shift;
+    updateEmployee(employee.id, {
+      ...form,
+      shift: shiftString,
+      shiftStart: selectedShiftObj?.start || form.shiftStart,
+      shiftEnd: selectedShiftObj?.end || form.shiftEnd,
+      graceTime: selectedShiftObj?.graceTime || form.graceTime,
+      faceRegistered: !!form.photoDataUrl || form.faceRegistered,
+    });
     toast.success(`${form.name} updated successfully`);
     onClose();
   };
@@ -5494,6 +5859,7 @@ function EditEmployeeDialog({ employee, open, onClose }: { employee: Employee | 
                       {employee.empCode}
                     </Badge>
                     <EmploymentTypeBadge type={employee.employmentType} size="sm" />
+                    <EmployeeAwolBadge employee={employee} />
                   </div>
                 </div>
               </DialogTitle>
@@ -6384,6 +6750,26 @@ function EditEmployeeDialog({ employee, open, onClose }: { employee: Employee | 
                     <Switch
                       checked={form.allowHalfDayLogin !== false}
                       onCheckedChange={(checked) => setForm({ ...form, allowHalfDayLogin: checked })}
+                    />
+                  </div>
+
+                  <div className="rounded-xl border border-border bg-card p-3 flex items-center justify-between gap-3">
+                    <div>
+                      <div className="text-xs font-semibold flex items-center gap-1.5">
+                        <UserCheck className="h-3.5 w-3.5 text-emerald-600" /> Weekly Off &amp; Holiday Attendance (Rest Day Work)
+                        <Badge variant="outline" className={`text-[9px] ${form.allowRestDayWorkAttendance === true ? "bg-emerald-500/10 text-emerald-700 border-emerald-500/30" : "bg-muted text-muted-foreground border-border"}`}>
+                          {form.allowRestDayWorkAttendance === true ? "Enabled" : "Restricted"}
+                        </Badge>
+                      </div>
+                      <p className="text-[10px] text-muted-foreground mt-0.5">
+                        {form.allowRestDayWorkAttendance === true
+                          ? "Authorized to punch attendance and work on scheduled weekly offs and company holidays."
+                          : "Strictly restricted from punching attendance on non-working days (mobile, kiosk, admin)."}
+                      </p>
+                    </div>
+                    <Switch
+                      checked={form.allowRestDayWorkAttendance === true}
+                      onCheckedChange={(checked) => setForm({ ...form, allowRestDayWorkAttendance: checked })}
                     />
                   </div>
                 </div>

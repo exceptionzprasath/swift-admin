@@ -6,6 +6,8 @@ import { computePayroll, computeMonthlyAttendanceSummary, inr, type PayrollCompu
 import { generateSalarySlipPDF, numberToWordsIndian } from "@/lib/pdf";
 import { PayslipTemplateView } from "@/components/payroll/PayslipTemplateView";
 import { EmployeeOtCalendarModal } from "@/components/payroll/EmployeeOtCalendarModal";
+import { evaluateCompanyAwol } from "@/lib/awol";
+import { EmployeeAwolBadge } from "@/components/attendance/AwolAlertBanner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -73,6 +75,7 @@ import {
   XCircle,
   CheckCheck,
   MoreHorizontal,
+  RefreshCw,
 } from "lucide-react";
 import { toast } from "sonner";
 import { type RevisionTarget, type RevisionReason } from "@/lib/salary-revision";
@@ -143,6 +146,33 @@ function getRosterWeekOffDays(
   return sundays;
 }
 
+/**
+ * Calculates calendar Sundays in a given month or custom date range.
+ */
+function getSundayDaysCount(monthStr: string, customRange?: { start: string; end: string }): number {
+  if (customRange?.start && customRange?.end) {
+    let sundays = 0;
+    try {
+      const cur = new Date(customRange.start);
+      const end = new Date(customRange.end);
+      while (cur <= end) {
+        if (cur.getDay() === 0) sundays++;
+        cur.setDate(cur.getDate() + 1);
+      }
+    } catch {}
+    return sundays;
+  }
+  const [yearStr, mStr] = (monthStr || "").split("-");
+  const y = parseInt(yearStr || "2026", 10);
+  const m = parseInt(mStr || "1", 10) - 1;
+  const daysInMonth = new Date(y, m + 1, 0).getDate();
+  let sundays = 0;
+  for (let d = 1; d <= daysInMonth; d++) {
+    if (new Date(y, m, d).getDay() === 0) sundays++;
+  }
+  return sundays;
+}
+
 /** Formats a YYYY-MM-DD string into "MMM D, YYYY" (e.g. "Mar 5, 2026") */
 function formatOtDate(dateStr?: string): string {
   if (!dateStr) return "—";
@@ -169,6 +199,7 @@ interface CustomAllowanceItem {
 
 interface MonthlyOverrideData {
   daysWorked?: number;
+  daysWorkedCustom?: boolean;
   otHours?: number;
   // Overtime (OT) Approval Workflow
   otStatus?: "pending" | "approved" | "rejected";
@@ -180,6 +211,9 @@ interface MonthlyOverrideData {
   // Week Off settings & days
   weekOffEnabled?: boolean;
   weekOffDays?: number;
+  // Sunday salary inclusion
+  includeSundaySalary?: boolean;
+  sundayDays?: number;
   // Component % & toggles
   basicPct?: number;
   daEnabled?: boolean;
@@ -203,6 +237,8 @@ interface MonthlyOverrideData {
   bonus?: number;
   variablePay?: number;
   otherEarnings?: number;
+  leaveEncashmentDays?: number;
+  leaveEncashmentPay?: number;
   // Deductions (Separate Employee and Employer PF & ESI)
   pfEnabled?: boolean;
   pfEmployeeEnabled?: boolean;
@@ -242,9 +278,12 @@ interface EditingPayrollRecord extends MonthlyOverrideData {
   emp: Employee;
   customBasic: number;
   daysWorked: number;
+  daysWorkedCustom?: boolean;
   otHours: number;
   weekOffEnabled: boolean;
   weekOffDays: number;
+  includeSundaySalary: boolean;
+  sundayDays: number;
   basicPct: number;
   daEnabled: boolean;
   daPct: number;
@@ -408,13 +447,16 @@ export function PayrollPage() {
     verifyPayrollLockPassword,
     docAssets,
     holidays,
+    leaves,
   } = useStore();
 
   const employees = useMemo(() => (rawEmployees || []).filter((e) => !isMockEmployee(e) && !isFrozenEmployee(e)), [rawEmployees]);
   const attendance = useMemo(() => (rawAttendance || []).filter((a) => !isMockAttendance(a)), [rawAttendance]);
 
   // Active Main Tab
-  const [mainTab, setMainTab] = useState<"structure" | "run" | "revision" | "ot-requests">("structure");
+  const [mainTab, setMainTab] = useState<"structure" | "run" | "revision">("structure");
+  const [isOtSettingsOpen, setIsOtSettingsOpen] = useState(false);
+  const [savingOtSettings, setSavingOtSettings] = useState(false);
 
   // Selected Month for Payroll Run
   const [selectedMonth, setSelectedMonth] = useState<string>(
@@ -600,7 +642,12 @@ export function PayrollPage() {
     rawPresentDays?: number;
     weekOffDays?: number;
     weekOffEnabled?: boolean;
+    includeSundaySalary?: boolean;
+    sundayDays?: number;
     otHours: number;
+    restDayWorkDays?: number;
+    leaveDays?: number;
+    holidayDays?: number;
     comp: PayrollComputation;
   } | null>(null);
 
@@ -917,6 +964,19 @@ export function PayrollPage() {
   }, [company, sampleEmployee, benchmarkSalary, benchmarkCalc]);
 
   // Monthly Register Calculations for all employees (reflecting per-employee overrides)
+  const awolSummary = useMemo(
+    () =>
+      evaluateCompanyAwol(
+        filteredEmployees || [],
+        attendance,
+        leaves || [],
+        holidays || [],
+        roster || [],
+        company
+      ),
+    [filteredEmployees, attendance, leaves, holidays, roster, company]
+  );
+
   const monthlyRegister = useMemo(() => {
     const wd = company?.workingDaysPerMonth || 26;
 
@@ -925,9 +985,28 @@ export function PayrollPage() {
         attendance,
         emp,
         selectedMonth,
-        isCustomDateRange ? { start: customStartDate, end: customEndDate } : undefined
+        isCustomDateRange ? { start: customStartDate, end: customEndDate } : undefined,
+        company,
+        leaves,
+        roster,
+        holidays
       );
-      const { monthAtt, daysPresent, daysHalf, daysLeave, daysAbsent, rawPresentDays } = attSummary;
+      const {
+        monthAtt,
+        daysPresent,
+        daysHalf,
+        daysLeave,
+        daysAbsent,
+        informedLopDays,
+        rawPresentDays,
+        restDayWorkDays,
+        totalLateDays,
+        totalLateMinutes,
+        permissionMinutesUsedForLate,
+        lateConvertedHalfDays,
+      } = attSummary;
+      const awolEval = awolSummary.byEmployeeId[emp.id];
+      const unexcusedAbsentDays = awolEval?.exceedsLimit ? awolEval.consecutiveAwolDays : 0;
 
       // Compute daily OT breakdown and total OT hours from actual check-in/check-out timestamps or explicit otHours for each day
       const isOtEligible = emp.otEnabled !== false;
@@ -1011,14 +1090,48 @@ export function PayrollPage() {
       const weekOffEnabled = ov.weekOffEnabled !== undefined ? ov.weekOffEnabled : (company.includeWeekOff !== false);
       const weekOffDays = ov.weekOffDays !== undefined ? ov.weekOffDays : rosterWeekOffDays;
 
-      // Salary is prorated strictly on present/worked days (Weekoff is purely informative metadata on payslip)
-      const basePresentDays = rawPresentDays + daysLeave;
-      const effectiveDaysWorked = ov.daysWorked !== undefined ? ov.daysWorked : basePresentDays;
+      // Sunday Salary Inclusion:
+      // When enabled (company-wide or overridden per employee), Sundays in the period are calculated and credited into paid days.
+      const monthSundaysCount = getSundayDaysCount(
+        selectedMonth,
+        isCustomDateRange ? { start: customStartDate, end: customEndDate } : undefined
+      );
+      const includeSundaySalary = ov.includeSundaySalary !== undefined ? ov.includeSundaySalary : Boolean(company.includeSundaySalary);
+      const sundayDays = ov.sundayDays !== undefined ? ov.sundayDays : monthSundaysCount;
 
-      const effectiveCompany = buildEffectiveCompany(company, ov);
+      const isWorkingOrOnLeave = rawPresentDays > 0 || daysLeave > 0 || (ov.daysWorkedCustom && (ov.daysWorked || 0) > 0);
+      const effectiveSundayCredit = (includeSundaySalary && isWorkingOrOnLeave) ? sundayDays : 0;
+
+      // Salary is prorated strictly on present/worked days (+ Sundays if Sunday salary is enabled)
+      const hasApprovedPaidLeave = (leaves || []).some(
+        (l: any) =>
+          (l.employeeId === emp.id || (emp.empCode && l.empCode === emp.empCode)) &&
+          (l.status || "").toLowerCase() === "approved" &&
+          (l.type || "").toLowerCase() !== "lop"
+      );
+      const effectiveDaysWorked = (ov.daysWorkedCustom && ov.daysWorked !== undefined)
+        ? (ov.daysWorked + effectiveSundayCredit)
+        : (rawPresentDays + (hasApprovedPaidLeave ? daysLeave : 0) + effectiveSundayCredit);
+      const basePresentDays = effectiveDaysWorked;
 
       // Total expected working days for this period (full calendar month or custom date range)
-      const expectedWorkingDays = isCustomDateRange ? rangeWorkingDays : (company.workingDaysPerMonth || 26);
+      const empShift = company.shifts?.find((s) => s.id === emp.shiftId);
+      const defaultWorkingDays = isCustomDateRange
+        ? rangeWorkingDays
+        : (empShift?.workingDaysPerMonth ?? company.workingDaysPerMonth ?? 26);
+      const expectedWorkingDays = includeSundaySalary ? totalRangeDays : defaultWorkingDays;
+
+      const effectiveCompany = buildEffectiveCompany(
+        {
+          ...company,
+          workingDaysPerMonth: expectedWorkingDays,
+          shifts: (company.shifts || []).map((s) => ({
+            ...s,
+            workingDaysPerMonth: expectedWorkingDays,
+          })),
+        },
+        ov
+      );
 
       // Strict 100% Attendance Rule:
       // Employee must have completed 100% of expected working days with zero unexcused absences and zero half-days
@@ -1088,6 +1201,24 @@ export function PayrollPage() {
       const effectiveVariablePay = ov.variablePay !== undefined ? ov.variablePay : 0;
       const effectiveOtherEarnings = ov.otherEarnings !== undefined ? ov.otherEarnings : 0;
 
+      // Find approved leave encashment requests for this employee and active payroll month
+      const activeEncashmentReqs = (requests || []).filter((r: any) => {
+        if (r.employeeId !== emp.id) return false;
+        const isEncash = r.category === "leave_encashment" || r.type === "leave_encashment" || r.metadata?.category === "leave_encashment";
+        if (!isEncash) return false;
+        const isApproved = (r.status || "").toLowerCase() === "approved";
+        if (!isApproved) return false;
+        const reqMonth = r.payrollMonth || r.metadata?.payrollMonth || (r.date ? r.date.slice(0, 7) : selectedMonth);
+        return reqMonth === selectedMonth;
+      });
+
+      const approvedEncashmentDays = activeEncashmentReqs.reduce((sum: number, r: any) => {
+        const days = r.requestedDays || Number(r.amountOrDays) || r.metadata?.requestedDays || 0;
+        return sum + (typeof days === "number" && !isNaN(days) ? days : 0);
+      }, 0);
+
+      const effectiveEncashmentDays = ov.leaveEncashmentDays !== undefined ? ov.leaveEncashmentDays : approvedEncashmentDays;
+
       const deductionInputs = buildDeductionInputs(ov, company);
       const effectiveEmp = ov.customBasic !== undefined ? { ...emp, basic: ov.customBasic, fixedSalary: ov.customBasic, salary: ov.customBasic } : emp;
 
@@ -1097,16 +1228,18 @@ export function PayrollPage() {
         daysWorked: effectiveDaysWorked,
         otHours: effectiveOtHours,
         incentive: effectiveIncentive,
-        shiftDays: daysPresent + daysHalf,
+        shiftDays: effectiveDaysWorked,
         loan: effectiveLoan,
         advance: effectiveAdvance,
         bonus: effectiveBonus,
+        leaveEncashmentDays: effectiveEncashmentDays,
         tds: deductionInputs.tds,
         fineAndDamages: deductionInputs.fineAndDamages,
         lwf: deductionInputs.lwf,
         otherDeductions: deductionInputs.otherDeductions,
         variablePay: effectiveVariablePay,
         otherEarnings: effectiveOtherEarnings,
+        unexcusedAbsentDays,
       });
 
       return {
@@ -1114,9 +1247,17 @@ export function PayrollPage() {
         rawEmp: emp,
         paidDays: effectiveDaysWorked,
         rawPresentDays,
+        restDayWorkDays,
         daysAbsent,
+        unexcusedAbsentDays,
+        awolEval,
+        informedLopDays,
         daysHalf,
         daysLeave,
+        totalLateDays,
+        totalLateMinutes,
+        permissionMinutesUsedForLate,
+        lateConvertedHalfDays,
         expectedWorkingDays,
         is100PctAttendance,
         attBonusEligible,
@@ -1125,6 +1266,9 @@ export function PayrollPage() {
         weekOffDays,
         weekOffEnabled,
         rosterWeekOffDays,
+        includeSundaySalary,
+        sundayDays,
+        effectiveSundayCredit,
         rawOtHours,
         otStatus,
         isOtApproved,
@@ -1132,6 +1276,8 @@ export function PayrollPage() {
         otHours: effectiveOtHours,
         dailyOtRecords,
         comp,
+        approvedEncashmentDays,
+        leaveEncashmentPay: comp.leaveEncashment || 0,
         monthAttCount: monthAtt.length,
         hasOverride: !!monthlyOverrides[overrideKey],
         overrideData: ov,
@@ -1139,8 +1285,12 @@ export function PayrollPage() {
     });
   }, [
     filteredEmployees,
+    awolSummary,
     attendance,
     roster,
+    leaves,
+    requests,
+    holidays,
     selectedMonth,
     company,
     monthlyOverrides,
@@ -1154,13 +1304,36 @@ export function PayrollPage() {
   const editingComp = useMemo(() => {
     if (!editingRecord) return null;
 
-    const effectiveCompany = buildEffectiveCompany(company, editingRecord);
+    const defaultSundays = getSundayDaysCount(selectedMonth, isCustomDateRange ? { start: customStartDate, end: customEndDate } : undefined);
+    const editingSundays = editingRecord.includeSundaySalary ? (editingRecord.sundayDays !== undefined ? editingRecord.sundayDays : defaultSundays) : 0;
+    const isEditingWorking = editingRecord.daysWorked > 0;
+    const editingEffectiveSundayCredit = (editingRecord.includeSundaySalary && isEditingWorking) ? editingSundays : 0;
+    const editingPaidDays = editingRecord.daysWorked + editingEffectiveSundayCredit;
+
+    const editingEmpShift = company.shifts?.find(
+      (s) => s.id === editingRecord.emp?.shiftId || s.id === (editingRecord as any)?.shiftId
+    );
+    const editingDefaultWorkingDays = isCustomDateRange
+      ? rangeWorkingDays
+      : (editingEmpShift?.workingDaysPerMonth ?? company.workingDaysPerMonth ?? 26);
+    const editingExpectedWorkingDays = editingRecord.includeSundaySalary ? totalRangeDays : editingDefaultWorkingDays;
+
+    const effectiveCompany = buildEffectiveCompany(
+      {
+        ...company,
+        workingDaysPerMonth: editingExpectedWorkingDays,
+        shifts: (company.shifts || []).map((s) => ({
+          ...s,
+          workingDaysPerMonth: editingExpectedWorkingDays,
+        })),
+      },
+      editingRecord
+    );
     const deductionInputs = buildDeductionInputs(editingRecord, company);
 
-    const editingExpectedWorkingDays = isCustomDateRange ? rangeWorkingDays : (company.workingDaysPerMonth || 26);
     const isEditing100Pct =
       editingExpectedWorkingDays > 0 &&
-      editingRecord.daysWorked >= editingExpectedWorkingDays;
+      editingPaidDays >= editingExpectedWorkingDays;
     const editingAttBonus = (editingRecord.attBonusEnabled && isEditing100Pct) ? editingRecord.attBonusAmount : 0;
 
     const totalBonus =
@@ -1176,10 +1349,10 @@ export function PayrollPage() {
         fixedSalary: editingRecord.customBasic,
         salary: editingRecord.customBasic,
       },
-      daysWorked: editingRecord.daysWorked,
+      daysWorked: editingPaidDays,
       otHours: editingRecord.otHours,
       incentive: editingRecord.incentive,
-      shiftDays: editingRecord.daysWorked,
+      shiftDays: editingPaidDays,
       loan: editingRecord.loan,
       advance: editingRecord.advance,
       bonus: totalBonus,
@@ -1189,9 +1362,11 @@ export function PayrollPage() {
       otherDeductions: deductionInputs.otherDeductions,
       variablePay: editingRecord.variablePay,
       otherEarnings: editingRecord.otherEarnings,
+      unexcusedAbsentDays: (editingRecord as any).unexcusedAbsentDays ?? 0,
     });
-  }, [editingRecord, company, isCustomDateRange, rangeWorkingDays]);
-  // Computed summaries for Tab 2 (Monthly Payroll Run)
+  }, [editingRecord, company, isCustomDateRange, rangeWorkingDays, totalRangeDays, selectedMonth, customStartDate, customEndDate]);
+
+  // Computed summaries for Tab 2 (Monthly Payroll Run)
   const runTotals = useMemo(() => {
     return monthlyRegister.reduce(
       (acc, item) => ({
@@ -1282,6 +1457,9 @@ export function PayrollPage() {
       otApprovedAt: new Date().toISOString(),
       otApprovedBy: currentUser?.name || "Admin",
     };
+    if (!ov.daysWorkedCustom) {
+      delete updatedOv.daysWorked;
+    }
 
     const nextOverrides = {
       ...monthlyOverrides,
@@ -1303,6 +1481,7 @@ export function PayrollPage() {
       otherDeductions: updatedOv.otherDeductions || 0,
       variablePay: updatedOv.variablePay || 0,
       otherEarnings: updatedOv.otherEarnings || 0,
+      unexcusedAbsentDays: (reg as any).unexcusedAbsentDays ?? 0,
     });
 
     addPayroll({
@@ -1358,6 +1537,9 @@ export function PayrollPage() {
       otApprovedAt: new Date().toISOString(),
       otApprovedBy: currentUser?.name || "Admin",
     };
+    if (!ov.daysWorkedCustom) {
+      delete updatedOv.daysWorked;
+    }
 
     const nextOverrides = {
       ...monthlyOverrides,
@@ -1785,7 +1967,7 @@ export function PayrollPage() {
       {/* Main Navigation Tabs */}
       <Tabs value={mainTab} onValueChange={(v: any) => setMainTab(v)} className="space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 border-b border-border pb-2.5">
-          <TabsList className="bg-muted/60 p-1 rounded-xl h-auto">
+          <TabsList className="bg-muted/60 p-1 rounded-xl h-auto border border-primary/30 shadow-xs shadow-primary/5">
             <TabsTrigger value="structure" className="rounded-lg gap-2 text-xs font-semibold py-1.5 px-3">
               <Coins className="h-3.5 w-3.5" />
               <span>Salary Structure & Live Payslip</span>
@@ -1798,19 +1980,6 @@ export function PayrollPage() {
                   {monthlyRegister.length}
                 </Badge>
               )}
-            </TabsTrigger>
-            <TabsTrigger value="ot-requests" className="rounded-lg gap-2 text-xs font-semibold py-1.5 px-3 relative">
-              <Clock className="h-3.5 w-3.5" />
-              <span>OT Requests</span>
-              {pendingOtCount > 0 ? (
-                <Badge className="bg-amber-500 hover:bg-amber-600 text-white text-[10px] px-1.5 py-0 h-4 font-mono shadow-xs">
-                  {pendingOtCount} pending
-                </Badge>
-              ) : otEligibleRecords.length > 0 ? (
-                <Badge variant="secondary" className="text-[10px] px-1.5 py-0 h-4 font-mono">
-                  {otEligibleRecords.length}
-                </Badge>
-              ) : null}
             </TabsTrigger>
             <TabsTrigger value="revision" className="rounded-lg gap-2 text-xs font-semibold py-1.5 px-3">
               <Sparkles className="h-3.5 w-3.5" />
@@ -2456,6 +2625,34 @@ export function PayrollPage() {
                     </td>
                   </tr>
 
+                  <tr className={`transition-colors ${company.includeSundaySalary ? "hover:bg-muted/20" : "opacity-60 bg-muted/10"}`}>
+                    <td className="px-5 py-3.5 pl-8 font-medium text-foreground">
+                      <div className="flex items-center gap-3">
+                        <Switch
+                          checked={company.includeSundaySalary === true}
+                          onCheckedChange={(checked) => setCompany({ includeSundaySalary: checked })}
+                        />
+                        <div>
+                          <div className="flex items-center gap-1.5">
+                            <span className="text-xs font-semibold">Include Sunday as Salary</span>
+                            <Badge variant="secondary" className="text-[9px] px-1 py-0 font-mono">Policy</Badge>
+                          </div>
+                          <div className="text-[10px] text-muted-foreground font-normal mt-0.5">
+                            Automatically calculate and credit Sundays into employee paid days and monthly salary calculation
+                          </div>
+                        </div>
+                      </div>
+                    </td>
+                    <td className="px-5 py-3.5">
+                      <span className="text-xs font-medium text-muted-foreground">
+                        {company.includeSundaySalary ? "Calculate Sundays in Salary" : "Exclude Sundays from Salary"}
+                      </span>
+                    </td>
+                    <td className="px-5 py-3.5 text-right font-semibold text-emerald-600">
+                      {company.includeSundaySalary ? "Included" : <span className="text-xs text-muted-foreground">Disabled</span>}
+                    </td>
+                  </tr>
+
                   {/* STATUTORY & DEDUCTIONS HEADER */}
                   <tr className="bg-muted/30 font-bold text-[11px] uppercase tracking-wider text-muted-foreground">
                     <td colSpan={3} className="px-5 py-2.5">
@@ -3039,6 +3236,177 @@ export function PayrollPage() {
               </table>
             </div>
           </div>
+
+          {/* Unauthorized Absence (AWOL) Control Card in Payroll Settings */}
+          <div className="rounded-2xl border border-rose-500/25 bg-card p-5 shadow-xs space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div className="flex items-start gap-3">
+                <div className="h-10 w-10 rounded-xl bg-rose-500/10 border border-rose-500/20 flex items-center justify-center shrink-0">
+                  <AlertTriangle className="h-5 w-5 text-rose-600 dark:text-rose-400" />
+                </div>
+                <div>
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <h3 className="text-sm font-bold text-foreground">
+                      Unauthorized Absence (AWOL) Control
+                    </h3>
+                    <Badge
+                      variant="outline"
+                      className={
+                        company.awolControlEnabled
+                          ? "bg-rose-500/10 text-rose-600 dark:text-rose-400 border-rose-500/25 text-[10px]"
+                          : "bg-muted text-muted-foreground border-border text-[10px]"
+                      }
+                    >
+                      {company.awolControlEnabled ? "Active" : "Disabled"}
+                    </Badge>
+                  </div>
+                  <p className="text-xs text-muted-foreground mt-0.5">
+                    Configure consecutive AWOL termination rules and daily penalty deductions (Status: &apos;A&apos;, excluding Paid Leave &apos;PL&apos; and Informed Leave &apos;IL&apos;).
+                  </p>
+                </div>
+              </div>
+              <div className="flex items-center gap-2.5 bg-muted/40 px-3 py-1.5 rounded-xl border border-border self-end sm:self-center">
+                <span className="text-xs font-semibold text-foreground">
+                  {company.awolControlEnabled ? "Enabled" : "Disabled"}
+                </span>
+                <Switch
+                  checked={Boolean(company.awolControlEnabled)}
+                  onCheckedChange={(checked) => {
+                    setCompany({
+                      awolControlEnabled: checked,
+                      awolDaysLimit: company.awolDaysLimit ?? 3,
+                      awolPenaltyAmountPerDay: company.awolPenaltyAmountPerDay ?? 500,
+                    });
+                    toast.success(
+                      checked
+                        ? "Unauthorized Absence (AWOL) Control enabled"
+                        : "Unauthorized Absence (AWOL) Control disabled"
+                    );
+                  }}
+                />
+              </div>
+            </div>
+
+            {company.awolControlEnabled && (
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 pt-3 border-t border-border/60 animate-in fade-in duration-200">
+                {/* A. Termination Settings */}
+                <div className="rounded-xl border border-border bg-muted/15 p-4 space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <div>
+                      <div className="text-xs font-bold text-foreground">A. Termination Settings</div>
+                      <div className="text-[11px] text-muted-foreground">
+                        Trigger AWOL warnings and auto-termination after consecutive unauthorized absent days.
+                      </div>
+                    </div>
+                    <Switch
+                      checked={Boolean(company.awolTerminationEnabled)}
+                      onCheckedChange={(checked) =>
+                        setCompany({
+                          awolTerminationEnabled: checked,
+                          awolDaysLimit: company.awolDaysLimit ?? 3,
+                        })
+                      }
+                    />
+                  </div>
+                  {company.awolTerminationEnabled && (
+                    <div className="space-y-3 pt-2 border-t border-border/50">
+                      <div className="space-y-1">
+                        <Label className="text-xs font-semibold">Consecutive AWOL Days Limit</Label>
+                        <div className="flex items-center gap-2">
+                          <Input
+                            type="number"
+                            min={1}
+                            value={company.awolDaysLimit ?? 3}
+                            onChange={(e) =>
+                              setCompany({ awolDaysLimit: Math.max(1, Number(e.target.value) || 1) })
+                            }
+                            className="h-8 w-24 text-xs font-bold"
+                          />
+                          <span className="text-[11px] text-muted-foreground">
+                            Days (Triggers on Day {(company.awolDaysLimit ?? 3) + 1})
+                          </span>
+                        </div>
+                        <p className="text-[10px] text-muted-foreground">
+                          If set to 3 days, crossing into the 4th consecutive day of unauthorized absence (Status: &apos;A&apos;) triggers termination alerts and AWOL warning badges.
+                        </p>
+                      </div>
+                      <div className="flex items-center justify-between gap-3 rounded-lg border border-rose-500/20 bg-rose-500/5 p-2.5">
+                        <div>
+                          <div className="text-xs font-bold text-rose-700 dark:text-rose-300">
+                            Auto-Terminate Employee
+                          </div>
+                          <div className="text-[10px] text-muted-foreground">
+                            Automatically update employee status to &apos;Terminated (AWOL)&apos; when they reach (Limit + 1) consecutive days of unauthorized absence.
+                          </div>
+                        </div>
+                        <Switch
+                          checked={Boolean(company.awolAutoTerminate)}
+                          onCheckedChange={(checked) => {
+                            if (checked) {
+                              if (
+                                window.confirm(
+                                  "Warning: Enabling Auto-Terminate Employee will automatically revoke employee portal access and mark them as 'Terminated (AWOL)' when they cross the consecutive AWOL days limit. Proceed?"
+                                )
+                              ) {
+                                setCompany({ awolAutoTerminate: true });
+                                toast.warning("Auto-Terminate Employee enabled");
+                              }
+                            } else {
+                              setCompany({ awolAutoTerminate: false });
+                            }
+                          }}
+                        />
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                {/* B. Penalty Deduction Settings */}
+                <div className="rounded-xl border border-border bg-muted/15 p-4 space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <div>
+                      <div className="text-xs font-bold text-foreground">B. Penalty Deduction Settings</div>
+                      <div className="text-[11px] text-muted-foreground">
+                        Deduct a flat daily penalty per uninformed absent day (&apos;A&apos;) in monthly payroll.
+                      </div>
+                    </div>
+                    <Switch
+                      checked={Boolean(company.awolPenaltyEnabled)}
+                      onCheckedChange={(checked) =>
+                        setCompany({
+                          awolPenaltyEnabled: checked,
+                          awolPenaltyAmountPerDay: company.awolPenaltyAmountPerDay ?? 500,
+                        })
+                      }
+                    />
+                  </div>
+                  {company.awolPenaltyEnabled && (
+                    <div className="space-y-2.5 pt-2 border-t border-border/50">
+                      <div className="space-y-1">
+                        <Label className="text-xs font-semibold">AWOL Penalty Amount (₹ per day)</Label>
+                        <div className="flex items-center gap-2">
+                          <span className="text-xs font-bold text-muted-foreground">₹</span>
+                          <Input
+                            type="number"
+                            min={0}
+                            value={company.awolPenaltyAmountPerDay ?? 500}
+                            onChange={(e) =>
+                              setCompany({ awolPenaltyAmountPerDay: Math.max(0, Number(e.target.value) || 0) })
+                            }
+                            className="h-8 w-28 text-xs font-bold"
+                          />
+                          <span className="text-[11px] text-muted-foreground">per uninformed absent day</span>
+                        </div>
+                        <p className="text-[10px] text-muted-foreground">
+                          Additional flat penalty deducted from Net Salary per unauthorized absent day (on top of standard Loss of Pay proration).
+                        </p>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
         </TabsContent>
 
         {/* ========================================================================= */}
@@ -3259,7 +3627,7 @@ export function PayrollPage() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-border/60">
-                  {monthlyRegister.map(({ emp, rawEmp, paidDays, rawPresentDays, weekOffDays, weekOffEnabled, rosterWeekOffDays, rawOtHours, otStatus, isOtApproved, otApprovedHours, otHours, dailyOtRecords, comp, hasOverride, overrideData }) => (
+                  {monthlyRegister.map(({ emp, rawEmp, paidDays, rawPresentDays, restDayWorkDays, daysLeave, unexcusedAbsentDays, awolEval, totalLateDays, totalLateMinutes, permissionMinutesUsedForLate, lateConvertedHalfDays, weekOffDays, weekOffEnabled, rosterWeekOffDays, includeSundaySalary, sundayDays, effectiveSundayCredit, expectedWorkingDays, rawOtHours, otStatus, isOtApproved, otApprovedHours, otHours, dailyOtRecords, comp, hasOverride, overrideData }) => (
                     <tr key={emp.id} className="hover:bg-muted/20 transition-colors">
                       {/* Employee */}
                       <td className="px-4 py-3">
@@ -3268,9 +3636,10 @@ export function PayrollPage() {
                             {emp.name.slice(0, 2).toUpperCase()}
                           </div>
                           <div>
-                            <div className="flex items-center gap-1.5">
+                            <div className="flex items-center gap-1.5 flex-wrap">
                               <span className="font-semibold text-foreground text-xs">{emp.name}</span>
                               <EmploymentTypeBadge type={emp.employmentType} />
+                              <EmployeeAwolBadge employee={emp} evaluation={awolEval} />
                               {hasOverride && (
                                 <Badge variant="outline" className="bg-amber-500/10 text-amber-600 border-amber-500/30 text-[9px] px-1 py-0">
                                   Custom
@@ -3291,9 +3660,31 @@ export function PayrollPage() {
                       {/* Present Days / WO / OT */}
                       <td className="px-4 py-3">
                         <div className="flex items-center gap-1.5 flex-wrap">
-                          <Badge variant="outline" className="bg-primary/10 text-primary border-primary/20 font-semibold text-[11px] px-1.5 py-0.5 whitespace-nowrap">
-                            {paidDays}/{isCustomDateRange ? rangeWorkingDays : (company.workingDaysPerMonth || 26)} Present
+                          <Badge
+                            variant="outline"
+                            title={`Late Days: ${totalLateDays || 0} (${totalLateMinutes || 0}m) | Short Permission Used: ${permissionMinutesUsedForLate || 0}m | Late Converted Half-Days: ${lateConvertedHalfDays || 0}`}
+                            className="bg-primary/10 text-primary border-primary/20 font-semibold text-[11px] px-1.5 py-0.5 whitespace-nowrap cursor-help"
+                          >
+                            {paidDays}/{expectedWorkingDays} {includeSundaySalary ? "Paid" : "Present"}
                           </Badge>
+                          {(totalLateDays > 0 || lateConvertedHalfDays > 0 || permissionMinutesUsedForLate > 0) && (
+                            <div
+                              className="group relative inline-flex items-center gap-1 rounded-md bg-orange-50 dark:bg-orange-950/40 text-orange-700 dark:text-orange-300 border border-orange-200 dark:border-orange-800 px-1.5 py-0.5 text-[10px] font-semibold cursor-help"
+                              title={`Late Days: ${totalLateDays} (${totalLateMinutes}m) | Permission Used: ${permissionMinutesUsedForLate}m | Converted HD: ${lateConvertedHalfDays}`}
+                            >
+                              <Clock className="h-2.5 w-2.5 shrink-0" />
+                              <span>
+                                {lateConvertedHalfDays > 0
+                                  ? `${lateConvertedHalfDays} HD (Late)`
+                                  : permissionMinutesUsedForLate > 0
+                                  ? `Perm -${permissionMinutesUsedForLate}m`
+                                  : `Late ${totalLateDays}d (${totalLateMinutes}m)`}
+                              </span>
+                              <div className="pointer-events-none absolute bottom-full left-0 mb-1.5 hidden group-hover:block z-50 w-max max-w-xs rounded-lg bg-slate-900 text-white px-2.5 py-1.5 text-[10px] font-semibold shadow-lg border border-orange-500/40">
+                                Late Days: {totalLateDays} ({totalLateMinutes}m) | Short Permission Used: {permissionMinutesUsedForLate}m | Late Converted Half-Days: {lateConvertedHalfDays}
+                              </div>
+                            </div>
+                          )}
                           {emp.otEnabled === false ? (
                             <Badge variant="outline" className="bg-muted/50 text-muted-foreground border-border text-[10px] px-1.5 py-0 whitespace-nowrap">
                               OT Disabled
@@ -3304,21 +3695,26 @@ export function PayrollPage() {
                               +{otHours}h OT
                             </Badge>
                           ) : rawOtHours > 0 && otStatus === "pending" ? (
-                            <button
-                              type="button"
-                              onClick={() => setMainTab("ot-requests")}
+                            <a
+                              href="/admin/attendance?tab=ot-approvals"
                               className="inline-flex items-center gap-1 bg-amber-500/15 text-amber-700 dark:text-amber-400 border border-amber-500/30 text-[10px] px-1.5 py-0.5 rounded-md hover:bg-amber-500/25 transition-colors cursor-pointer"
-                              title="Overtime pending approval. Click to open OT Requests tab."
+                              title="Overtime pending approval. Click to open OT Approvals in Attendance."
                             >
                               <Clock className="h-2.5 w-2.5 animate-pulse" />
                               <span>{rawOtHours}h Pending OT</span>
-                            </button>
+                            </a>
                           ) : rawOtHours > 0 && otStatus === "rejected" ? (
                             <Badge variant="outline" className="bg-rose-500/10 text-rose-600 border-rose-500/20 text-[10px] px-1.5 py-0 whitespace-nowrap line-through">
                               {rawOtHours}h OT Rejected
                             </Badge>
                           ) : null}
                         </div>
+                        {includeSundaySalary && effectiveSundayCredit > 0 && (
+                          <div className="text-[10px] text-emerald-600 dark:text-emerald-400 font-medium mt-0.5 flex items-center gap-1">
+                            <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 inline-block" />
+                            <span>+{effectiveSundayCredit} Sundays Paid</span>
+                          </div>
+                        )}
                         {isCustomDateRange ? (
                           <div className="text-[10px] text-primary font-medium mt-0.5">
                             {customStartDate.slice(5)} to {customEndDate.slice(5)}{weekOffEnabled ? ` · WO: ${weekOffDays}d` : ""}
@@ -3342,7 +3738,19 @@ export function PayrollPage() {
                         <div className="font-semibold text-rose-600 text-xs">-{inr(comp.totalDeductions)}</div>
                         <div className="text-[10px] text-muted-foreground">
                           PF: {inr(comp.deductions.employeePF)} | PT: {inr(comp.deductions.professionalTax)}
+                          {comp.deductions.fineAndDamages > 0 && ` | Fines: ${inr(comp.deductions.fineAndDamages)}`}
                         </div>
+                        {(comp as any).awolPenaltyTotal > 0 && (
+                          <div
+                            className="group relative mt-1 inline-flex items-center gap-1 rounded-md bg-rose-500/10 border border-rose-500/25 px-1.5 py-0.5 text-[10px] font-semibold text-rose-600 dark:text-rose-400 cursor-help"
+                            title={`AWOL Penalty: ${(comp as any).unexcusedAbsentDays} Uninformed Absent Days × ₹${((comp as any).awolPenaltyAmountPerDay ?? company.awolPenaltyAmountPerDay ?? 500).toLocaleString("en-IN")}/day = ₹${Math.round((comp as any).awolPenaltyTotal).toLocaleString("en-IN")}`}
+                          >
+                            <span>⚠️ AWOL Penalty: {inr((comp as any).awolPenaltyTotal)}</span>
+                            <div className="pointer-events-none absolute bottom-full left-0 mb-1.5 hidden group-hover:block z-50 w-max max-w-xs rounded-lg bg-slate-900 text-white px-2.5 py-1.5 text-[10px] font-semibold shadow-lg border border-rose-500/40">
+                              AWOL Penalty: {(comp as any).unexcusedAbsentDays} Uninformed Absent Days × ₹{((comp as any).awolPenaltyAmountPerDay ?? company.awolPenaltyAmountPerDay ?? 500).toLocaleString("en-IN")}/day = ₹{Math.round((comp as any).awolPenaltyTotal).toLocaleString("en-IN")}
+                            </div>
+                          </div>
+                        )}
                       </td>
 
                       {/* Net In Hand */}
@@ -3365,7 +3773,7 @@ export function PayrollPage() {
                           <Button
                             size="sm"
                             variant="ghost"
-                            onClick={() => setPreviewTarget({ emp, paidDays, rawPresentDays, weekOffDays, weekOffEnabled, otHours, comp })}
+                            onClick={() => setPreviewTarget({ emp, paidDays, rawPresentDays, weekOffDays, weekOffEnabled, includeSundaySalary, sundayDays, otHours, comp, restDayWorkDays, leaveDays: daysLeave, holidayDays: (holidays || []).filter((h: any) => h.date?.startsWith(selectedMonth))?.length || 0 })}
                             className="h-7.5 px-2 text-xs rounded-lg gap-1 text-primary hover:bg-primary/10 font-medium"
                           >
                             <Eye className="h-3.5 w-3.5" />
@@ -3390,12 +3798,15 @@ export function PayrollPage() {
                               setEditingRecord({
                                 emp: rawEmp,
                                 customBasic: overrideData.customBasic !== undefined ? overrideData.customBasic : (emp.fixedSalary ?? emp.basic ?? emp.salary ?? 0),
-                                daysWorked: overrideData.daysWorked !== undefined ? overrideData.daysWorked : rawPresentDays,
+                                daysWorked: (overrideData.daysWorkedCustom && overrideData.daysWorked !== undefined) ? overrideData.daysWorked : rawPresentDays,
+                                daysWorkedCustom: overrideData.daysWorkedCustom || false,
                                 otHours: overrideData.otApprovedHours !== undefined ? overrideData.otApprovedHours : (overrideData.otHours !== undefined ? overrideData.otHours : (isOtApproved ? otHours : rawOtHours)),
                                 otApprovedHours: overrideData.otApprovedHours !== undefined ? overrideData.otApprovedHours : (overrideData.otHours !== undefined ? overrideData.otHours : (isOtApproved ? otHours : rawOtHours)),
                                 otStatus: overrideData.otStatus || (otHours > 0 ? "approved" : (rawOtHours > 0 ? "pending" : "pending")),
                                 weekOffEnabled: overrideData.weekOffEnabled !== undefined ? overrideData.weekOffEnabled : (company.includeWeekOff !== false),
                                 weekOffDays: overrideData.weekOffDays !== undefined ? overrideData.weekOffDays : rosterWeekOffDays,
+                                includeSundaySalary: overrideData.includeSundaySalary !== undefined ? overrideData.includeSundaySalary : includeSundaySalary,
+                                sundayDays: overrideData.sundayDays !== undefined ? overrideData.sundayDays : sundayDays,
                                 // Component percentages & toggles:
                                 basicPct: overrideData.basicPct !== undefined ? overrideData.basicPct : (company.basicPct ?? 20),
                                 daEnabled: overrideData.daEnabled !== undefined ? overrideData.daEnabled : (company.daEnabled !== false),
@@ -3452,7 +3863,8 @@ export function PayrollPage() {
                                 advance: overrideData.advance !== undefined ? overrideData.advance : 0,
                                 otherDeductions: overrideData.otherDeductions !== undefined ? overrideData.otherDeductions : 0,
                                 notes: overrideData.notes || "",
-                              });
+                                unexcusedAbsentDays,
+                              } as any);
                             }}
                             disabled={isPeriodLocked}
                             title={isPeriodLocked ? "Payroll is locked for this period. Unlock to edit." : "Edit employee payroll"}
@@ -3468,7 +3880,7 @@ export function PayrollPage() {
                             variant="ghost"
                             onClick={async () => {
                               try {
-                                await generateSalarySlipPDF(company, emp, effectivePeriodLabel, comp, paidDays, weekOffEnabled ? weekOffDays : 0, docAssets);
+                                await generateSalarySlipPDF(company, emp, effectivePeriodLabel, comp, paidDays, weekOffEnabled ? weekOffDays : 0, docAssets, restDayWorkDays);
                                 toast.success(`Payslip downloaded for ${emp.name}`);
                               } catch (err) {
                                 console.error("[Payroll] PDF generation failed:", err);
@@ -3619,551 +4031,115 @@ export function PayrollPage() {
             </Card>
           </div>
         </TabsContent>
+      </Tabs>
 
-        {/* ========================================================================= */}
-        {/* TAB 3: OT REQUESTS & APPROVALS DASHBOARD                                 */}
-        {/* ========================================================================= */}
-        <TabsContent value="ot-requests" className="space-y-5 m-0">
-          {/* Header Card with Information & Bulk Actions */}
-          <div className="p-5 rounded-3xl bg-card border border-border/80 shadow-xs flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
-            <div className="space-y-1">
+      {/* OT Multiplier Settings Dialog */}
+      <Dialog open={isOtSettingsOpen} onOpenChange={setIsOtSettingsOpen}>
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <Clock className="h-5 w-5 text-amber-500" />
+              <span>Overtime (OT) Multiplier Settings</span>
+            </DialogTitle>
+            <DialogDescription className="text-xs">
+              Configure company-wide overtime rate multiplier applied when calculating approved overtime pay.
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="space-y-4 py-2 text-xs">
+            <div className="space-y-2">
+              <Label className="text-xs font-semibold text-foreground flex items-center justify-between">
+                <span>OT Hourly Pay Multiplier</span>
+                <span className="text-[11px] text-muted-foreground font-normal">Default: 2.0×</span>
+              </Label>
               <div className="flex items-center gap-2">
-                <div className="h-8 w-8 rounded-xl bg-amber-500/10 text-amber-600 flex items-center justify-center font-bold">
-                  <Clock className="h-4 w-4" />
-                </div>
-                <h2 className="text-lg font-bold font-display tracking-tight text-foreground">
-                  Overtime (OT) Approvals &amp; Requests
-                </h2>
-                <Badge variant="outline" className="bg-primary/5 text-primary border-primary/20 text-xs px-2 py-0.5">
-                  Period: {effectivePeriodLabel}
-                </Badge>
-              </div>
-              <p className="text-xs text-muted-foreground">
-                Review overtime hours logged from attendance punches. Overtime pay is strictly held in pending status until approved by admin.
-                Company OT Multiplier: <strong className="text-foreground">{company.otMultiplier || 2}×</strong> · Standard Shift: <strong className="text-foreground">{company.workingHoursPerDay || 9} hrs/day</strong>.
-              </p>
-            </div>
-
-            <div className="flex items-center gap-2 flex-wrap">
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={handleBulkRejectPendingOt}
-                disabled={pendingOtCount === 0}
-                className="h-8 text-xs rounded-xl gap-1.5 text-destructive hover:bg-destructive/10 border-destructive/30"
-              >
-                <XCircle className="h-3.5 w-3.5" />
-                <span>Reject All Pending</span>
-              </Button>
-              <Button
-                size="sm"
-                onClick={handleBulkApprovePendingOt}
-                disabled={pendingOtCount === 0}
-                className="h-8 text-xs rounded-xl gap-1.5 bg-emerald-600 hover:bg-emerald-700 text-white font-semibold shadow-xs"
-              >
-                <CheckCheck className="h-3.5 w-3.5" />
-                <span>Approve All Pending ({pendingOtCount})</span>
-              </Button>
-            </div>
-          </div>
-
-          {/* 4 Summary KPI Cards */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
-            {/* Card 1: Pending Requests */}
-            <div className="p-4 rounded-2xl bg-card border border-border/80 shadow-xs flex flex-col justify-between space-y-2">
-              <div className="flex items-center justify-between text-xs text-muted-foreground font-semibold uppercase tracking-wider">
-                <span>Pending Approvals</span>
-                <Clock className="h-3.5 w-3.5 text-amber-500" />
-              </div>
-              <div className="text-2xl font-bold font-display text-amber-600 tracking-tight">
-                {pendingOtCount} {pendingOtCount === 1 ? "Employee" : "Employees"}
-              </div>
-              <span className="text-[11px] text-muted-foreground">
-                {pendingOtHours.toFixed(1)} hrs awaiting admin review
-              </span>
-            </div>
-
-            {/* Card 2: Total Claimed OT */}
-            <div className="p-4 rounded-2xl bg-card border border-border/80 shadow-xs flex flex-col justify-between space-y-2">
-              <div className="flex items-center justify-between text-xs text-muted-foreground font-semibold uppercase tracking-wider">
-                <span>Total Logged OT</span>
-                <TrendingUp className="h-3.5 w-3.5 text-sky-500" />
-              </div>
-              <div className="text-2xl font-bold font-display text-foreground tracking-tight">
-                {totalClaimedOtHours.toFixed(1)} hrs
-              </div>
-              <span className="text-[11px] text-muted-foreground">
-                Accumulated from daily punch records
-              </span>
-            </div>
-
-            {/* Card 3: Approved OT Hours */}
-            <div className="p-4 rounded-2xl bg-card border border-border/80 shadow-xs flex flex-col justify-between space-y-2">
-              <div className="flex items-center justify-between text-xs text-muted-foreground font-semibold uppercase tracking-wider">
-                <span>Approved OT Hours</span>
-                <CheckCircle2 className="h-3.5 w-3.5 text-emerald-500" />
-              </div>
-              <div className="text-2xl font-bold font-display text-emerald-600 tracking-tight">
-                {totalApprovedOtHours.toFixed(1)} hrs
-              </div>
-              <span className="text-[11px] text-muted-foreground">
-                Active &amp; credited in monthly payslips
-              </span>
-            </div>
-
-            {/* Card 4: Estimated OT Liability */}
-            <div className="p-4 rounded-2xl bg-card border border-border/80 shadow-xs flex flex-col justify-between space-y-2">
-              <div className="flex items-center justify-between text-xs text-muted-foreground font-semibold uppercase tracking-wider">
-                <span>Total OT Payout</span>
-                <DollarSign className="h-3.5 w-3.5 text-primary" />
-              </div>
-              <div className="text-2xl font-bold font-display text-foreground tracking-tight">
-                {inr(totalOtLiability)}
-              </div>
-              <span className="text-[11px] text-muted-foreground">
-                Calculated at {company.otMultiplier || 2}× hourly base
-              </span>
-            </div>
-          </div>
-
-          {/* Filter Bar */}
-          <div className="p-3 rounded-2xl bg-card border border-border/80 shadow-xs flex flex-col sm:flex-row items-center justify-between gap-3">
-            <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto flex-1">
-              <div className="relative w-full sm:max-w-xs">
-                <Search className="absolute left-3 top-2.5 h-3.5 w-3.5 text-muted-foreground" />
                 <Input
-                  placeholder="Search employee or code..."
-                  value={otSearch}
-                  onChange={(e) => setOtSearch(e.target.value)}
-                  className="pl-8 h-8 text-xs rounded-xl bg-muted/20"
+                  type="number"
+                  min={0.5}
+                  max={10}
+                  step={0.1}
+                  value={company.otMultiplier ?? 2}
+                  onChange={(e) => {
+                    const val = Math.max(0.1, Number(e.target.value) || 2);
+                    setCompany({ otMultiplier: val });
+                  }}
+                  className="font-semibold text-sm w-32"
                 />
+                <span className="text-xs font-bold text-foreground">× Hourly Rate</span>
               </div>
+            </div>
 
-              <Select value={otFilterDept} onValueChange={setOtFilterDept}>
-                <SelectTrigger className="h-8 text-xs rounded-xl w-36">
-                  <SelectValue placeholder="Department" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="all">All Depts</SelectItem>
-                  {departments.map((d) => (
-                    <SelectItem key={d} value={d}>{d}</SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-
-              {/* Date Selection Option */}
-              <div className="flex items-center gap-1.5 bg-background border border-border/80 rounded-xl px-2.5 h-8 shadow-xs">
-                <Calendar className="h-3.5 w-3.5 text-primary shrink-0" />
-                <span className="text-[11px] font-semibold text-muted-foreground whitespace-nowrap">Date:</span>
-                <input
-                  type="date"
-                  value={otFilterDate}
-                  onChange={(e) => setOtFilterDate(e.target.value)}
-                  className="bg-transparent text-xs text-foreground focus:outline-none cursor-pointer"
-                  title="Filter OT requests by specific date"
-                />
-                {otFilterDate && (
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    onClick={() => setOtFilterDate("")}
-                    className="h-5 w-5 p-0 hover:bg-muted text-muted-foreground hover:text-foreground rounded-full"
-                    title="Clear date filter"
+            {/* Quick Presets */}
+            <div className="space-y-1.5">
+              <Label className="text-[11px] text-muted-foreground font-medium">Quick Multiplier Presets</Label>
+              <div className="grid grid-cols-4 gap-2">
+                {[
+                  { label: "1.0× (1×)", val: 1 },
+                  { label: "1.5× (1.5×)", val: 1.5 },
+                  { label: "2.0× (2×)", val: 2 },
+                  { label: "2.5× (2.5×)", val: 2.5 },
+                ].map((preset) => (
+                  <button
+                    key={preset.val}
+                    type="button"
+                    onClick={() => setCompany({ otMultiplier: preset.val })}
+                    className={`py-1.5 px-2 rounded-lg border text-xs font-semibold transition-all ${
+                      (company.otMultiplier ?? 2) === preset.val
+                        ? "bg-amber-500/15 text-amber-700 dark:text-amber-400 border-amber-500/40"
+                        : "bg-muted/40 text-muted-foreground border-border hover:bg-muted"
+                    }`}
                   >
-                    <X className="h-3 w-3" />
-                  </Button>
-                )}
+                    {preset.label}
+                  </button>
+                ))}
               </div>
             </div>
 
-            <div className="flex items-center gap-1.5 w-full sm:w-auto overflow-x-auto">
-              <span className="text-[11px] font-semibold text-muted-foreground mr-1">Status:</span>
-              {(["all", "pending", "approved", "rejected"] as const).map((st) => (
-                <Button
-                  key={st}
-                  variant={otFilterStatus === st ? "secondary" : "ghost"}
-                  size="sm"
-                  onClick={() => setOtFilterStatus(st)}
-                  className={`h-7 px-2.5 text-xs rounded-lg font-medium capitalize ${
-                    otFilterStatus === st ? "font-bold shadow-xs" : ""
-                  }`}
-                >
-                  {st === "all" ? "All" : st === "rejected" ? "Declined" : st}
-                </Button>
-              ))}
-            </div>
-          </div>
-
-          {/* Multi-Select Floating / Inline Action Bar */}
-          {selectedOtEmpIds.length > 0 && (
-            <div className="flex flex-wrap items-center justify-between gap-3 p-3.5 bg-card border-2 border-primary/40 rounded-2xl shadow-md animate-in fade-in slide-in-from-top-2 duration-150">
-              <div className="flex items-center gap-2.5">
-                <div className="h-6 w-6 rounded-full bg-primary text-primary-foreground text-xs font-bold flex items-center justify-center shadow-xs">
-                  {selectedOtEmpIds.length}
+            <div className="rounded-xl border border-border bg-muted/20 p-3.5 space-y-2">
+              <div className="font-semibold text-foreground flex items-center gap-1.5">
+                <Sparkles className="h-3.5 w-3.5 text-primary" />
+                <span>How OT Pay is Calculated</span>
+              </div>
+              <div className="space-y-1 text-muted-foreground text-[11px] leading-relaxed">
+                <div>
+                  1. <strong className="text-foreground">Base Hourly Rate</strong> = Monthly Gross ÷ ({(company.workingDaysPerMonth ?? 26)} Days × {(company.workingHoursPerDay ?? 9)} Hours)
                 </div>
                 <div>
-                  <span className="text-xs font-bold text-foreground">
-                    {selectedOtEmpIds.length} employee{selectedOtEmpIds.length > 1 ? "s" : ""} selected
-                  </span>
-                  <span className="text-[11px] text-muted-foreground ml-2 hidden sm:inline">
-                    Choose an action to apply across all selected requests
-                  </span>
+                  2. <strong className="text-foreground">OT Rate / Hour</strong> = Base Hourly Rate × <strong className="text-foreground">{company.otMultiplier ?? 2}×</strong>
+                </div>
+                <div>
+                  3. <strong className="text-foreground">Overtime Payout</strong> = Approved OT Hours × OT Rate / Hour
                 </div>
               </div>
-              <div className="flex items-center gap-2">
-                <Button
-                  size="sm"
-                  onClick={handleApproveSelectedOt}
-                  className="h-8 px-3 text-xs rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-semibold gap-1.5 shadow-xs"
-                >
-                  <Check className="h-3.5 w-3.5" />
-                  <span>Approve Selected ({selectedOtEmpIds.length})</span>
-                </Button>
-                <Button
-                  size="sm"
-                  onClick={handleDeclineSelectedOt}
-                  variant="outline"
-                  className="h-8 px-3 text-xs rounded-xl border-rose-300 text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/30 font-semibold gap-1.5"
-                >
-                  <X className="h-3.5 w-3.5" />
-                  <span>Decline Selected ({selectedOtEmpIds.length})</span>
-                </Button>
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  onClick={() => setSelectedOtEmpIds([])}
-                  className="h-8 px-2.5 text-xs text-muted-foreground hover:text-foreground rounded-xl"
-                >
-                  Clear Selection
-                </Button>
-              </div>
-            </div>
-          )}
-
-          {/* Table of OT Requests */}
-          <div className="rounded-2xl border border-border/80 bg-card overflow-hidden shadow-xs">
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs border-collapse">
-                <thead className="bg-[#f8fafc] dark:bg-muted/40 text-[#64748b] dark:text-muted-foreground font-semibold text-xs border-b border-border/80">
-                  <tr>
-                    <th className="w-12 px-4 py-3.5 text-center">
-                      <Checkbox
-                        checked={
-                          filteredOtRecords.length > 0 &&
-                          filteredOtRecords.every((r) => selectedOtEmpIds.includes(r.emp.id))
-                            ? true
-                            : filteredOtRecords.some((r) => selectedOtEmpIds.includes(r.emp.id))
-                            ? "indeterminate"
-                            : false
-                        }
-                        onCheckedChange={(checked) => {
-                          if (checked) {
-                            setSelectedOtEmpIds(
-                              Array.from(new Set([...selectedOtEmpIds, ...filteredOtRecords.map((r) => r.emp.id)]))
-                            );
-                          } else {
-                            const visibleIds = new Set(filteredOtRecords.map((r) => r.emp.id));
-                            setSelectedOtEmpIds(selectedOtEmpIds.filter((id) => !visibleIds.has(id)));
-                          }
-                        }}
-                        aria-label="Select all"
-                        className="rounded-md"
-                      />
-                    </th>
-                    <th className="px-4 py-3.5">Employee</th>
-                    <th className="px-4 py-3.5">Base &amp; Hourly Rate</th>
-                    <th className="px-4 py-3.5">Logged OT (Punches)</th>
-                    <th className="px-4 py-3.5">Approved OT</th>
-                    <th className="px-4 py-3.5">Estimated OT Pay</th>
-                    <th className="px-4 py-3.5">Status</th>
-                    <th className="w-20 px-4 py-3.5 text-right">Action</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-border/50">
-                  {filteredOtRecords.length === 0 ? (
-                    <tr>
-                      <td colSpan={8} className="text-center py-16 text-muted-foreground">
-                        <div className="flex flex-col items-center justify-center gap-2">
-                          <Clock className="h-9 w-9 text-muted-foreground/40 stroke-1" />
-                          <p className="font-semibold text-sm">No overtime records found</p>
-                          <p className="text-xs text-muted-foreground max-w-sm">
-                            {otFilterDate
-                              ? `No overtime logged on ${formatOtDate(otFilterDate)}. Try clearing the date filter.`
-                              : `No employees have accumulated overtime hours for ${effectivePeriodLabel}.`}
-                          </p>
-                          {otFilterDate && (
-                            <Button
-                              variant="outline"
-                              size="sm"
-                              onClick={() => setOtFilterDate("")}
-                              className="mt-2 text-xs rounded-xl"
-                            >
-                              Clear Date Filter
-                            </Button>
-                          )}
-                        </div>
-                      </td>
-                    </tr>
-                  ) : (
-                    filteredOtRecords.map((reg) => {
-                      const fixedGross = reg.emp.fixedSalary ?? reg.emp.basic ?? reg.emp.salary ?? 0;
-                      const wd = company.workingDaysPerMonth || 26;
-                      const stdH = company.workingHoursPerDay || 9;
-                      const hourlyRate = fixedGross / (wd * stdH);
-                      const otMult = company.otMultiplier || 2;
-                      const approvedHrs = reg.overrideData?.otApprovedHours !== undefined
-                        ? reg.overrideData.otApprovedHours
-                        : (reg.overrideData?.otHours !== undefined ? reg.overrideData.otHours : reg.rawOtHours);
-                      const potentialPay = Math.round(hourlyRate * approvedHrs * otMult);
-
-                      // Date specific OT lookup if date filter is active
-                      const dateSpecificRecord = otFilterDate ? reg.dailyOtRecords?.find((d) => d.date === otFilterDate) : null;
-                      const displayLoggedHours = otFilterDate
-                        ? (dateSpecificRecord?.otHours || 0)
-                        : reg.rawOtHours;
-
-                      const isSelected = selectedOtEmpIds.includes(reg.emp.id);
-
-                      return (
-                        <tr
-                          key={reg.emp.id}
-                          className={`hover:bg-muted/30 transition-colors ${
-                            isSelected ? "bg-primary/5" : ""
-                          }`}
-                        >
-                          {/* Checkbox */}
-                          <td className="w-12 px-4 py-3.5 text-center">
-                            <Checkbox
-                              checked={isSelected}
-                              onCheckedChange={(checked) => {
-                                if (checked) {
-                                  setSelectedOtEmpIds((prev) => [...prev, reg.emp.id]);
-                                } else {
-                                  setSelectedOtEmpIds((prev) => prev.filter((id) => id !== reg.emp.id));
-                                }
-                              }}
-                              aria-label={`Select ${reg.emp.name}`}
-                              className="rounded-md"
-                            />
-                          </td>
-
-                          {/* Employee */}
-                          <td className="px-4 py-3.5">
-                            <div className="flex items-center gap-3">
-                              {reg.emp.photoDataUrl ? (
-                                <img
-                                  src={reg.emp.photoDataUrl}
-                                  alt={reg.emp.name}
-                                  className="h-10 w-10 rounded-full object-cover shrink-0 ring-1 ring-border/50"
-                                />
-                              ) : (
-                                <div className="h-10 w-10 rounded-full bg-gradient-to-br from-primary/15 to-primary/30 text-primary flex items-center justify-center font-bold text-xs shrink-0 ring-1 ring-border/50">
-                                  {reg.emp.name?.slice(0, 2).toUpperCase()}
-                                </div>
-                              )}
-                              <div className="min-w-0">
-                                <div className="font-semibold text-sm text-foreground flex items-center gap-1.5">
-                                  <span>{reg.emp.name}</span>
-                                  <EmploymentTypeBadge type={reg.emp.employmentType} />
-                                </div>
-                                <div className="text-xs text-muted-foreground truncate">
-                                  {reg.emp.empCode} · {reg.emp.department || "General"}
-                                </div>
-                              </div>
-                            </div>
-                          </td>
-
-                          {/* Base & Hourly Rate */}
-                          <td className="px-4 py-3.5">
-                            <div className="font-semibold text-foreground text-xs">{inr(fixedGross)}/mo</div>
-                            <div className="text-[11px] text-muted-foreground">
-                              ₹{hourlyRate.toFixed(1)}/hr ({otMult}× mult)
-                            </div>
-                          </td>
-
-                          {/* Logged OT (Punches) */}
-                          <td className="px-4 py-3.5">
-                            <div className="flex items-center gap-2">
-                              <span className="font-bold text-sky-600 dark:text-sky-400 text-sm">
-                                {displayLoggedHours} hrs
-                              </span>
-                              {reg.dailyOtRecords && reg.dailyOtRecords.length > 0 && (
-                                <Button
-                                  variant="outline"
-                                  size="sm"
-                                  onClick={() => setOtCalendarTarget({
-                                    emp: reg.emp,
-                                    selectedMonth,
-                                  })}
-                                  className="h-6 text-[10px] px-2 rounded-lg gap-1 border-border/80 hover:border-primary/50 text-foreground"
-                                  title="View Overtime Calendar Breakdown"
-                                >
-                                  <Calendar className="h-2.5 w-2.5 text-primary" />
-                                  <span>{reg.dailyOtRecords.length} {reg.dailyOtRecords.length === 1 ? "day" : "days"}</span>
-                                </Button>
-                              )}
-                            </div>
-                          </td>
-
-                          {/* Approved OT Hours (Editable Input) */}
-                          <td className="px-4 py-3.5">
-                            <div className="flex items-center gap-1.5 max-w-[120px]">
-                              <Input
-                                type="number"
-                                step="0.5"
-                                min="0"
-                                value={approvedHrs}
-                                onChange={(e) => {
-                                  const val = Math.max(0, Number(e.target.value) || 0);
-                                  const overrideKey = `${effectivePeriodKey}_${reg.emp.id}`;
-                                  const ov = monthlyOverrides[overrideKey] || monthlyOverrides[`${selectedMonth}_${reg.emp.id}`] || {};
-                                  setMonthlyOverrides({
-                                    ...monthlyOverrides,
-                                    [overrideKey]: {
-                                      ...ov,
-                                      otApprovedHours: val,
-                                    },
-                                  });
-                                }}
-                                className="h-7 text-xs font-bold text-foreground w-16 px-1.5"
-                              />
-                              <span className="text-[10px] text-muted-foreground font-medium">hrs</span>
-                            </div>
-                          </td>
-
-                          {/* Estimated OT Pay */}
-                          <td className="px-4 py-3.5">
-                            <div className="font-bold text-foreground text-xs">
-                              {reg.otStatus === "approved" ? inr(reg.comp.earnings.overtime || potentialPay) : inr(potentialPay)}
-                            </div>
-                            <div className="text-[10px]">
-                              {reg.otStatus === "approved" ? (
-                                <span className="text-emerald-600 font-medium">Added to payslip</span>
-                              ) : (
-                                <span className="text-amber-600">Pending approval</span>
-                              )}
-                            </div>
-                          </td>
-
-                          {/* Status Badge */}
-                          <td className="px-4 py-3.5 whitespace-nowrap">
-                            {reg.otStatus === "approved" ? (
-                              <span className="inline-flex items-center px-3 py-1 rounded-full text-xs font-semibold bg-[#ecfdf5] text-[#059669] dark:bg-emerald-950/40 dark:text-emerald-300">
-                                Approved
-                              </span>
-                            ) : reg.otStatus === "rejected" ? (
-                              <span className="inline-flex items-center px-3 py-1 rounded-full text-xs font-semibold bg-[#fef2f2] text-[#dc2626] dark:bg-rose-950/40 dark:text-rose-300">
-                                Declined
-                              </span>
-                            ) : (
-                              <span className="inline-flex items-center px-3 py-1 rounded-full text-xs font-semibold bg-[#fffbeb] text-[#d97706] dark:bg-amber-950/40 dark:text-amber-300">
-                                Pending Approval
-                              </span>
-                            )}
-                          </td>
-
-                          {/* Actions */}
-                          <td className="w-20 px-4 py-3.5 text-right">
-                            <div className="flex items-center justify-end gap-1">
-                              {reg.otStatus !== "approved" ? (
-                                <Button
-                                  size="sm"
-                                  onClick={() => {
-                                    const overrideKey = `${effectivePeriodKey}_${reg.emp.id}`;
-                                    const ov = monthlyOverrides[overrideKey] || monthlyOverrides[`${selectedMonth}_${reg.emp.id}`] || {};
-                                    const hrs = ov.otApprovedHours !== undefined ? ov.otApprovedHours : (ov.otHours !== undefined ? ov.otHours : reg.rawOtHours);
-                                    handleApproveOt(reg.emp.id, hrs);
-                                  }}
-                                  className="h-7 text-xs px-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-semibold gap-1 shadow-xs"
-                                  title="Approve Overtime"
-                                >
-                                  <Check className="h-3 w-3" />
-                                  <span>Approve</span>
-                                </Button>
-                              ) : (
-                                <Button
-                                  variant="ghost"
-                                  size="sm"
-                                  onClick={() => handleRejectOt(reg.emp.id)}
-                                  className="h-7 text-xs px-2 rounded-lg text-rose-600 hover:bg-rose-500/10 gap-1 font-semibold"
-                                  title="Revoke / Decline"
-                                >
-                                  <X className="h-3 w-3" />
-                                  <span>Revoke</span>
-                                </Button>
-                              )}
-
-                              <DropdownMenu>
-                                <DropdownMenuTrigger asChild>
-                                  <Button
-                                    variant="ghost"
-                                    size="sm"
-                                    className="h-7 w-7 p-0 text-muted-foreground hover:text-foreground hover:bg-muted/80 rounded-full"
-                                  >
-                                    <MoreHorizontal className="h-4 w-4" />
-                                    <span className="sr-only">Open menu</span>
-                                  </Button>
-                                </DropdownMenuTrigger>
-                                <DropdownMenuContent align="end" className="w-48 text-xs">
-                                  {reg.otStatus !== "approved" && (
-                                    <DropdownMenuItem
-                                      onClick={() => {
-                                        const overrideKey = `${effectivePeriodKey}_${reg.emp.id}`;
-                                        const ov = monthlyOverrides[overrideKey] || monthlyOverrides[`${selectedMonth}_${reg.emp.id}`] || {};
-                                        const hrs = ov.otApprovedHours !== undefined ? ov.otApprovedHours : (ov.otHours !== undefined ? ov.otHours : reg.rawOtHours);
-                                        handleApproveOt(reg.emp.id, hrs);
-                                      }}
-                                      className="text-emerald-600 focus:text-emerald-700 cursor-pointer font-medium"
-                                    >
-                                      <Check className="mr-2 h-3.5 w-3.5" />
-                                      <span>Approve Overtime</span>
-                                    </DropdownMenuItem>
-                                  )}
-                                  {reg.otStatus !== "rejected" && (
-                                    <DropdownMenuItem
-                                      onClick={() => handleRejectOt(reg.emp.id)}
-                                      className="text-rose-600 focus:text-rose-700 cursor-pointer font-medium"
-                                    >
-                                      <X className="mr-2 h-3.5 w-3.5" />
-                                      <span>Decline Overtime</span>
-                                    </DropdownMenuItem>
-                                  )}
-                                  <DropdownMenuSeparator />
-                                  <DropdownMenuItem
-                                    onClick={() =>
-                                      setOtCalendarTarget({
-                                        emp: reg.emp,
-                                        selectedMonth,
-                                      })
-                                    }
-                                    className="cursor-pointer"
-                                  >
-                                    <Calendar className="mr-2 h-3.5 w-3.5 text-primary" />
-                                    <span>View Breakdown Calendar</span>
-                                  </DropdownMenuItem>
-                                  {reg.otStatus !== "pending" && (
-                                    <DropdownMenuItem
-                                      onClick={() => handleResetOt(reg.emp.id)}
-                                      className="text-muted-foreground cursor-pointer"
-                                    >
-                                      <RotateCcw className="mr-2 h-3.5 w-3.5" />
-                                      <span>Reset to Pending</span>
-                                    </DropdownMenuItem>
-                                  )}
-                                </DropdownMenuContent>
-                              </DropdownMenu>
-                            </div>
-                          </td>
-                        </tr>
-                      );
-                    })
-                  )}
-                </tbody>
-              </table>
             </div>
           </div>
-        </TabsContent>
-      </Tabs>
+
+          <DialogFooter className="gap-2 sm:gap-0">
+            <Button variant="outline" onClick={() => setIsOtSettingsOpen(false)}>
+              Cancel
+            </Button>
+            <Button
+              onClick={async () => {
+                setSavingOtSettings(true);
+                try {
+                  await saveAllCompanySettings();
+                  toast.success(`OT Multiplier updated to ${company.otMultiplier ?? 2}× & saved to cloud database!`);
+                  setIsOtSettingsOpen(false);
+                } catch (e: any) {
+                  toast.error("Failed to save OT multiplier: " + (e?.message || e));
+                } finally {
+                  setSavingOtSettings(false);
+                }
+              }}
+              disabled={savingOtSettings}
+              className="gap-1.5 bg-primary text-primary-foreground font-semibold"
+            >
+              {savingOtSettings ? <RefreshCw className="h-3.5 w-3.5 animate-spin" /> : <Check className="h-3.5 w-3.5" />}
+              <span>{savingOtSettings ? "Saving..." : "Save OT Multiplier"}</span>
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       {/* ========================================================================= */}
       {/* MODAL: DAILY OVERTIME BREAKDOWN DIALOG                                    */}
@@ -4269,6 +4245,11 @@ export function PayrollPage() {
               rawPresentDays={previewTarget.rawPresentDays}
               weekOffDays={previewTarget.weekOffDays}
               weekOffEnabled={previewTarget.weekOffEnabled}
+              includeSundaySalary={previewTarget.includeSundaySalary}
+              sundayDays={previewTarget.sundayDays}
+              leaveDays={previewTarget.leaveDays}
+              holidayDays={previewTarget.holidayDays}
+              restDayWorkDays={previewTarget.restDayWorkDays}
               onDownloadPdf={async () => {
                 try {
                   await generateSalarySlipPDF(
@@ -4278,7 +4259,8 @@ export function PayrollPage() {
                     previewTarget.comp,
                     previewTarget.paidDays,
                     previewTarget.weekOffEnabled ? previewTarget.weekOffDays : 0,
-                    docAssets
+                    docAssets,
+                    previewTarget.restDayWorkDays
                   );
                   toast.success(`Payslip PDF downloaded for ${previewTarget.emp.name}`);
                 } catch (err) {
@@ -4345,12 +4327,37 @@ export function PayrollPage() {
 
                       {/* Present / Worked Days */}
                       <div className="space-y-1">
-                        <Label className="text-xs font-semibold">Present Days</Label>
+                        <div className="flex items-center justify-between">
+                          <Label className="text-xs font-semibold">Present Days</Label>
+                          {editingRecord.daysWorkedCustom && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const reg = monthlyRegister.find((r) => r.emp.id === editingRecord.emp.id);
+                                const defaultDays = reg ? reg.rawPresentDays : editingRecord.daysWorked;
+                                setEditingRecord({
+                                  ...editingRecord,
+                                  daysWorked: defaultDays,
+                                  daysWorkedCustom: false,
+                                });
+                              }}
+                              className="text-[10px] text-primary hover:underline font-semibold"
+                            >
+                              Sync Attendance
+                            </button>
+                          )}
+                        </div>
                         <Input
                           type="number"
                           step="0.5"
                           value={editingRecord.daysWorked}
-                          onChange={(e) => setEditingRecord({ ...editingRecord, daysWorked: Number(e.target.value) || 0 })}
+                          onChange={(e) =>
+                            setEditingRecord({
+                              ...editingRecord,
+                              daysWorked: Number(e.target.value) || 0,
+                              daysWorkedCustom: true,
+                            })
+                          }
                           className="h-8 text-xs font-bold text-emerald-600"
                         />
                       </div>
@@ -4377,6 +4384,33 @@ export function PayrollPage() {
                           </div>
                         ) : (
                           <div className="text-[10px] text-muted-foreground italic mt-1.5">Excluded (0 WO)</div>
+                        )}
+                      </div>
+
+                      {/* Sunday in Salary */}
+                      <div className="space-y-1 p-2 rounded-xl bg-card border border-border/60">
+                        <div className="flex items-center justify-between">
+                          <Label className="text-xs font-semibold">Sunday in Salary</Label>
+                          <Switch
+                            checked={editingRecord.includeSundaySalary}
+                            onCheckedChange={(val) => setEditingRecord({ ...editingRecord, includeSundaySalary: val })}
+                          />
+                        </div>
+                        {editingRecord.includeSundaySalary ? (
+                          <div className="flex items-center gap-1.5 mt-1">
+                            <Input
+                              type="number"
+                              step="1"
+                              min="0"
+                              max="10"
+                              value={editingRecord.sundayDays}
+                              onChange={(e) => setEditingRecord({ ...editingRecord, sundayDays: Number(e.target.value) || 0 })}
+                              className="h-7 text-xs font-bold text-emerald-600"
+                            />
+                            <span className="text-[10px] text-muted-foreground whitespace-nowrap">Sundays Credited</span>
+                          </div>
+                        ) : (
+                          <div className="text-[10px] text-muted-foreground italic mt-1.5">Excluded (0 Sunday Salary)</div>
                         )}
                       </div>
 
@@ -4410,12 +4444,17 @@ export function PayrollPage() {
                     </div>
 
                     <div className="flex items-center justify-between text-[11px] px-3 py-1.5 rounded-xl bg-sky-500/10 border border-sky-500/20 text-sky-800 dark:text-sky-200">
-                      <div className="flex items-center gap-1.5">
+                      <div className="flex items-center gap-1.5 flex-wrap">
                         <Info className="h-3.5 w-3.5 text-sky-600 shrink-0" />
                         <span>Payslip Attendance:</span>
                         <span className="font-bold">
-                          {editingRecord.daysWorked} Present Days + Weekoff: {editingRecord.weekOffEnabled ? editingRecord.weekOffDays : 0} days
+                          {editingRecord.daysWorked} Present Days {editingRecord.includeSundaySalary ? `+ ${editingRecord.sundayDays} Sundays ` : ""}+ Weekoff: {editingRecord.weekOffEnabled ? editingRecord.weekOffDays : 0} days
                         </span>
+                        {editingRecord.includeSundaySalary && (
+                          <Badge variant="outline" className="bg-emerald-500/10 text-emerald-600 border-emerald-500/30 text-[9px] px-1.5 py-0 font-semibold">
+                            Total Paid: {editingRecord.daysWorked + editingRecord.sundayDays} Days
+                          </Badge>
+                        )}
                       </div>
                       <span className="text-[10px] text-sky-700/80 dark:text-sky-300/80 font-medium">
                         Roster Default: {getRosterWeekOffDays(editingRecord.emp.id, editingRecord.emp.name, selectedMonth, roster, isCustomDateRange ? { start: customStartDate, end: customEndDate } : undefined)} Days
@@ -5290,13 +5329,13 @@ export function PayrollPage() {
                           <div className="flex justify-between items-center">
                             <span className="text-muted-foreground">Attendance:</span>
                             <span className="font-bold text-foreground">
-                              {editingRecord.daysWorked} Present Days + Weekoff: {editingRecord.weekOffEnabled ? editingRecord.weekOffDays : 0} days
+                              {editingRecord.daysWorked} Present Days {editingRecord.includeSundaySalary ? `+ ${editingRecord.sundayDays} Sundays ` : ""}+ Weekoff: {editingRecord.weekOffEnabled ? editingRecord.weekOffDays : 0} days
                             </span>
                           </div>
                           <div className="flex justify-between items-center text-emerald-600 font-semibold">
-                            <span>Present / Working Days:</span>
+                            <span>{editingRecord.includeSundaySalary ? "Paid / Total Days:" : "Present / Working Days:"}</span>
                             <span>
-                              {editingRecord.daysWorked} / {isCustomDateRange ? rangeWorkingDays : (company.workingDaysPerMonth || 26)} Days
+                              {editingRecord.daysWorked + (editingRecord.includeSundaySalary ? editingRecord.sundayDays : 0)} / {editingRecord.includeSundaySalary ? totalRangeDays : (isCustomDateRange ? rangeWorkingDays : (company.workingDaysPerMonth || 26))} Days
                             </span>
                           </div>
                         </div>
@@ -5430,6 +5469,9 @@ export function PayrollPage() {
                       const overrideKey = `${effectivePeriodKey}_${editingRecord.emp.id}`;
                       const overridePayload: MonthlyOverrideData = {
                         daysWorked: editingRecord.daysWorked,
+                        daysWorkedCustom: editingRecord.daysWorkedCustom || false,
+                        includeSundaySalary: editingRecord.includeSundaySalary,
+                        sundayDays: editingRecord.sundayDays,
                         otHours: editingRecord.otHours,
                         otApprovedHours: editingRecord.otHours,
                         otStatus: editingRecord.otHours > 0 ? "approved" : (editingRecord.otStatus || "pending"),
@@ -5510,8 +5552,9 @@ export function PayrollPage() {
 
                       // 3. Persist monthly payroll computation & overrides to DynamoDB (swift_company_payrolls)
                       if (editingComp) {
-                        const modalWorkingDays = isCustomDateRange ? rangeWorkingDays : (company.workingDaysPerMonth || 26);
-                        const isModal100Pct = modalWorkingDays > 0 && editingRecord.daysWorked >= modalWorkingDays;
+                        const modalPaidDays = editingRecord.daysWorked + (editingRecord.includeSundaySalary ? (editingRecord.sundayDays || 0) : 0);
+                        const modalWorkingDays = editingRecord.includeSundaySalary ? totalRangeDays : (isCustomDateRange ? rangeWorkingDays : (company.workingDaysPerMonth || 26));
+                        const isModal100Pct = modalWorkingDays > 0 && modalPaidDays >= modalWorkingDays;
                         const modalAttBonus = (editingRecord.attBonusEnabled && isModal100Pct) ? (editingRecord.attBonusAmount || 0) : 0;
 
                         addPayroll({
@@ -5520,10 +5563,10 @@ export function PayrollPage() {
                           empCode: editingRecord.emp.empCode,
                           employeeName: editingRecord.emp.name,
                           month: effectivePeriodLabel,
-                          daysWorked: editingRecord.daysWorked,
+                          daysWorked: modalPaidDays,
                           otHours: editingRecord.otHours,
                           incentive: editingRecord.incentive,
-                          shiftDays: editingRecord.daysWorked,
+                          shiftDays: modalPaidDays,
                           loan: editingRecord.loan,
                           advance: editingRecord.advance,
                           bonus: (editingRecord.bonus || 0) + modalAttBonus + (editingRecord.yrBonusAmount || 0),
@@ -5593,7 +5636,8 @@ export function PayrollPage() {
                   liveBenchmarkComp,
                   isCustomDateRange ? rangeWorkingDays : (company.workingDaysPerMonth || 26),
                   0,
-                  docAssets
+                  docAssets,
+                  0
                 );
                 toast.success("Benchmark Payslip PDF downloaded!");
               } catch (err) {

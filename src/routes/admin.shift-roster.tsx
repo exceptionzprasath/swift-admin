@@ -1,12 +1,15 @@
-import { createFileRoute } from "@tanstack/react-router";
-import { useState, useMemo, useRef } from "react";
+import { createFileRoute, useNavigate } from "@tanstack/react-router";
+import { useState, useMemo, useRef, useEffect } from "react";
+import { motion } from "framer-motion";
+import { cn } from "@/lib/utils";
 import { useStore, ShiftType, ShiftAssignment, Employee, isMockEmployee, isFrozenEmployee, isActiveEmployee } from "@/lib/store";
 import {
   Clock, Calendar as CalendarIcon, ChevronLeft, ChevronRight, Plus,
   Search, Building2, CheckCircle2, Users, CalendarDays,
   Trash2, Edit2, Sparkles, Filter, Check, ArrowRight,
   Sun, Moon, Sunrise, Sunset, Layers, RefreshCw,
-  FileSpreadsheet, Upload, Download, FileDown, AlertTriangle, FileText
+  FileSpreadsheet, Upload, Download, FileDown, AlertTriangle, FileText,
+  Sliders, Timer, Settings
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -30,8 +33,17 @@ import { aiNotify } from "@/lib/ai-guide-bus";
 
 export const Route = createFileRoute("/admin/shift-roster")({
   head: () => ({ meta: [{ title: "Shift Roster & Shifts · CreatonsHR" }] }),
-  component: ShiftRosterPage,
+  component: RedirectToAttendanceShiftRoster,
 });
+
+function RedirectToAttendanceShiftRoster() {
+  const navigate = useNavigate();
+  useEffect(() => {
+    navigate({ to: "/admin/attendance", search: (prev: any) => ({ ...prev, tab: "shift-roster" }) as any, replace: true });
+  }, [navigate]);
+
+  return <ShiftRosterPage />;
+}
 
 const PRESET_COLORS = [
   { label: "Indigo", value: "indigo", bg: "bg-indigo-500/10", text: "text-indigo-600 dark:text-indigo-400", border: "border-indigo-500/30", solid: "#6366f1" },
@@ -47,17 +59,149 @@ function getColorConfig(colorKey?: string) {
   return PRESET_COLORS.find((c) => c.value === colorKey) || PRESET_COLORS[0];
 }
 
+export function formatTo12Hour(timeStr?: string): string {
+  if (!timeStr) return "09:00 AM";
+  const cleaned = timeStr.trim();
+  if (/am|pm/i.test(cleaned)) return cleaned.toUpperCase();
+  const [hStr, mStr] = cleaned.split(":");
+  let h = parseInt(hStr, 10);
+  const m = parseInt(mStr || "0", 10);
+  if (isNaN(h)) return timeStr;
+  const meridiem = h >= 12 ? "PM" : "AM";
+  h = h % 12;
+  if (h === 0) h = 12;
+  return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")} ${meridiem}`;
+}
+
+function parse12HourTime(val?: string): { hour: string; minute: string; period: "AM" | "PM" } {
+  if (!val) return { hour: "09", minute: "00", period: "AM" };
+  const cleaned = val.trim();
+  const ampmMatch = cleaned.match(/^(\d{1,2}):(\d{2})\s*(am|pm)?$/i);
+  if (ampmMatch) {
+    let h = parseInt(ampmMatch[1], 10);
+    const m = ampmMatch[2].padStart(2, "0");
+    let period: "AM" | "PM" = (ampmMatch[3]?.toUpperCase() as "AM" | "PM") || "AM";
+    if (!ampmMatch[3]) {
+      if (h >= 12) {
+        period = "PM";
+        if (h > 12) h -= 12;
+      } else {
+        period = "AM";
+        if (h === 0) h = 12;
+      }
+    }
+    if (h === 0) h = 12;
+    return { hour: String(h).padStart(2, "0"), minute: m, period };
+  }
+  return { hour: "09", minute: "00", period: "AM" };
+}
+
+interface TimePicker12HourProps {
+  value: string;
+  onChange: (val: string) => void;
+}
+
+function TimePicker12Hour({ value, onChange }: TimePicker12HourProps) {
+  const { hour, minute, period } = parse12HourTime(value);
+
+  const hours = ["01", "02", "03", "04", "05", "06", "07", "08", "09", "10", "11", "12"];
+  const defaultMinutes = ["00", "05", "10", "15", "20", "25", "30", "35", "40", "45", "50", "55"];
+  const minutes = Array.from(new Set([...defaultMinutes, minute])).sort(
+    (a, b) => parseInt(a, 10) - parseInt(b, 10)
+  );
+
+  return (
+    <div className="flex items-center gap-1.5">
+      {/* Hour Selector */}
+      <Select
+        value={hour}
+        onValueChange={(newH) => onChange(`${newH}:${minute} ${period}`)}
+      >
+        <SelectTrigger className="h-8 text-xs font-semibold w-16 px-2 bg-background">
+          <SelectValue placeholder="HH" />
+        </SelectTrigger>
+        <SelectContent className="max-h-56">
+          {hours.map((h) => (
+            <SelectItem key={h} value={h} className="text-xs font-mono font-medium">
+              {h}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+
+      <span className="font-bold text-muted-foreground text-xs">:</span>
+
+      {/* Minute Selector */}
+      <Select
+        value={minute}
+        onValueChange={(newM) => onChange(`${hour}:${newM} ${period}`)}
+      >
+        <SelectTrigger className="h-8 text-xs font-semibold w-16 px-2 bg-background">
+          <SelectValue placeholder="MM" />
+        </SelectTrigger>
+        <SelectContent className="max-h-56">
+          {minutes.map((m) => (
+            <SelectItem key={m} value={m} className="text-xs font-mono font-medium">
+              {m}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+
+      {/* AM / PM Segmented Toggle */}
+      <div className="flex rounded-lg border border-border p-0.5 bg-muted/50 h-8 items-center shrink-0">
+        <button
+          type="button"
+          onClick={() => onChange(`${hour}:${minute} AM`)}
+          className={cn(
+            "px-2.5 py-1 text-[11px] font-bold rounded-md transition-all cursor-pointer h-7 flex items-center justify-center",
+            period === "AM"
+              ? "bg-primary text-primary-foreground shadow-2xs"
+              : "text-muted-foreground hover:text-foreground"
+          )}
+        >
+          AM
+        </button>
+        <button
+          type="button"
+          onClick={() => onChange(`${hour}:${minute} PM`)}
+          className={cn(
+            "px-2.5 py-1 text-[11px] font-bold rounded-md transition-all cursor-pointer h-7 flex items-center justify-center",
+            period === "PM"
+              ? "bg-primary text-primary-foreground shadow-2xs"
+              : "text-muted-foreground hover:text-foreground"
+          )}
+        >
+          PM
+        </button>
+      </div>
+    </div>
+  );
+}
+
 function getShiftIcon(startStr: string) {
-  const hour = parseInt(startStr?.split(":")[0] || "9", 10);
+  if (!startStr) return Clock;
+  let hour = 9;
+  const match = startStr.trim().match(/^(\d{1,2}):(\d{2})\s*(am|pm)?$/i);
+  if (match) {
+    hour = parseInt(match[1], 10);
+    const meridiem = match[3]?.toUpperCase();
+    if (meridiem === "PM" && hour < 12) hour += 12;
+    if (meridiem === "AM" && hour === 12) hour = 0;
+  } else {
+    hour = parseInt(startStr?.split(":")[0] || "9", 10);
+  }
   if (hour >= 5 && hour < 12) return Sunrise;
   if (hour >= 12 && hour < 17) return Sun;
   if (hour >= 17 && hour < 21) return Sunset;
   return Moon;
 }
 
-function ShiftRosterPage() {
+export function ShiftRosterPage({ isEmbedded = false }: { isEmbedded?: boolean } = {}) {
   const {
     company,
+    setCompany,
+    saveAllCompanySettings,
     employees: rawEmployees,
     roster,
     addShift,
@@ -72,7 +216,8 @@ function ShiftRosterPage() {
   const shifts = company.shifts || [];
 
   // Main Tab State
-  const [activeTab, setActiveTab] = useState<"planner" | "shifts">("planner");
+  const [activeTab, setActiveTab] = useState<"planner" | "shifts" | "policies">("planner");
+  const [savingPolicies, setSavingPolicies] = useState(false);
 
   // Planner View Controls
   const [currentDate, setCurrentDate] = useState(new Date());
@@ -170,19 +315,49 @@ function ShiftRosterPage() {
     return map;
   }, [roster]);
 
+  // Helper: Calculate duration between start and end times (handles overnight shifts & 12h/24h)
+  const getClockSpanHours = (start?: string, end?: string): number => {
+    if (!start || !end) return 0;
+    const toMinutes = (timeStr: string) => {
+      const match = timeStr.trim().match(/^(\d{1,2}):(\d{2})\s*(am|pm)?$/i);
+      if (!match) {
+        const [h, m] = timeStr.split(":").map((v) => parseInt(v, 10) || 0);
+        return h * 60 + m;
+      }
+      let h = parseInt(match[1], 10);
+      const m = parseInt(match[2], 10);
+      const meridiem = match[3]?.toUpperCase();
+      if (meridiem === "PM" && h < 12) h += 12;
+      if (meridiem === "AM" && h === 12) h = 0;
+      return h * 60 + m;
+    };
+    let sTotal = toMinutes(start);
+    let eTotal = toMinutes(end);
+    let diff = eTotal - sTotal;
+    if (diff <= 0) diff += 1440;
+    return Math.round((diff / 60) * 10) / 10;
+  };
+
   // Handlers for Shift Master
   const handleOpenNewShift = () => {
+    const defaultStart = "09:00 AM";
+    const defaultEnd = "06:00 PM";
+    const span = getClockSpanHours(defaultStart, defaultEnd);
     setEditingShiftId(null);
     setShiftForm({
       name: "",
       code: "",
-      start: "09:00",
-      end: "18:00",
+      start: defaultStart,
+      end: defaultEnd,
+      workingHours: Math.min(company.workingHoursPerDay ?? 8, span),
+      workingDaysPerMonth: company.workingDaysPerMonth ?? 26,
+      isSaturdayWorking: true,
+      isSundayWorking: false,
       allowancePerDay: 0,
       graceTime: "15",
       afternoonGraceTime: "15",
       allowHalfDayLogin: true,
-      halfDayLoginTime: "12:00",
+      halfDayLoginTime: "12:00 PM",
       color: "indigo",
       description: "",
     });
@@ -190,17 +365,24 @@ function ShiftRosterPage() {
   };
 
   const handleEditShift = (s: ShiftType) => {
+    const formattedStart = formatTo12Hour(s.start);
+    const formattedEnd = formatTo12Hour(s.end);
+    const span = getClockSpanHours(formattedStart, formattedEnd);
     setEditingShiftId(s.id);
     setShiftForm({
       name: s.name,
       code: s.code || "",
-      start: s.start,
-      end: s.end,
+      start: formattedStart,
+      end: formattedEnd,
+      workingHours: Math.min(s.workingHours ?? company.workingHoursPerDay ?? 8, span),
+      workingDaysPerMonth: s.workingDaysPerMonth ?? company.workingDaysPerMonth ?? 26,
+      isSaturdayWorking: s.isSaturdayWorking !== undefined ? s.isSaturdayWorking : true,
+      isSundayWorking: s.isSundayWorking !== undefined ? s.isSundayWorking : false,
       allowancePerDay: s.allowancePerDay || 0,
       graceTime: s.graceTime || "15",
       afternoonGraceTime: s.afternoonGraceTime || "15",
       allowHalfDayLogin: s.allowHalfDayLogin !== false,
-      halfDayLoginTime: s.halfDayLoginTime || "12:00",
+      halfDayLoginTime: formatTo12Hour(s.halfDayLoginTime || "12:00 PM"),
       color: s.color || "indigo",
       description: s.description || "",
     });
@@ -218,14 +400,28 @@ function ShiftRosterPage() {
       return;
     }
 
+    const shiftSpan = getClockSpanHours(shiftForm.start, shiftForm.end);
+    const enteredWorkHours = shiftForm.workingHours !== undefined ? +shiftForm.workingHours : (company.workingHoursPerDay ?? 8);
+    if (enteredWorkHours > shiftSpan) {
+      toast.error(
+        `Standard hours (${enteredWorkHours}h) cannot be more than the set work time (${shiftSpan}h from ${shiftForm.start} to ${shiftForm.end}).`
+      );
+      return;
+    }
+
     if (editingShiftId) {
       updateShift(editingShiftId, {
         name: shiftForm.name.trim(),
         code: shiftForm.code?.trim().toUpperCase() || shiftForm.name.slice(0, 3).toUpperCase(),
         start: shiftForm.start,
         end: shiftForm.end,
+        workingHours: shiftForm.workingHours ? +shiftForm.workingHours : (company.workingHoursPerDay ?? 8),
+        workingDaysPerMonth: shiftForm.workingDaysPerMonth ? +shiftForm.workingDaysPerMonth : (company.workingDaysPerMonth ?? 26),
+        isSaturdayWorking: shiftForm.isSaturdayWorking !== false,
+        isSundayWorking: Boolean(shiftForm.isSundayWorking),
         allowancePerDay: +(shiftForm.allowancePerDay || 0),
         graceTime: shiftForm.graceTime,
+        afternoonGraceTime: shiftForm.afternoonGraceTime,
         allowHalfDayLogin: shiftForm.allowHalfDayLogin,
         halfDayLoginTime: shiftForm.halfDayLoginTime,
         color: shiftForm.color || "indigo",
@@ -238,8 +434,13 @@ function ShiftRosterPage() {
         code: shiftForm.code?.trim().toUpperCase() || shiftForm.name.slice(0, 3).toUpperCase(),
         start: shiftForm.start,
         end: shiftForm.end,
+        workingHours: shiftForm.workingHours ? +shiftForm.workingHours : (company.workingHoursPerDay ?? 8),
+        workingDaysPerMonth: shiftForm.workingDaysPerMonth ? +shiftForm.workingDaysPerMonth : (company.workingDaysPerMonth ?? 26),
+        isSaturdayWorking: shiftForm.isSaturdayWorking !== false,
+        isSundayWorking: Boolean(shiftForm.isSundayWorking),
         allowancePerDay: +(shiftForm.allowancePerDay || 0),
         graceTime: shiftForm.graceTime,
+        afternoonGraceTime: shiftForm.afternoonGraceTime,
         allowHalfDayLogin: shiftForm.allowHalfDayLogin,
         halfDayLoginTime: shiftForm.halfDayLoginTime,
         color: shiftForm.color || "indigo",
@@ -340,9 +541,14 @@ function ShiftRosterPage() {
       while (curr <= end) {
         const dateStr = curr.toISOString().slice(0, 10);
         const dayOfWeek = curr.getDay(); // 0 is Sunday, 6 is Saturday
-        const isWeekend = dayOfWeek === 0 || dayOfWeek === 6;
+        const isSunday = dayOfWeek === 0;
+        const isSaturday = dayOfWeek === 6;
+        const isSatWorking = selectedShift?.isSaturdayWorking !== false;
+        const isSunWorking = Boolean(selectedShift?.isSundayWorking);
 
-        const appliedShiftId = skipWeekends && isWeekend ? "off" : shiftId;
+        // Only skip weekend days that are configured as off for the shift
+        const isOffDay = (isSunday && !isSunWorking) || (isSaturday && !isSatWorking);
+        const appliedShiftId = skipWeekends && isOffDay ? "off" : shiftId;
 
         assignmentsToSave.push({
           id: `${emp.id}_${dateStr}`,
@@ -372,50 +578,119 @@ function ShiftRosterPage() {
 
   return (
     <div className="space-y-6">
-      {/* Top Header & Stat Badges */}
-      <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
-        <div>
-          <div className="flex items-center gap-2">
-            <Badge variant="outline" className="bg-primary/10 text-primary border-primary/30">
-              Live Scheduler
-            </Badge>
+      {/* Shift Roster Header & Navigation Toolbar */}
+      <div className="space-y-4">
+        {!isEmbedded && (
+          <div>
+            <div className="flex items-center gap-2">
+              <Badge variant="outline" className="bg-primary/10 text-primary border-primary/30">
+                Live Scheduler
+              </Badge>
+            </div>
+            <p className="text-sm text-muted-foreground mt-1">
+              Configure custom company shifts, manage advance rotational rosters, and assign monthly shift timings with grace periods.
+            </p>
           </div>
-          <p className="text-sm text-muted-foreground mt-1">
-            Configure custom company shifts, manage advance rotational rosters, and assign monthly shift timings with grace periods.
-          </p>
-        </div>
+        )}        {/* Unified Control Bar: Tabs on Left, Actions on Right */}
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-1 flex-wrap">
+          {/* Frosted Capsule Tab Switcher - Sleek, Balanced & Non-wrapping */}
+          <div className="inline-flex items-center gap-1 p-1 sm:gap-1.5 sm:p-1.5 rounded-full border border-primary/35 dark:border-primary/45 bg-card/85 dark:bg-card/50 backdrop-blur-xl shadow-xs shadow-primary/5 shrink-0 max-w-full overflow-x-auto">
+            <button
+              type="button"
+              onClick={() => setActiveTab("planner")}
+              className={cn(
+                "relative px-4 sm:px-5 py-2 text-xs sm:text-sm font-medium rounded-full transition-colors flex items-center gap-2 select-none cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-ring whitespace-nowrap shrink-0",
+                activeTab === "planner"
+                  ? "text-primary-foreground font-semibold"
+                  : "text-muted-foreground hover:text-foreground"
+              )}
+            >
+              {activeTab === "planner" && (
+                <motion.div
+                  layoutId="shiftRosterActiveTabPill"
+                  className="absolute inset-0 bg-primary rounded-full shadow-sm"
+                  transition={{ type: "spring", stiffness: 450, damping: 32 }}
+                />
+              )}
+              <span className="relative z-10 flex items-center gap-2 whitespace-nowrap">
+                <CalendarDays className="h-4 w-4 shrink-0" />
+                <span>Monthly Roster Planner</span>
+              </span>
+            </button>
 
-        <div className="flex items-center gap-2.5 flex-wrap">
-          <Button
-            variant={activeTab === "planner" ? "default" : "outline"}
-            onClick={() => setActiveTab("planner")}
-            className="gap-2"
-          >
-            <CalendarDays className="h-4 w-4" />
-            <span>Monthly Roster Planner</span>
-          </Button>
+            <button
+              type="button"
+              onClick={() => setActiveTab("shifts")}
+              className={cn(
+                "relative px-4 sm:px-5 py-2 text-xs sm:text-sm font-medium rounded-full transition-colors flex items-center gap-2 select-none cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-ring whitespace-nowrap shrink-0",
+                activeTab === "shifts"
+                  ? "text-primary-foreground font-semibold"
+                  : "text-muted-foreground hover:text-foreground"
+              )}
+            >
+              {activeTab === "shifts" && (
+                <motion.div
+                  layoutId="shiftRosterActiveTabPill"
+                  className="absolute inset-0 bg-primary rounded-full shadow-sm"
+                  transition={{ type: "spring", stiffness: 450, damping: 32 }}
+                />
+              )}
+              <span className="relative z-10 flex items-center gap-2 whitespace-nowrap">
+                <Layers className="h-4 w-4 shrink-0" />
+                <span>Shift Master</span>
+                <Badge
+                  variant="secondary"
+                  className={cn(
+                    "ml-1 px-1.5 py-0 text-[10px] font-bold rounded-full",
+                    activeTab === "shifts"
+                      ? "bg-white/20 text-white"
+                      : "bg-primary/10 text-primary"
+                  )}
+                >
+                  {shifts.length}
+                </Badge>
+              </span>
+            </button>
 
-          <Button
-            variant={activeTab === "shifts" ? "default" : "outline"}
-            onClick={() => setActiveTab("shifts")}
-            className="gap-2"
-          >
-            <Layers className="h-4 w-4" />
-            <span>Shift Master ({shifts.length})</span>
-          </Button>
+            <button
+              type="button"
+              onClick={() => setActiveTab("policies")}
+              className={cn(
+                "relative px-4 sm:px-5 py-2 text-xs sm:text-sm font-medium rounded-full transition-colors flex items-center gap-2 select-none cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-ring whitespace-nowrap shrink-0",
+                activeTab === "policies"
+                  ? "text-primary-foreground font-semibold"
+                  : "text-muted-foreground hover:text-foreground"
+              )}
+            >
+              {activeTab === "policies" && (
+                <motion.div
+                  layoutId="shiftRosterActiveTabPill"
+                  className="absolute inset-0 bg-primary rounded-full shadow-sm"
+                  transition={{ type: "spring", stiffness: 450, damping: 32 }}
+                />
+              )}
+              <span className="relative z-10 flex items-center gap-2 whitespace-nowrap">
+                <Settings className="h-4 w-4 shrink-0" />
+                <span>Settings</span>
+              </span>
+            </button>
+          </div>
 
+          {/* Action Buttons: Bulk Upload & Bulk Assign (ONLY in Monthly Roster Planner) */}
           {activeTab === "planner" && (
-            <>
+            <div className="flex items-center gap-2.5 flex-wrap shrink-0">
               <Button
                 variant="outline"
+                size="sm"
                 onClick={() => setBulkUploadOpen(true)}
-                className="gap-2 border-primary/30 text-primary hover:bg-primary/5 shadow-xs"
+                className="h-9 px-3.5 text-xs font-semibold rounded-xl gap-2 border-primary/30 text-primary hover:bg-primary/10 hover:text-primary shadow-2xs transition-all cursor-pointer whitespace-nowrap"
               >
-                <Upload className="h-4 w-4" />
+                <Upload className="h-4 w-4 shrink-0" />
                 <span>Bulk Upload Roster (Excel / CSV)</span>
               </Button>
 
               <Button
+                size="sm"
                 onClick={() => {
                   setBulkForm((prev) => ({
                     ...prev,
@@ -423,22 +698,21 @@ function ShiftRosterPage() {
                   }));
                   setBulkAssignOpen(true);
                 }}
-                className="gap-2 bg-gradient-to-r from-primary to-indigo-600 hover:from-primary/90 hover:to-indigo-700 text-white shadow-sm"
+                className="h-9 px-3.5 text-xs font-semibold rounded-xl gap-2 bg-gradient-to-r from-primary to-indigo-600 hover:from-primary/90 hover:to-indigo-700 text-white shadow-sm transition-all cursor-pointer whitespace-nowrap"
               >
-                <Sparkles className="h-4 w-4" />
+                <Sparkles className="h-4 w-4 shrink-0" />
                 <span>+ Bulk Assign Month Shifts</span>
               </Button>
-            </>
-          )}
-
-          {activeTab === "shifts" && (
-            <Button onClick={handleOpenNewShift} className="gap-2 bg-primary text-primary-foreground">
-              <Plus className="h-4 w-4" />
-              <span>+ Create New Shift</span>
-            </Button>
+            </div>
           )}
         </div>
       </div>
+
+
+
+
+
+
 
       {/* TAB 1: MONTHLY ROSTER PLANNER */}
       {activeTab === "planner" && (
@@ -521,7 +795,7 @@ function ShiftRosterPage() {
               return (
                 <div key={s.id} className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border ${c.bg} ${c.text} ${c.border} font-medium`}>
                   <span className="h-2 w-2 rounded-full" style={{ backgroundColor: c.solid }} />
-                  <span>{s.name} ({s.start}–{s.end})</span>
+                  <span>{s.name} ({formatTo12Hour(s.start)}–{formatTo12Hour(s.end)})</span>
                 </div>
               );
             })}
@@ -601,11 +875,18 @@ function ShiftRosterPage() {
                             const dayStr = String(day).padStart(2, "0");
                             const monthStr = String(month + 1).padStart(2, "0");
                             const dateStr = `${year}-${monthStr}-${dayStr}`;
+                            const dateObj = new Date(year, month, day);
+                            const isSaturday = dateObj.getDay() === 6;
                             const assignment = rosterMap.get(`${emp.id}_${dateStr}`);
+                            const baseShift = shifts.find((s) => s.id === (emp.shiftId || "gen")) || shifts[0];
 
-                            const effectiveShiftId = assignment ? assignment.shiftId : emp.shiftId || "gen";
+                            let effectiveShiftId = assignment ? assignment.shiftId : baseShift?.id || "gen";
+                            // If auto-marked as Weekly Off on Saturday, but the shift specifies Saturday as working day, treat as working shift
+                            if (isSaturday && baseShift?.isSaturdayWorking !== false && effectiveShiftId === "off" && (!assignment?.shiftName || assignment.shiftName === "Weekly Off")) {
+                              effectiveShiftId = baseShift?.id || "gen";
+                            }
                             const isOff = effectiveShiftId === "off";
-                            const shiftObj = shifts.find((s) => s.id === effectiveShiftId);
+                            const shiftObj = shifts.find((s) => s.id === effectiveShiftId) || baseShift;
                             const c = getColorConfig(shiftObj?.color);
 
                             return (
@@ -697,11 +978,17 @@ function ShiftRosterPage() {
                         const dayStr = String(day).padStart(2, "0");
                         const monthStr = String(month + 1).padStart(2, "0");
                         const dateStr = `${year}-${monthStr}-${dayStr}`;
+                        const dateObj = new Date(year, month, day);
+                        const isSaturday = dateObj.getDay() === 6;
                         const assignment = rosterMap.get(`${targetEmp.id}_${dateStr}`);
+                        const baseShift = shifts.find((s) => s.id === (targetEmp.shiftId || "gen")) || shifts[0];
 
-                        const effectiveShiftId = assignment ? assignment.shiftId : targetEmp.shiftId || "gen";
+                        let effectiveShiftId = assignment ? assignment.shiftId : baseShift?.id || "gen";
+                        if (isSaturday && baseShift?.isSaturdayWorking !== false && effectiveShiftId === "off" && (!assignment?.shiftName || assignment.shiftName === "Weekly Off")) {
+                          effectiveShiftId = baseShift?.id || "gen";
+                        }
                         const isOff = effectiveShiftId === "off";
-                        const shiftObj = shifts.find((s) => s.id === effectiveShiftId);
+                        const shiftObj = shifts.find((s) => s.id === effectiveShiftId) || baseShift;
                         const c = getColorConfig(shiftObj?.color);
                         const IconComponent = shiftObj ? getShiftIcon(shiftObj.start) : Clock;
 
@@ -732,7 +1019,7 @@ function ShiftRosterPage() {
                                   <span className={`text-xs font-bold ${c.text} truncate`}>{shiftObj?.name || "Shift"}</span>
                                 </div>
                                 <div className="text-[10px] text-muted-foreground mt-0.5 font-medium">
-                                  ⏰ {shiftObj?.start} – {shiftObj?.end}
+                                  ⏰ {formatTo12Hour(shiftObj?.start)} – {formatTo12Hour(shiftObj?.end)}
                                 </div>
                                 <div className="text-[9px] text-muted-foreground">
                                   Grace: {assignment?.graceTime || shiftObj?.graceTime || "15"}m
@@ -763,7 +1050,7 @@ function ShiftRosterPage() {
             </div>
             <Button onClick={handleOpenNewShift} className="gap-2">
               <Plus className="h-4 w-4" />
-              <span>+ Add Shift</span>
+              <span>Add Shift</span>
             </Button>
           </div>
 
@@ -791,7 +1078,7 @@ function ShiftRosterPage() {
                             )}
                           </CardTitle>
                           <CardDescription className="text-xs mt-0.5">
-                            ⏰ {s.start} – {s.end}
+                            ⏰ {formatTo12Hour(s.start)} – {formatTo12Hour(s.end)}
                           </CardDescription>
                         </div>
                       </div>
@@ -814,6 +1101,20 @@ function ShiftRosterPage() {
 
                     <div className="grid grid-cols-2 gap-2 pt-2 border-t border-border/70">
                       <div className="space-y-0.5">
+                        <span className="text-[10px] text-muted-foreground uppercase font-semibold">Standard Hours</span>
+                        <div className="font-bold text-foreground">
+                          {s.workingHours ?? company.workingHoursPerDay ?? 8} hrs/day
+                        </div>
+                      </div>
+
+                      <div className="space-y-0.5">
+                        <span className="text-[10px] text-muted-foreground uppercase font-semibold">Target Work Days</span>
+                        <div className="font-bold text-foreground">
+                          {s.workingDaysPerMonth ?? company.workingDaysPerMonth ?? 26} days/mo
+                        </div>
+                      </div>
+
+                      <div className="space-y-0.5">
                         <span className="text-[10px] text-muted-foreground uppercase font-semibold">Morning Grace</span>
                         <div className="font-bold text-foreground">
                           {s.graceTime === "always" ? "Flexible (Always)" : `${s.graceTime || "15"} mins`}
@@ -824,6 +1125,18 @@ function ShiftRosterPage() {
                         <span className="text-[10px] text-muted-foreground uppercase font-semibold">Shift Allowance</span>
                         <div className="font-bold text-emerald-600 dark:text-emerald-400">
                           {s.allowancePerDay ? `₹${s.allowancePerDay}/day` : "₹0 (Standard)"}
+                        </div>
+                      </div>
+
+                      <div className="space-y-0.5 col-span-2">
+                        <span className="text-[10px] text-muted-foreground uppercase font-semibold">Weekend Schedule</span>
+                        <div className="font-medium text-foreground flex items-center gap-2">
+                          <Badge variant="outline" className={`text-[10px] px-1.5 py-0 ${s.isSaturdayWorking !== false ? "bg-emerald-500/10 text-emerald-600 border-emerald-500/30" : "bg-slate-500/10 text-slate-500"}`}>
+                            Sat: {s.isSaturdayWorking !== false ? "Working" : "Off"}
+                          </Badge>
+                          <Badge variant="outline" className={`text-[10px] px-1.5 py-0 ${s.isSundayWorking ? "bg-emerald-500/10 text-emerald-600 border-emerald-500/30" : "bg-slate-500/10 text-slate-500"}`}>
+                            Sun: {s.isSundayWorking ? "Working" : "Off"}
+                          </Badge>
                         </div>
                       </div>
 
@@ -844,9 +1157,329 @@ function ShiftRosterPage() {
         </div>
       )}
 
+      {/* TAB 3: SETTINGS (Fallback Work Day Settings & Late Restriction Settings) */}
+      {activeTab === "policies" && (
+        <div className="space-y-6 max-w-5xl">
+          {/* Section 1: Work Day Settings - Company Default Fallback */}
+          <Card className="rounded-2xl border-border bg-card shadow-xs">
+            <CardHeader className="pb-3 border-b border-border/60">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-3">
+                  <div className="h-10 w-10 rounded-xl bg-primary/10 text-primary flex items-center justify-center">
+                    <CalendarDays className="h-5 w-5" />
+                  </div>
+                  <div>
+                    <CardTitle className="text-base font-bold">Work Day &amp; Operating Hours Settings</CardTitle>
+                    <CardDescription className="text-xs">
+                      Default baseline used as a company fallback for any employees or shifts without custom hours in Shift Master.
+                    </CardDescription>
+                  </div>
+                </div>
+                <Badge variant="outline" className="text-xs font-semibold bg-muted/40">
+                  Company Default Fallback
+                </Badge>
+              </div>
+            </CardHeader>
+            <CardContent className="p-6 space-y-5">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                <div className="space-y-2">
+                  <Label className="text-xs font-semibold text-foreground flex items-center justify-between">
+                    <span>Default Working Days / Month</span>
+                    <span className="text-[11px] text-muted-foreground font-normal">Standard: 26 days</span>
+                  </Label>
+                  <Input
+                    type="number"
+                    min={1}
+                    max={31}
+                    value={company.workingDaysPerMonth ?? 26}
+                    onChange={(e) => {
+                      const val = Math.max(1, Math.min(31, Number(e.target.value) || 26));
+                      setCompany({ workingDaysPerMonth: val });
+                    }}
+                    className="font-semibold text-sm"
+                  />
+                  <p className="text-[11px] text-muted-foreground leading-relaxed">
+                    Fallback divisor for Loss of Pay (LOP) calculations. Note: Each shift profile in Shift Master overrides this per employee.
+                  </p>
+                </div>
+
+                <div className="space-y-2">
+                  <Label className="text-xs font-semibold text-foreground flex items-center justify-between">
+                    <span>Default Working Hours / Day</span>
+                    <span className="text-[11px] text-muted-foreground font-normal">Standard: 8 hours</span>
+                  </Label>
+                  <Input
+                    type="number"
+                    min={1}
+                    max={24}
+                    step={0.5}
+                    value={company.workingHoursPerDay ?? 8}
+                    onChange={(e) => {
+                      const val = Math.max(1, Math.min(24, Number(e.target.value) || 8));
+                      setCompany({ workingHoursPerDay: val });
+                    }}
+                    className="font-semibold text-sm"
+                  />
+                  <p className="text-[11px] text-muted-foreground leading-relaxed">
+                    Fallback scheduled hours for overtime/permissions when not defined on the employee&apos;s shift profile.
+                  </p>
+                </div>
+              </div>
+
+              <div className="rounded-xl border border-primary/20 bg-primary/5 p-4 flex items-center justify-between gap-4 text-xs">
+                <div className="flex items-center gap-3">
+                  <Clock className="h-5 w-5 text-primary shrink-0" />
+                  <div>
+                    <span className="font-semibold text-foreground">Company Baseline Fallback: </span>
+                    <span className="text-muted-foreground">
+                      {(company.workingDaysPerMonth ?? 26)} Days × {(company.workingHoursPerDay ?? 8)} Hours ={" "}
+                      <strong className="text-foreground">{(company.workingDaysPerMonth ?? 26) * (company.workingHoursPerDay ?? 8)} Scheduled Hours / Month</strong>
+                    </span>
+                  </div>
+                </div>
+                <span className="text-[11px] text-primary font-medium">Shifts in Shift Master override this</span>
+              </div>
+            </CardContent>
+          </Card>
+
+          {/* Section 2: Late Come Restriction Settings */}
+          <div className="rounded-2xl border border-amber-500/25 bg-card p-6 shadow-xs space-y-5">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div className="flex items-start gap-3.5">
+                <div className="h-11 w-11 rounded-xl bg-amber-500/10 border border-amber-500/20 flex items-center justify-center shrink-0">
+                  <Timer className="h-5 w-5 text-amber-600 dark:text-amber-400" />
+                </div>
+                <div>
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <h2 className="font-display text-lg font-semibold text-foreground">
+                      Late Punch Deductions &amp; Restriction Settings
+                    </h2>
+                    <span
+                      className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider border ${
+                        company.latePunchControlEnabled
+                          ? "bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-500/25"
+                          : "bg-muted text-muted-foreground border-border"
+                      }`}
+                    >
+                      {company.latePunchControlEnabled ? "Active" : "Disabled"}
+                    </span>
+                  </div>
+                  <p className="text-xs text-muted-foreground mt-1">
+                    Track monthly late check-ins by count or cumulative hours, deduct excess late minutes from Short Permission balances, or auto-convert excess late punches to Half-Day (HD).
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-3 self-end sm:self-center bg-muted/40 px-3.5 py-2 rounded-xl border border-border">
+                <span className="text-xs font-semibold text-foreground">
+                  {company.latePunchControlEnabled ? "Enabled" : "Disabled"}
+                </span>
+                <Switch
+                  checked={Boolean(company.latePunchControlEnabled)}
+                  onCheckedChange={(checked) => {
+                    setCompany({
+                      latePunchControlEnabled: checked,
+                      lateLimitType: company.lateLimitType || "days",
+                      maxLateDaysPerMonth: company.maxLateDaysPerMonth ?? 5,
+                      maxLateHoursPerMonth: company.maxLateHoursPerMonth ?? 3,
+                    });
+                    toast.success(
+                      checked
+                        ? "Late Punch Deductions & Restriction Settings enabled"
+                        : "Late Punch Deductions & Restriction Settings disabled"
+                    );
+                  }}
+                />
+              </div>
+            </div>
+
+            <div
+              className={`grid transition-all duration-300 ease-in-out ${
+                company.latePunchControlEnabled
+                  ? "grid-rows-[1fr] opacity-100 pt-3 border-t border-border/60"
+                  : "grid-rows-[0fr] opacity-0 pointer-events-none"
+              }`}
+            >
+              <div className="overflow-hidden space-y-5">
+                <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                  {/* Step 1: Late Threshold Mode Switch */}
+                  <div className="rounded-xl border border-border bg-muted/15 p-4 space-y-4">
+                    <div className="flex items-center justify-between gap-3 flex-wrap">
+                      <div>
+                        <h3 className="text-sm font-bold text-foreground flex items-center gap-2">
+                          <span className="inline-flex h-5 px-1.5 items-center justify-center rounded-md bg-amber-500/15 text-amber-700 dark:text-amber-400 text-[10px] font-bold uppercase">
+                            Step 1
+                          </span>
+                          Late Threshold Mode
+                        </h3>
+                        <p className="text-[11px] text-muted-foreground mt-0.5">
+                          Choose whether monthly late limits are evaluated by day count or cumulative hours.
+                        </p>
+                      </div>
+
+                      {/* Segmented Switch: By Days vs By Hours */}
+                      <div className="inline-flex items-center rounded-xl border border-border bg-background p-1 text-xs">
+                        <button
+                          type="button"
+                          onClick={() => setCompany({ lateLimitType: "days" })}
+                          className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-semibold transition-all ${
+                            (company.lateLimitType || "days") === "days"
+                              ? "bg-amber-500 text-white shadow-xs"
+                              : "text-muted-foreground hover:text-foreground"
+                          }`}
+                        >
+                          <CalendarDays className="h-3.5 w-3.5" />
+                          By Days
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setCompany({ lateLimitType: "hours" })}
+                          className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-semibold transition-all ${
+                            company.lateLimitType === "hours"
+                              ? "bg-amber-500 text-white shadow-xs"
+                              : "text-muted-foreground hover:text-foreground"
+                          }`}
+                        >
+                          <Clock className="h-3.5 w-3.5" />
+                          By Hours
+                        </button>
+                      </div>
+                    </div>
+
+                    {(company.lateLimitType || "days") === "days" ? (
+                      <div className="space-y-2 pt-2 border-t border-border/60">
+                        <Label className="text-xs font-semibold text-foreground">
+                          Max Allowed Late Days per Month
+                        </Label>
+                        <div className="flex items-center gap-2">
+                          <Input
+                            type="number"
+                            min={0}
+                            value={company.maxLateDaysPerMonth ?? 5}
+                            onChange={(e) => {
+                              const val = Math.max(0, Number(e.target.value) || 0);
+                              setCompany({ maxLateDaysPerMonth: val });
+                            }}
+                            className="w-28 font-semibold"
+                          />
+                          <span className="text-xs text-muted-foreground font-medium">
+                            Late Days / Month (Breaches on Day {(company.maxLateDaysPerMonth ?? 5) + 1})
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-muted-foreground leading-relaxed">
+                          Employees can punch in late up to {company.maxLateDaysPerMonth ?? 5} days per month without penalty. Exceeding {company.maxLateDaysPerMonth ?? 5} days triggers the Next Step Action.
+                        </p>
+                      </div>
+                    ) : (
+                      <div className="space-y-2 pt-2 border-t border-border/60">
+                        <Label className="text-xs font-semibold text-foreground">
+                          Max Cumulative Late Hours per Month
+                        </Label>
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <Input
+                            type="number"
+                            min={0}
+                            step="0.5"
+                            value={company.maxLateHoursPerMonth ?? 3}
+                            onChange={(e) => {
+                              const val = Math.max(0, Number(e.target.value) || 0);
+                              setCompany({ maxLateHoursPerMonth: val });
+                            }}
+                            className="w-28 font-semibold"
+                          />
+                          <span className="text-xs text-muted-foreground font-medium">
+                            Hours ({Math.round((company.maxLateHoursPerMonth ?? 3) * 60)} minutes / month)
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-muted-foreground leading-relaxed">
+                          Cumulative late minutes across the month are tracked. Once cumulative late time exceeds {company.maxLateHoursPerMonth ?? 3} hours, the Next Step Action triggers.
+                        </p>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Step 2: Next Step Penalty Actions (When Limit is Exceeded) */}
+                  <div className="rounded-xl border border-border bg-muted/15 p-4 space-y-4">
+                    <div>
+                      <h3 className="text-sm font-bold text-foreground flex items-center gap-2">
+                        <span className="inline-flex h-5 px-1.5 items-center justify-center rounded-md bg-indigo-500/15 text-indigo-700 dark:text-indigo-400 text-[10px] font-bold uppercase">
+                          Step 2
+                        </span>
+                        Next Step Penalty Actions (When Limit is Exceeded)
+                      </h3>
+                      <p className="text-[11px] text-muted-foreground mt-0.5">
+                        Configure automatic actions once an employee breaches their monthly late threshold.
+                      </p>
+                    </div>
+
+                    {/* Option 1 Toggle: Deduct from Short Permission */}
+                    <div className="rounded-xl border border-indigo-500/20 bg-indigo-500/5 p-3.5 space-y-1.5">
+                      <div className="flex items-center justify-between gap-3">
+                        <Label className="text-xs font-bold text-indigo-700 dark:text-indigo-300">
+                          Deduct from Short Permission
+                        </Label>
+                        <Switch
+                          checked={Boolean(company.latePermissionDeductionEnabled)}
+                          onCheckedChange={(checked) =>
+                            setCompany({ latePermissionDeductionEnabled: checked })
+                          }
+                        />
+                      </div>
+                      <p className="text-[11px] text-muted-foreground leading-relaxed">
+                        Automatically deduct excess late minutes from the employee&apos;s available monthly Short Permission balance.
+                      </p>
+                    </div>
+
+                    {/* Option 2 Toggle: Convert to Half-Day (HD) */}
+                    <div className="rounded-xl border border-orange-500/20 bg-orange-500/5 p-3.5 space-y-1.5">
+                      <div className="flex items-center justify-between gap-3">
+                        <Label className="text-xs font-bold text-orange-700 dark:text-orange-300">
+                          Convert to Half-Day (HD)
+                        </Label>
+                        <Switch
+                          checked={Boolean(company.lateHalfDayConversionEnabled)}
+                          onCheckedChange={(checked) =>
+                            setCompany({ lateHalfDayConversionEnabled: checked })
+                          }
+                        />
+                      </div>
+                      <p className="text-[11px] text-muted-foreground leading-relaxed">
+                        Once the late limit is exceeded (and any available Short Permission balance is exhausted), every subsequent late punch in the month automatically converts that day&apos;s status to Half-Day (0.5 Paid Day).
+                      </p>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* Save Button for Policies */}
+          <div className="flex justify-end pt-2">
+            <Button
+              onClick={async () => {
+                setSavingPolicies(true);
+                try {
+                  await saveAllCompanySettings();
+                  toast.success("Roster and workday settings saved to cloud database!");
+                } catch (e: any) {
+                  toast.error("Failed to save settings: " + (e?.message || e));
+                } finally {
+                  setSavingPolicies(false);
+                }
+              }}
+              disabled={savingPolicies}
+              className="gap-2 bg-primary text-primary-foreground font-semibold px-6 h-10 rounded-xl shadow-xs"
+            >
+              {savingPolicies ? <RefreshCw className="h-4 w-4 animate-spin" /> : <CheckCircle2 className="h-4 w-4" />}
+              <span>{savingPolicies ? "Saving Settings..." : "Save Settings"}</span>
+            </Button>
+          </div>
+        </div>
+      )}
+
       {/* DIALOG 1: CREATE / EDIT SHIFT MASTER */}
       <Dialog open={shiftDialogOpen} onOpenChange={setShiftDialogOpen}>
-        <DialogContent className="max-w-lg">
+        <DialogContent className="max-w-lg max-h-[90vh] overflow-y-auto p-5 sm:p-6">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
               <Clock className="h-5 w-5 text-primary" />
@@ -857,7 +1490,7 @@ function ShiftRosterPage() {
             </DialogDescription>
           </DialogHeader>
 
-          <form onSubmit={handleSaveShift} className="space-y-4 pt-2">
+          <form onSubmit={handleSaveShift} className="space-y-3.5 pt-1">
             <div className="grid grid-cols-2 gap-3">
               <div className="space-y-1">
                 <Label className="text-xs">Shift Name *</Label>
@@ -884,23 +1517,144 @@ function ShiftRosterPage() {
             <div className="grid grid-cols-2 gap-3">
               <div className="space-y-1">
                 <Label className="text-xs">Shift Start Time *</Label>
-                <Input
-                  type="time"
-                  value={shiftForm.start || "09:00"}
-                  onChange={(e) => setShiftForm({ ...shiftForm, start: e.target.value })}
-                  required
-                  className="text-xs"
+                <TimePicker12Hour
+                  value={shiftForm.start || "09:00 AM"}
+                  onChange={(newStart) => {
+                    const newSpan = getClockSpanHours(newStart, shiftForm.end || "06:00 PM");
+                    setShiftForm((prev) => ({
+                      ...prev,
+                      start: newStart,
+                      workingHours: prev.workingHours && prev.workingHours > newSpan ? newSpan : prev.workingHours,
+                    }));
+                  }}
                 />
               </div>
 
               <div className="space-y-1">
                 <Label className="text-xs">Shift End Time *</Label>
-                <Input
-                  type="time"
-                  value={shiftForm.end || "18:00"}
-                  onChange={(e) => setShiftForm({ ...shiftForm, end: e.target.value })}
-                  required
-                  className="text-xs"
+                <TimePicker12Hour
+                  value={shiftForm.end || "06:00 PM"}
+                  onChange={(newEnd) => {
+                    const newSpan = getClockSpanHours(shiftForm.start || "09:00 AM", newEnd);
+                    setShiftForm((prev) => ({
+                      ...prev,
+                      end: newEnd,
+                      workingHours: prev.workingHours && prev.workingHours > newSpan ? newSpan : prev.workingHours,
+                    }));
+                  }}
+                />
+              </div>
+            </div>
+
+            {/* Standard Work Hours & Target Work Days */}
+            {(() => {
+              const currentSpan = getClockSpanHours(shiftForm.start || "09:00 AM", shiftForm.end || "06:00 PM");
+              const isOverSpan = (shiftForm.workingHours ?? (company.workingHoursPerDay ?? 8)) > currentSpan;
+
+              return (
+                <div className="grid grid-cols-2 gap-3">
+                  <div className="space-y-1">
+                    <div className="flex items-center justify-between">
+                      <Label className="text-xs">Standard Work Hours / Day</Label>
+                      <span className="text-[10px] text-muted-foreground font-mono">
+                        Max: {currentSpan}h
+                      </span>
+                    </div>
+                    <Input
+                      type="number"
+                      step="0.5"
+                      min="1"
+                      max={currentSpan}
+                      placeholder={String(Math.min(company.workingHoursPerDay ?? 8, currentSpan))}
+                      value={shiftForm.workingHours ?? ""}
+                      onChange={(e) => {
+                        const val = e.target.value ? +e.target.value : undefined;
+                        if (val !== undefined && val > currentSpan) {
+                          toast.warning(`Standard hours cannot be more than the set work time (${currentSpan}h).`);
+                          setShiftForm((prev) => ({
+                            ...prev,
+                            workingHours: currentSpan,
+                          }));
+                        } else {
+                          setShiftForm((prev) => ({
+                            ...prev,
+                            workingHours: val,
+                          }));
+                        }
+                      }}
+                      className={cn("text-xs", isOverSpan && "border-destructive text-destructive focus-visible:ring-destructive")}
+                    />
+                    {isOverSpan && (
+                      <p className="text-[10px] text-destructive font-medium">
+                        Standard hours cannot exceed set work time ({currentSpan} hrs).
+                      </p>
+                    )}
+                  </div>
+
+                  <div className="space-y-1">
+                    <Label className="text-xs">Target Work Days / Month</Label>
+                    <Input
+                      type="number"
+                      step="1"
+                      min="1"
+                      max="31"
+                      placeholder={String(company.workingDaysPerMonth ?? 26)}
+                      value={shiftForm.workingDaysPerMonth ?? ""}
+                      onChange={(e) =>
+                        setShiftForm({
+                          ...shiftForm,
+                          workingDaysPerMonth: e.target.value ? +e.target.value : undefined,
+                        })
+                      }
+                      className="text-xs"
+                    />
+                  </div>
+                </div>
+              );
+            })()}
+
+            {/* Saturday & Sunday Working Day Toggles */}
+            <div className="grid grid-cols-2 gap-3 p-3 rounded-xl border border-border/70 bg-muted/20">
+              <div className="flex items-center justify-between gap-3">
+                <div className="space-y-0.5">
+                  <Label htmlFor="toggle-sat-work" className="text-xs font-semibold cursor-pointer">
+                    Saturday Working Day
+                  </Label>
+                  <p className="text-[10px] text-muted-foreground">
+                    {shiftForm.isSaturdayWorking !== false ? "Working Day" : "Weekly Off"}
+                  </p>
+                </div>
+                <Switch
+                  id="toggle-sat-work"
+                  checked={shiftForm.isSaturdayWorking !== false}
+                  onCheckedChange={(checked) =>
+                    setShiftForm((prev) => ({
+                      ...prev,
+                      isSaturdayWorking: checked,
+                      workingDaysPerMonth: checked ? 26 : 22,
+                    }))
+                  }
+                />
+              </div>
+
+              <div className="flex items-center justify-between gap-3">
+                <div className="space-y-0.5">
+                  <Label htmlFor="toggle-sun-work" className="text-xs font-semibold cursor-pointer">
+                    Sunday Working Day
+                  </Label>
+                  <p className="text-[10px] text-muted-foreground">
+                    {Boolean(shiftForm.isSundayWorking) ? "Working Day" : "Weekly Off"}
+                  </p>
+                </div>
+                <Switch
+                  id="toggle-sun-work"
+                  checked={Boolean(shiftForm.isSundayWorking)}
+                  onCheckedChange={(checked) =>
+                    setShiftForm((prev) => ({
+                      ...prev,
+                      isSundayWorking: checked,
+                    }))
+                  }
                 />
               </div>
             </div>
@@ -974,14 +1728,16 @@ function ShiftRosterPage() {
               </div>
             </div>
 
-            <div className="space-y-1">
-              <Label className="text-xs">Description / Guidelines</Label>
-              <Textarea
+            {/* Description / Guidelines (Horizontal Alignment) */}
+            <div className="flex items-center gap-3">
+              <Label className="text-xs whitespace-nowrap shrink-0 w-24 font-medium">
+                Description
+              </Label>
+              <Input
                 placeholder="Optional shift notes or handover guidelines..."
                 value={shiftForm.description || ""}
                 onChange={(e) => setShiftForm({ ...shiftForm, description: e.target.value })}
-                rows={2}
-                className="text-xs"
+                className="text-xs flex-1"
               />
             </div>
 
@@ -1023,7 +1779,7 @@ function ShiftRosterPage() {
                     <SelectItem value="off">🏖️ Weekly Off / Holiday</SelectItem>
                     {shifts.map((s) => (
                       <SelectItem key={s.id} value={s.id}>
-                        {s.name} ({s.start} – {s.end}) {s.code ? `[${s.code}]` : ""}
+                        {s.name} ({formatTo12Hour(s.start)} – {formatTo12Hour(s.end)}) {s.code ? `[${s.code}]` : ""}
                       </SelectItem>
                     ))}
                   </SelectContent>
@@ -1210,7 +1966,7 @@ function ShiftRosterPage() {
                     <SelectItem value="off">🏖️ Mark as Weekly Off</SelectItem>
                     {shifts.map((s) => (
                       <SelectItem key={s.id} value={s.id}>
-                        {s.name} ({s.start} – {s.end})
+                        {s.name} ({formatTo12Hour(s.start)} – {formatTo12Hour(s.end)})
                       </SelectItem>
                     ))}
                   </SelectContent>
@@ -1400,7 +2156,7 @@ function BulkRosterUploadDialog({
             <div className="flex flex-wrap gap-1.5 items-center">
               {shifts.map((s) => (
                 <Badge key={s.id} variant="outline" className="text-[11px] bg-background">
-                  <span className="font-mono font-bold mr-1 text-primary">{s.code || s.name}</span>: {s.start} - {s.end}
+                  <span className="font-mono font-bold mr-1 text-primary">{s.code || s.name}</span>: {formatTo12Hour(s.start)} - {formatTo12Hour(s.end)}
                 </Badge>
               ))}
               <Badge variant="outline" className="text-[11px] bg-background border-dashed text-muted-foreground">

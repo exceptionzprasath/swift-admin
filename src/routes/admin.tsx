@@ -52,6 +52,7 @@ import {
   ScanFace,
   KeyRound,
   MessageCircle,
+  LayoutGrid,
 } from "lucide-react";
 import { CreatonsAiIcon } from "@/components/icons/creatons-ai-icon";
 import { Button } from "@/components/ui/button";
@@ -78,6 +79,13 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/comp
 import { SwiftAiCopilot } from "@/components/swift-ai-copilot";
 import { LiveNotificationBell } from "@/components/live-notification-bell";
 import { AdminInternalChat } from "@/components/internal-chat";
+import {
+  DEFAULT_SIDEBAR_ITEMS,
+  getOrderedNavItems,
+  getSavedSidebarOrder,
+  getSavedHiddenSidebarItems,
+  type NavItemConfig,
+} from "@/lib/sidebar-config";
 
 export const Route = createFileRoute("/admin")({
   head: () => ({ meta: [{ title: "Admin · CreatonsHR" }] }),
@@ -89,13 +97,14 @@ export function getPathModuleKey(currentPath: string): ModuleKey | null {
   if (currentPath.startsWith("/admin/requests")) return "requests";
   if (currentPath.startsWith("/admin/grievances")) return "requests";
   if (currentPath.startsWith("/admin/ai")) return "ai";
+  if (currentPath.startsWith("/admin/app-hub")) return null;
   if (currentPath.startsWith("/admin/team-chat")) return "teamChat";
   if (currentPath.startsWith("/admin/whatsapp")) return "whatsapp";
   if (currentPath.startsWith("/admin/notices")) return "notices";
   if (currentPath.startsWith("/admin/employees")) return "employees";
   if (currentPath.startsWith("/admin/past-employees")) return "pastEmployees";
   if (currentPath.startsWith("/admin/attendance")) return "attendance";
-  if (currentPath.startsWith("/admin/common-attendance")) return "attendance";
+  if (currentPath.startsWith("/admin/common-attendance")) return null;
   if (currentPath.startsWith("/admin/leave-calendar")) return "leaveCalendar";
   if (currentPath.startsWith("/admin/shift-roster")) return "shiftRoster";
   if (currentPath.startsWith("/admin/payroll")) return "payroll";
@@ -111,10 +120,21 @@ export function getPathModuleKey(currentPath: string): ModuleKey | null {
   return null;
 }
 
+const isNavActive = (currentPath: string, targetPath: string, exact?: boolean) => {
+  if (exact || targetPath === "/admin") {
+    return currentPath === targetPath || currentPath === targetPath + "/";
+  }
+  return (
+    currentPath === targetPath ||
+    currentPath.startsWith(targetPath + "/") ||
+    currentPath.startsWith(targetPath + "?")
+  );
+};
+
 function getSelectedMenuName(currentPath: string): string {
   if (currentPath === "/admin" || currentPath === "/admin/") return "Dashboard";
-  const matched = nav
-    .filter((n) => !n.exact && currentPath.startsWith(n.to))
+  const matched = DEFAULT_SIDEBAR_ITEMS
+    .filter((n) => isNavActive(currentPath, n.to, n.exact))
     .sort((a, b) => b.to.length - a.to.length)[0];
   if (matched) return matched.label;
   if (currentPath.startsWith("/admin/roles")) return "Roles & Responsibilities";
@@ -124,46 +144,6 @@ function getSelectedMenuName(currentPath: string): string {
   if (currentPath.startsWith("/admin/salary-revision")) return "Salary Revision";
   return "Dashboard";
 }
-
-type NavItem = {
-  to: string;
-  label: string;
-  icon: React.ComponentType<{ className?: string }>;
-  moduleKey?: ModuleKey;
-  exact?: boolean;
-  comingSoon?: boolean;
-  badge?: string | number;
-};
-
-const nav: NavItem[] = [
-  { to: "/admin", label: "Dashboard", icon: LayoutDashboard, moduleKey: "dashboard", exact: true },
-  { to: "/admin/requests", label: "Requests & Approvals", icon: Inbox, moduleKey: "requests" },
-  { to: "/admin/ai", label: "CREATONS AI", icon: CreatonsAiIcon, moduleKey: "ai", badge: "AI" },
-  { to: "/admin/team-chat", label: "Team Chat", icon: MessagesSquare, moduleKey: "teamChat" },
-  { to: "/admin/notices", label: "Notice Board", icon: Megaphone, moduleKey: "notices" },
-  { to: "/admin/employees", label: "Employees", icon: Users, moduleKey: "employees" },
-  { to: "/admin/past-employees", label: "Past Employees", icon: UserX, moduleKey: "pastEmployees" },
-  { to: "/admin/attendance", label: "Attendance", icon: CalendarCheck, moduleKey: "attendance" },
-  { to: "/admin/leave-calendar", label: "Leave Calendar", icon: CalendarDays, moduleKey: "leaveCalendar" },
-  { to: "/admin/shift-roster", label: "Shift Roster", icon: Clock, moduleKey: "shiftRoster" },
-  { to: "/admin/common-attendance", label: "Attendance Kiosk", icon: ScanFace, moduleKey: "attendance" },
-  { to: "/admin/payroll", label: "Payroll", icon: Calculator, moduleKey: "payroll" },
-  { to: "/admin/documentation-alt", label: "Documentations", icon: FileText, moduleKey: "documentation" },
-  { to: "/admin/approval-settings", label: "Approval Settings", icon: SlidersHorizontal, moduleKey: "approvalSettings" },
-  { to: "/admin/roles", label: "Roles & Responsibilities", icon: ShieldCheck, moduleKey: "roles" },
-  { to: "/admin/branches", label: "Branches", icon: Building2, moduleKey: "branches" },
-  { to: "/admin/org", label: "Organization", icon: Network, moduleKey: "org" },
-  { to: "/admin/vault", label: "Vault", icon: FolderLock, moduleKey: "vault" },
-  { to: "/admin/lifecycle", label: "AI Lifecycle", icon: Rocket, comingSoon: true },
-  { to: "/admin/reports", label: "Reports", icon: BarChart3, comingSoon: true },
-  { to: "/admin/assets", label: "Assets", icon: Package, comingSoon: true },
-  { to: "/admin/compliance", label: "Compliance AI", icon: Scale, comingSoon: true },
-  { to: "/admin/compliance-docs", label: "Compliance Docs", icon: ShieldCheck, comingSoon: true },
-  { to: "/admin/audit", label: "Audit Log", icon: ShieldCheck, comingSoon: true },
-  { to: "/admin/subscription", label: "Subscription", icon: CreditCard, comingSoon: true },
-  { to: "/admin/renewals", label: "Renewal Scheduler", icon: BellRing, comingSoon: true },
-  { to: "/admin/settings", label: "Settings", icon: Settings, moduleKey: "settings" },
-];
 
 function AdminLayout() {
   const navigate = useNavigate();
@@ -180,6 +160,23 @@ function AdminLayout() {
   const docRequests = useStore((s) => s.docRequests || []);
   const grievances = useStore((s) => s.grievances || []);
   const selectedMenuName = getSelectedMenuName(path);
+
+  // Listen for sidebar order/visibility changes
+  const [sidebarVersion, setSidebarVersion] = useState(0);
+
+  useEffect(() => {
+    const handleOrderChange = () => {
+      setSidebarVersion((v) => v + 1);
+    };
+    window.addEventListener("creatons:sidebar-order-changed", handleOrderChange);
+    return () => window.removeEventListener("creatons:sidebar-order-changed", handleOrderChange);
+  }, []);
+
+  const orderedNav = useMemo(() => {
+    const customOrder = company.sidebarOrder || getSavedSidebarOrder();
+    const hiddenItems = company.sidebarHiddenItems || getSavedHiddenSidebarItems();
+    return getOrderedNavItems(customOrder, hiddenItems);
+  }, [company.sidebarOrder, company.sidebarHiddenItems, sidebarVersion]);
 
   // Live count of pending requests awaiting action
   const pendingRequestsCount = useMemo(() => {
@@ -334,7 +331,7 @@ function AdminLayout() {
 
   // Filter navigation items by role sidebar visibility and search query, injecting dynamic live pending badge
   const filteredNav = useMemo(() => {
-    let list = nav.map((item) => {
+    let list = orderedNav.map((item) => {
       if (item.to === "/admin/requests" || item.moduleKey === "requests") {
         return {
           ...item,
@@ -345,6 +342,11 @@ function AdminLayout() {
     });
     if (activePermissions) {
       list = list.filter((item) => {
+        if (item.to === "/admin/app-hub") {
+          const chatPerm = activePermissions?.teamChat?.enabledInSidebar ?? true;
+          const noticePerm = activePermissions?.notices?.enabledInSidebar ?? true;
+          return chatPerm || noticePerm;
+        }
         if (!item.moduleKey) return true;
         const perm = activePermissions[item.moduleKey];
         return perm ? perm.enabledInSidebar && perm.canRead : true;
@@ -421,6 +423,15 @@ function AdminLayout() {
       );
     }
 
+    return (
+      <div className="min-h-screen bg-background text-foreground flex flex-col">
+        <Outlet />
+      </div>
+    );
+  }
+
+  // Standalone Full-Screen Common Attendance Portal (Kiosk Terminal)
+  if (path === "/admin/common-attendance") {
     return (
       <div className="min-h-screen bg-background text-foreground flex flex-col">
         <Outlet />
@@ -601,7 +612,7 @@ function AdminLayout() {
           {/* Continuous Navigation List (High-Contrast Theme-Adaptive Active & Inactive Styling) */}
           <nav className={`overflow-y-auto flex-1 no-scrollbar ${collapsed ? "flex flex-col items-center gap-3.5 py-3 px-2 w-full" : "space-y-1.5 p-3 pt-1.5"}`}>
             {filteredNav.map((n) => {
-              const active = n.exact ? path === n.to : path.startsWith(n.to);
+              const active = isNavActive(path, n.to, n.exact);
               const hasNumericBadge = typeof n.badge === "number" && n.badge > 0;
               return collapsed ? (
                 <Tooltip key={n.to}>
@@ -791,7 +802,7 @@ function AdminLayout() {
     </TooltipProvider>
   );
 
-  const isFullBleed = path === "/admin/team-chat" || path.startsWith("/admin/team-chat");
+  const isFullBleed = path === "/admin/team-chat" || path.startsWith("/admin/team-chat") || path === "/admin/app-hub" || path.startsWith("/admin/app-hub");
 
   return (
     <div className={`flex bg-background text-foreground transition-colors duration-200 ${isFullBleed ? "h-screen max-h-screen overflow-hidden" : "min-h-screen"}`}>
@@ -995,12 +1006,12 @@ function AdminLayout() {
                   <DropdownMenuSeparator />
                   {(!activePermissions || (activePermissions.org?.canRead && activePermissions.org?.enabledInSidebar)) && (
                     <DropdownMenuItem onClick={() => navigate({ to: "/admin/org" })}>
-                      <Building2 className="h-4 w-4 mr-2 text-primary" /> Organization
+                      <Network className="h-4 w-4 mr-2 text-primary" /> Organization
                     </DropdownMenuItem>
                   )}
                   {(!activePermissions || (activePermissions.branches?.canRead && activePermissions.branches?.enabledInSidebar)) && (
-                    <DropdownMenuItem onClick={() => navigate({ to: "/admin/branches" })}>
-                      <Network className="h-4 w-4 mr-2 text-primary" /> Branches
+                    <DropdownMenuItem onClick={() => navigate({ to: "/admin/org", search: (prev: any) => ({ ...prev, tab: "branches" }) as any })}>
+                      <Building2 className="h-4 w-4 mr-2 text-primary" /> Branches
                     </DropdownMenuItem>
                   )}
                   {(!activePermissions || (activePermissions.vault?.canRead && activePermissions.vault?.enabledInSidebar)) && (
