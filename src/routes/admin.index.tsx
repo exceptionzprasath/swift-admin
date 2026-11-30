@@ -45,7 +45,7 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
-import { useRolePreview, type DashboardViewType } from "@/lib/roles-permissions";
+import { useRolePreview, useActiveRolePermissions, type DashboardViewType } from "@/lib/roles-permissions";
 import { DashboardHeroCarousel } from "@/components/dashboard-hero-carousel";
 import {
   Dialog,
@@ -107,6 +107,17 @@ function Dashboard() {
 
   const { previewRoleId } = useRolePreview();
   const roles = useStore((s) => s.roles || []);
+  const {
+    canViewPayroll,
+    canViewEmployees,
+    canViewAttendance,
+    canViewLeaves,
+    canViewShiftRoster,
+    canViewRequests,
+    canViewDocumentation,
+    canViewNotices,
+    canViewAi,
+  } = useActiveRolePermissions();
 
   // Live Sync on Mount / Tenant Switch
   useEffect(() => {
@@ -134,28 +145,38 @@ function Dashboard() {
   const activeDashboardType: DashboardViewType = activeRole?.dashboardView || "hr";
 
   useEffect(() => {
-    if (activeDashboardType === "finance") {
+    if (activeDashboardType === "finance" && canViewPayroll) {
       setGraphMetric("payroll");
       setPieMetric("department");
-    } else if (activeDashboardType === "hr") {
+    } else if (activeDashboardType === "hr" && canViewEmployees) {
       setGraphMetric("kyc");
       setPieMetric("department");
-    } else {
+    } else if (canViewAttendance) {
       setGraphMetric("attendance");
       setPieMetric("attendance");
+    } else {
+      setGraphMetric("headcount");
+      setPieMetric("department");
     }
-  }, [activeDashboardType]);
+  }, [activeDashboardType, canViewPayroll, canViewEmployees, canViewAttendance]);
 
-  // Unified live normalized requests identical to Side Panel (/admin/requests)
+  // Unified live normalized requests identical to Side Panel (/admin/requests), filtered by linked module permissions
   const normalizedRequests: NormalizedRequest[] = useMemo(() => {
-    return getNormalizedRequests({
+    const rawList = getNormalizedRequests({
       requests,
       leaves,
       docRequests,
       grievances,
       employees,
     });
-  }, [requests, leaves, docRequests, grievances, employees]);
+    return rawList.filter((r) => {
+      if (r.category === "loan" && !canViewPayroll) return false;
+      if (r.category === "leave" && !canViewLeaves) return false;
+      if (r.category === "attendance" && !canViewAttendance) return false;
+      if (r.category === "document" && !canViewDocumentation) return false;
+      return true;
+    });
+  }, [requests, leaves, docRequests, grievances, employees, canViewPayroll, canViewLeaves, canViewAttendance, canViewDocumentation]);
 
   const pendingRequestsList = useMemo(
     () => normalizedRequests.filter((r) => r.status === "Pending" || r.status === "In Progress" || r.status === "Escalated"),
@@ -494,56 +515,80 @@ function Dashboard() {
     "var(--palette-c6, #6366f1)",
   ];
 
-  // Quick Shortcuts Configuration
+  // Quick Shortcuts Configuration (filtered by linked module permissions)
   const shortcuts = [
-    {
-      label: "Add Employee",
-      desc: "Onboard new staff",
-      icon: UserPlus,
-      to: "/admin/employees",
-      color: "text-blue-500",
-      bg: "bg-blue-500/10 hover:bg-blue-500/20 border-blue-500/20",
-    },
-    {
-      label: "Shift Roster",
-      desc: "Assign & schedule shifts",
-      icon: Clock3,
-      to: "/admin/shift-roster",
-      color: "text-purple-500",
-      bg: "bg-purple-500/10 hover:bg-purple-500/20 border-purple-500/20",
-    },
-    {
-      label: "Run Payroll",
-      desc: "Generate monthly payouts",
-      icon: IndianRupee,
-      to: "/admin/payroll",
-      color: "text-emerald-500",
-      bg: "bg-emerald-500/10 hover:bg-emerald-500/20 border-emerald-500/20",
-    },
-    {
-      label: "Broadcast Notice",
-      desc: "Publish company circulars",
-      icon: Megaphone,
-      to: "/admin/notices",
-      color: "text-amber-500",
-      bg: "bg-amber-500/10 hover:bg-amber-500/20 border-amber-500/20",
-    },
-    {
-      label: "Documentation",
-      desc: "Letters, NDAs & templates",
-      icon: FileText,
-      to: "/admin/documentation-alt",
-      color: "text-teal-500",
-      bg: "bg-teal-500/10 hover:bg-teal-500/20 border-teal-500/20",
-    },
-    {
-      label: "Swift AI Hub",
-      desc: "Query workforce intelligence",
-      icon: Bot,
-      to: "/admin/ai",
-      color: "text-indigo-500",
-      bg: "bg-indigo-500/10 hover:bg-indigo-500/20 border-indigo-500/20",
-    },
+    ...(canViewEmployees
+      ? [
+          {
+            label: "Add Employee",
+            desc: "Onboard new staff",
+            icon: UserPlus,
+            to: "/admin/employees",
+            color: "text-blue-500",
+            bg: "bg-blue-500/10 hover:bg-blue-500/20 border-blue-500/20",
+          },
+        ]
+      : []),
+    ...(canViewShiftRoster
+      ? [
+          {
+            label: "Shift Roster",
+            desc: "Assign & schedule shifts",
+            icon: Clock3,
+            to: "/admin/shift-roster",
+            color: "text-purple-500",
+            bg: "bg-purple-500/10 hover:bg-purple-500/20 border-purple-500/20",
+          },
+        ]
+      : []),
+    ...(canViewPayroll
+      ? [
+          {
+            label: "Run Payroll",
+            desc: "Generate monthly payouts",
+            icon: IndianRupee,
+            to: "/admin/payroll",
+            color: "text-emerald-500",
+            bg: "bg-emerald-500/10 hover:bg-emerald-500/20 border-emerald-500/20",
+          },
+        ]
+      : []),
+    ...(canViewNotices
+      ? [
+          {
+            label: "Broadcast Notice",
+            desc: "Publish company circulars",
+            icon: Megaphone,
+            to: "/admin/notices",
+            color: "text-amber-500",
+            bg: "bg-amber-500/10 hover:bg-amber-500/20 border-amber-500/20",
+          },
+        ]
+      : []),
+    ...(canViewDocumentation
+      ? [
+          {
+            label: "Documentation",
+            desc: "Letters, NDAs & templates",
+            icon: FileText,
+            to: "/admin/documentation-alt",
+            color: "text-teal-500",
+            bg: "bg-teal-500/10 hover:bg-teal-500/20 border-teal-500/20",
+          },
+        ]
+      : []),
+    ...(canViewAi
+      ? [
+          {
+            label: "Swift AI Hub",
+            desc: "Query workforce intelligence",
+            icon: Bot,
+            to: "/admin/ai",
+            color: "text-indigo-500",
+            bg: "bg-indigo-500/10 hover:bg-indigo-500/20 border-indigo-500/20",
+          },
+        ]
+      : []),
   ];
 
   // Comprehensive chronologically sorted Recent Activities Feed
@@ -560,66 +605,74 @@ function Dashboard() {
     }> = [];
 
     // 1. Normalized Requests (Leaves, Claims, Docs)
-    normalizedRequests.forEach((r) => {
-      list.push({
-        id: `req-${r.id}`,
-        title: `${r.employeeName} · ${r.categoryLabel}`,
-        subtitle: r.title || r.details || r.type,
-        tag: r.status.toUpperCase(),
-        badgeColor:
-          r.status === "Approved"
-            ? "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border-emerald-500/30"
-            : r.status === "Rejected"
-            ? "bg-rose-500/15 text-rose-600 dark:text-rose-400 border-rose-500/30"
-            : "bg-amber-500/15 text-amber-600 dark:text-amber-400 border-amber-500/30",
-        timestamp: r.dateStr || "Today",
-        icon: FileText,
-        avatar: r.avatarUrl,
+    if (canViewRequests) {
+      normalizedRequests.forEach((r) => {
+        list.push({
+          id: `req-${r.id}`,
+          title: `${r.employeeName} · ${r.categoryLabel}`,
+          subtitle: r.title || r.details || r.type,
+          tag: r.status.toUpperCase(),
+          badgeColor:
+            r.status === "Approved"
+              ? "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border-emerald-500/30"
+              : r.status === "Rejected"
+              ? "bg-rose-500/15 text-rose-600 dark:text-rose-400 border-rose-500/30"
+              : "bg-amber-500/15 text-amber-600 dark:text-amber-400 border-amber-500/30",
+          timestamp: r.dateStr || "Today",
+          icon: FileText,
+          avatar: r.avatarUrl,
+        });
       });
-    });
+    }
 
     // 2. Attendance & Biometric punches
-    todaysAtt.slice(0, 4).forEach((att, idx) => {
-      list.push({
-        id: `att-${att.id || idx}`,
-        title: `${att.employeeName || "Staff Member"} Checked In`,
-        subtitle: `Biometric Punch · Status: ${att.status}`,
-        tag: "ATTENDANCE",
-        badgeColor: "bg-blue-500/15 text-blue-600 dark:text-blue-400 border-blue-500/30",
-        timestamp: att.checkIn || "Today",
-        icon: UserCheck,
+    if (canViewAttendance) {
+      todaysAtt.slice(0, 4).forEach((att, idx) => {
+        list.push({
+          id: `att-${att.id || idx}`,
+          title: `${att.employeeName || "Staff Member"} Checked In`,
+          subtitle: `Biometric Punch · Status: ${att.status}`,
+          tag: "ATTENDANCE",
+          badgeColor: "bg-blue-500/15 text-blue-600 dark:text-blue-400 border-blue-500/30",
+          timestamp: att.checkIn || "Today",
+          icon: UserCheck,
+        });
       });
-    });
+    }
 
     // 3. Notices
-    notices.slice(0, 2).forEach((n) => {
-      list.push({
-        id: `not-${n.id}`,
-        title: `Notice: ${n.title}`,
-        subtitle: (n as any).body?.slice(0, 45) || (n as any).content?.slice(0, 45) || "Broadcast notice published",
-        tag: "NOTICE",
-        badgeColor: "bg-purple-500/15 text-purple-600 dark:text-purple-400 border-purple-500/30",
-        timestamp: (n as any).createdAt?.slice(0, 10) || "Recent",
-        icon: Megaphone,
+    if (canViewNotices) {
+      notices.slice(0, 2).forEach((n) => {
+        list.push({
+          id: `not-${n.id}`,
+          title: `Notice: ${n.title}`,
+          subtitle: (n as any).body?.slice(0, 45) || (n as any).content?.slice(0, 45) || "Broadcast notice published",
+          tag: "NOTICE",
+          badgeColor: "bg-purple-500/15 text-purple-600 dark:text-purple-400 border-purple-500/30",
+          timestamp: (n as any).createdAt?.slice(0, 10) || "Recent",
+          icon: Megaphone,
+        });
       });
-    });
+    }
 
     // 4. Employee onboarding
-    employees.slice(0, 2).forEach((e) => {
-      list.push({
-        id: `emp-${e.id}`,
-        title: `${e.name} joined as ${e.designation || e.department || "Staff"}`,
-        subtitle: `Staff ID: ${e.empCode || e.id} · Active Directory`,
-        tag: "NEW HIRE",
-        badgeColor: "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border-emerald-500/30",
-        timestamp: (e as any).joiningDate || "Active",
-        icon: UserPlus,
-        avatar: (e as any).avatar || e.photoDataUrl,
+    if (canViewEmployees) {
+      employees.slice(0, 2).forEach((e) => {
+        list.push({
+          id: `emp-${e.id}`,
+          title: `${e.name} joined as ${e.designation || e.department || "Staff"}`,
+          subtitle: `Staff ID: ${e.empCode || e.id} · Active Directory`,
+          tag: "NEW HIRE",
+          badgeColor: "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border-emerald-500/30",
+          timestamp: (e as any).joiningDate || "Active",
+          icon: UserPlus,
+          avatar: (e as any).avatar || e.photoDataUrl,
+        });
       });
-    });
+    }
 
     return list.slice(0, 8);
-  }, [normalizedRequests, todaysAtt, notices, employees]);
+  }, [normalizedRequests, todaysAtt, notices, employees, canViewRequests, canViewAttendance, canViewNotices, canViewEmployees]);
 
   return (
     <div className="space-y-6 max-w-[1600px] mx-auto pb-12">
@@ -951,50 +1004,58 @@ function Dashboard() {
 
               {/* Metric Switcher Pills */}
               <div className="flex items-center gap-1 p-1 rounded-full bg-muted/60 border border-border/70 self-start sm:self-auto overflow-x-auto">
-                <button
-                  type="button"
-                  onClick={() => setGraphMetric("attendance")}
-                  className={`px-3 py-1 rounded-full text-xs font-semibold transition-all cursor-pointer ${
-                    graphMetric === "attendance"
-                      ? "bg-foreground text-background shadow-xs"
-                      : "text-muted-foreground hover:text-foreground"
-                  }`}
-                >
-                  Attendance
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setGraphMetric("payroll")}
-                  className={`px-3 py-1 rounded-full text-xs font-semibold transition-all cursor-pointer ${
-                    graphMetric === "payroll"
-                      ? "bg-foreground text-background shadow-xs"
-                      : "text-muted-foreground hover:text-foreground"
-                  }`}
-                >
-                  Payroll
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setGraphMetric("headcount")}
-                  className={`px-3 py-1 rounded-full text-xs font-semibold transition-all cursor-pointer ${
-                    graphMetric === "headcount"
-                      ? "bg-foreground text-background shadow-xs"
-                      : "text-muted-foreground hover:text-foreground"
-                  }`}
-                >
-                  Headcount
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setGraphMetric("kyc")}
-                  className={`px-3 py-1 rounded-full text-xs font-semibold transition-all cursor-pointer ${
-                    graphMetric === "kyc"
-                      ? "bg-foreground text-background shadow-xs"
-                      : "text-muted-foreground hover:text-foreground"
-                  }`}
-                >
-                  KYC Status
-                </button>
+                {canViewAttendance && (
+                  <button
+                    type="button"
+                    onClick={() => setGraphMetric("attendance")}
+                    className={`px-3 py-1 rounded-full text-xs font-semibold transition-all cursor-pointer ${
+                      graphMetric === "attendance"
+                        ? "bg-foreground text-background shadow-xs"
+                        : "text-muted-foreground hover:text-foreground"
+                    }`}
+                  >
+                    Attendance
+                  </button>
+                )}
+                {canViewPayroll && (
+                  <button
+                    type="button"
+                    onClick={() => setGraphMetric("payroll")}
+                    className={`px-3 py-1 rounded-full text-xs font-semibold transition-all cursor-pointer ${
+                      graphMetric === "payroll"
+                        ? "bg-foreground text-background shadow-xs"
+                        : "text-muted-foreground hover:text-foreground"
+                    }`}
+                  >
+                    Payroll
+                  </button>
+                )}
+                {canViewEmployees && (
+                  <button
+                    type="button"
+                    onClick={() => setGraphMetric("headcount")}
+                    className={`px-3 py-1 rounded-full text-xs font-semibold transition-all cursor-pointer ${
+                      graphMetric === "headcount"
+                        ? "bg-foreground text-background shadow-xs"
+                        : "text-muted-foreground hover:text-foreground"
+                    }`}
+                  >
+                    Headcount
+                  </button>
+                )}
+                {canViewEmployees && (
+                  <button
+                    type="button"
+                    onClick={() => setGraphMetric("kyc")}
+                    className={`px-3 py-1 rounded-full text-xs font-semibold transition-all cursor-pointer ${
+                      graphMetric === "kyc"
+                        ? "bg-foreground text-background shadow-xs"
+                        : "text-muted-foreground hover:text-foreground"
+                    }`}
+                  >
+                    KYC Status
+                  </button>
+                )}
               </div>
             </div>
 
@@ -1166,83 +1227,118 @@ function Dashboard() {
 
           {/* Right Sidebar Section: 3 KPI Cards (~30% width = 4 cols on lg / 4 cols on xl) */}
           <div className="lg:col-span-4 p-5 sm:p-7 flex flex-col justify-between space-y-4 bg-muted/20">
-            {/* KPI 1: Current Payroll */}
-            <Link
-              to="/admin/payroll"
-              className="group block p-4 rounded-2xl border border-border/80 bg-card hover:border-primary/50 transition-all shadow-xs hover:shadow-md hover:-translate-y-0.5"
-            >
-              <div className="flex items-center justify-between mb-2">
-                <span className="text-xs font-bold text-muted-foreground uppercase tracking-wider">
-                  Current Payroll
-                </span>
-                <div className="h-8 w-8 rounded-xl bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 flex items-center justify-center border border-emerald-500/20 group-hover:scale-110 transition-transform">
-                  <IndianRupee className="h-4 w-4" />
+            {/* KPI 1: Current Payroll (Hidden when Payroll & Salary is disabled) */}
+            {canViewPayroll && (
+              <Link
+                to="/admin/payroll"
+                className="group block p-4 rounded-2xl border border-border/80 bg-card hover:border-primary/50 transition-all shadow-xs hover:shadow-md hover:-translate-y-0.5"
+              >
+                <div className="flex items-center justify-between mb-2">
+                  <span className="text-xs font-bold text-muted-foreground uppercase tracking-wider">
+                    Current Payroll
+                  </span>
+                  <div className="h-8 w-8 rounded-xl bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 flex items-center justify-center border border-emerald-500/20 group-hover:scale-110 transition-transform">
+                    <IndianRupee className="h-4 w-4" />
+                  </div>
                 </div>
-              </div>
-              <div className="font-display text-2xl sm:text-3xl font-bold text-foreground tracking-tight">
-                {inr(totalMonthlyCTC)}
-              </div>
-              <div className="flex items-center justify-between mt-2 text-[11px] text-muted-foreground">
-                <span>{employees.length} Active Staff</span>
-                <span className="text-primary font-semibold flex items-center gap-0.5 group-hover:translate-x-0.5 transition-transform">
-                  View <ChevronRight className="h-3 w-3" />
-                </span>
-              </div>
-            </Link>
+                <div className="font-display text-2xl sm:text-3xl font-bold text-foreground tracking-tight">
+                  {inr(totalMonthlyCTC)}
+                </div>
+                <div className="flex items-center justify-between mt-2 text-[11px] text-muted-foreground">
+                  <span>{employees.length} Active Staff</span>
+                  <span className="text-primary font-semibold flex items-center gap-0.5 group-hover:translate-x-0.5 transition-transform">
+                    View <ChevronRight className="h-3 w-3" />
+                  </span>
+                </div>
+              </Link>
+            )}
 
-            {/* KPI 2: Today's Absentees */}
-            <Link
-              to="/admin/attendance"
-              className="group block p-4 rounded-2xl border border-border/80 bg-card hover:border-rose-500/50 transition-all shadow-xs hover:shadow-md hover:-translate-y-0.5"
-            >
-              <div className="flex items-center justify-between mb-2">
-                <span className="text-xs font-bold text-muted-foreground uppercase tracking-wider">
-                  Today's Absentees
-                </span>
-                <div className="h-8 w-8 rounded-xl bg-rose-500/10 text-rose-600 dark:text-rose-400 flex items-center justify-center border border-rose-500/20 group-hover:scale-110 transition-transform">
-                  <UserX className="h-4 w-4" />
+            {/* KPI 2: Today's Absentees (Hidden when Attendance is disabled) */}
+            {canViewAttendance && (
+              <Link
+                to="/admin/attendance"
+                className="group block p-4 rounded-2xl border border-border/80 bg-card hover:border-rose-500/50 transition-all shadow-xs hover:shadow-md hover:-translate-y-0.5"
+              >
+                <div className="flex items-center justify-between mb-2">
+                  <span className="text-xs font-bold text-muted-foreground uppercase tracking-wider">
+                    Today's Absentees
+                  </span>
+                  <div className="h-8 w-8 rounded-xl bg-rose-500/10 text-rose-600 dark:text-rose-400 flex items-center justify-center border border-rose-500/20 group-hover:scale-110 transition-transform">
+                    <UserX className="h-4 w-4" />
+                  </div>
                 </div>
-              </div>
-              <div className="font-display text-2xl sm:text-3xl font-bold text-foreground tracking-tight flex items-baseline gap-2">
-                <span>{todayAbsentees.length}</span>
-                <span className="text-xs font-semibold text-muted-foreground">
-                  / {employees.length} Total
-                </span>
-              </div>
-              <div className="flex items-center justify-between mt-2 text-[11px] text-muted-foreground">
-                <span>{employees.length - todayAbsentees.length} Present today</span>
-                <span className="text-rose-600 dark:text-rose-400 font-semibold flex items-center gap-0.5 group-hover:translate-x-0.5 transition-transform">
-                  Inspect <ChevronRight className="h-3 w-3" />
-                </span>
-              </div>
-            </Link>
+                <div className="font-display text-2xl sm:text-3xl font-bold text-foreground tracking-tight flex items-baseline gap-2">
+                  <span>{todayAbsentees.length}</span>
+                  <span className="text-xs font-semibold text-muted-foreground">
+                    / {employees.length} Total
+                  </span>
+                </div>
+                <div className="flex items-center justify-between mt-2 text-[11px] text-muted-foreground">
+                  <span>{employees.length - todayAbsentees.length} Present today</span>
+                  <span className="text-rose-600 dark:text-rose-400 font-semibold flex items-center gap-0.5 group-hover:translate-x-0.5 transition-transform">
+                    Inspect <ChevronRight className="h-3 w-3" />
+                  </span>
+                </div>
+              </Link>
+            )}
 
-            {/* KPI 3: Total Pendings */}
-            <Link
-              to="/admin/requests"
-              className="group block p-4 rounded-2xl border border-border/80 bg-card hover:border-amber-500/50 transition-all shadow-xs hover:shadow-md hover:-translate-y-0.5"
-            >
-              <div className="flex items-center justify-between mb-2">
-                <span className="text-xs font-bold text-muted-foreground uppercase tracking-wider">
-                  Total Pendings
-                </span>
-                <div className="h-8 w-8 rounded-xl bg-amber-500/10 text-amber-600 dark:text-amber-400 flex items-center justify-center border border-amber-500/20 group-hover:scale-110 transition-transform">
-                  <Clock className="h-4 w-4" />
+            {/* KPI 3: Total Pendings (Hidden when Requests & Approvals is disabled) */}
+            {canViewRequests && (
+              <Link
+                to="/admin/requests"
+                className="group block p-4 rounded-2xl border border-border/80 bg-card hover:border-amber-500/50 transition-all shadow-xs hover:shadow-md hover:-translate-y-0.5"
+              >
+                <div className="flex items-center justify-between mb-2">
+                  <span className="text-xs font-bold text-muted-foreground uppercase tracking-wider">
+                    Total Pendings
+                  </span>
+                  <div className="h-8 w-8 rounded-xl bg-amber-500/10 text-amber-600 dark:text-amber-400 flex items-center justify-center border border-amber-500/20 group-hover:scale-110 transition-transform">
+                    <Clock className="h-4 w-4" />
+                  </div>
                 </div>
-              </div>
-              <div className="font-display text-2xl sm:text-3xl font-bold text-foreground tracking-tight flex items-baseline gap-2">
-                <span>{pendingCount}</span>
-                <span className="text-xs font-semibold text-muted-foreground">
-                  Awaiting review
-                </span>
-              </div>
-              <div className="flex items-center justify-between mt-2 text-[11px] text-muted-foreground">
-                <span>{pendingCount > 0 ? "Requires action" : "All cleared"}</span>
-                <span className="text-amber-600 dark:text-amber-400 font-semibold flex items-center gap-0.5 group-hover:translate-x-0.5 transition-transform">
-                  Review <ChevronRight className="h-3 w-3" />
-                </span>
-              </div>
-            </Link>
+                <div className="font-display text-2xl sm:text-3xl font-bold text-foreground tracking-tight flex items-baseline gap-2">
+                  <span>{pendingCount}</span>
+                  <span className="text-xs font-semibold text-muted-foreground">
+                    Awaiting review
+                  </span>
+                </div>
+                <div className="flex items-center justify-between mt-2 text-[11px] text-muted-foreground">
+                  <span>{pendingCount > 0 ? "Requires action" : "All cleared"}</span>
+                  <span className="text-amber-600 dark:text-amber-400 font-semibold flex items-center gap-0.5 group-hover:translate-x-0.5 transition-transform">
+                    Review <ChevronRight className="h-3 w-3" />
+                  </span>
+                </div>
+              </Link>
+            )}
+
+            {/* Replacement KPI: Active Workforce (Shown when Payroll or other KPIs are hidden) */}
+            {(!canViewPayroll || !canViewAttendance || !canViewRequests) && canViewEmployees && (
+              <Link
+                to="/admin/employees"
+                className="group block p-4 rounded-2xl border border-border/80 bg-card hover:border-primary/50 transition-all shadow-xs hover:shadow-md hover:-translate-y-0.5"
+              >
+                <div className="flex items-center justify-between mb-2">
+                  <span className="text-xs font-bold text-muted-foreground uppercase tracking-wider">
+                    Active Workforce
+                  </span>
+                  <div className="h-8 w-8 rounded-xl bg-primary/10 text-primary flex items-center justify-center border border-primary/20 group-hover:scale-110 transition-transform">
+                    <Users className="h-4 w-4" />
+                  </div>
+                </div>
+                <div className="font-display text-2xl sm:text-3xl font-bold text-foreground tracking-tight flex items-baseline gap-2">
+                  <span>{employees.length}</span>
+                  <span className="text-xs font-semibold text-muted-foreground">
+                    Active Members
+                  </span>
+                </div>
+                <div className="flex items-center justify-between mt-2 text-[11px] text-muted-foreground">
+                  <span>{deptData.length} Departments</span>
+                  <span className="text-primary font-semibold flex items-center gap-0.5 group-hover:translate-x-0.5 transition-transform">
+                    Directory <ChevronRight className="h-3 w-3" />
+                  </span>
+                </div>
+              </Link>
+            )}
           </div>
         </div>
       </motion.div>

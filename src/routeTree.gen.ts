@@ -15,6 +15,7 @@ import { Route as LoginRouteImport } from './routes/login'
 import { Route as AdminRouteImport } from './routes/admin'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as AdminIndexRouteImport } from './routes/admin.index'
+import { Route as AdminWhatsappRouteImport } from './routes/admin.whatsapp'
 import { Route as AdminVaultRouteImport } from './routes/admin.vault'
 import { Route as AdminTeamChatRouteImport } from './routes/admin.team-chat'
 import { Route as AdminSubscriptionRouteImport } from './routes/admin.subscription'
@@ -73,6 +74,11 @@ const IndexRoute = IndexRouteImport.update({
 const AdminIndexRoute = AdminIndexRouteImport.update({
   id: '/',
   path: '/',
+  getParentRoute: () => AdminRoute,
+} as any)
+const AdminWhatsappRoute = AdminWhatsappRouteImport.update({
+  id: '/whatsapp',
+  path: '/whatsapp',
   getParentRoute: () => AdminRoute,
 } as any)
 const AdminVaultRoute = AdminVaultRouteImport.update({
@@ -256,6 +262,7 @@ export interface FileRoutesByFullPath {
   '/admin/subscription': typeof AdminSubscriptionRoute
   '/admin/team-chat': typeof AdminTeamChatRoute
   '/admin/vault': typeof AdminVaultRoute
+  '/admin/whatsapp': typeof AdminWhatsappRoute
   '/admin/': typeof AdminIndexRoute
 }
 export interface FileRoutesByTo {
@@ -292,6 +299,7 @@ export interface FileRoutesByTo {
   '/admin/subscription': typeof AdminSubscriptionRoute
   '/admin/team-chat': typeof AdminTeamChatRoute
   '/admin/vault': typeof AdminVaultRoute
+  '/admin/whatsapp': typeof AdminWhatsappRoute
   '/admin': typeof AdminIndexRoute
 }
 export interface FileRoutesById {
@@ -330,6 +338,7 @@ export interface FileRoutesById {
   '/admin/subscription': typeof AdminSubscriptionRoute
   '/admin/team-chat': typeof AdminTeamChatRoute
   '/admin/vault': typeof AdminVaultRoute
+  '/admin/whatsapp': typeof AdminWhatsappRoute
   '/admin/': typeof AdminIndexRoute
 }
 export interface FileRouteTypes {
@@ -369,6 +378,7 @@ export interface FileRouteTypes {
     | '/admin/subscription'
     | '/admin/team-chat'
     | '/admin/vault'
+    | '/admin/whatsapp'
     | '/admin/'
   fileRoutesByTo: FileRoutesByTo
   to:
@@ -405,6 +415,7 @@ export interface FileRouteTypes {
     | '/admin/subscription'
     | '/admin/team-chat'
     | '/admin/vault'
+    | '/admin/whatsapp'
     | '/admin'
   id:
     | '__root__'
@@ -442,6 +453,7 @@ export interface FileRouteTypes {
     | '/admin/subscription'
     | '/admin/team-chat'
     | '/admin/vault'
+    | '/admin/whatsapp'
     | '/admin/'
   fileRoutesById: FileRoutesById
 }
@@ -495,6 +507,13 @@ declare module '@tanstack/react-router' {
       path: '/'
       fullPath: '/admin/'
       preLoaderRoute: typeof AdminIndexRouteImport
+      parentRoute: typeof AdminRoute
+    }
+    '/admin/whatsapp': {
+      id: '/admin/whatsapp'
+      path: '/whatsapp'
+      fullPath: '/admin/whatsapp'
+      preLoaderRoute: typeof AdminWhatsappRouteImport
       parentRoute: typeof AdminRoute
     }
     '/admin/vault': {
@@ -733,6 +752,7 @@ interface AdminRouteChildren {
   AdminSubscriptionRoute: typeof AdminSubscriptionRoute
   AdminTeamChatRoute: typeof AdminTeamChatRoute
   AdminVaultRoute: typeof AdminVaultRoute
+  AdminWhatsappRoute: typeof AdminWhatsappRoute
   AdminIndexRoute: typeof AdminIndexRoute
 }
 
@@ -766,6 +786,7 @@ const AdminRouteChildren: AdminRouteChildren = {
   AdminSubscriptionRoute: AdminSubscriptionRoute,
   AdminTeamChatRoute: AdminTeamChatRoute,
   AdminVaultRoute: AdminVaultRoute,
+  AdminWhatsappRoute: AdminWhatsappRoute,
   AdminIndexRoute: AdminIndexRoute,
 }
 

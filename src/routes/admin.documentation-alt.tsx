@@ -1,7 +1,8 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { useState, useMemo, useRef } from "react";
+import { useState, useMemo, useRef, useEffect } from "react";
 import { useAuth } from "@/lib/auth";
-import { useStore, getUpwardHierarchyChain, type Employee, type EmployeeDocument } from "@/lib/store";
+import { useActiveRolePermissions } from "@/lib/roles-permissions";
+import { useStore, getBackendUrl, getUpwardHierarchyChain, type Employee, type EmployeeDocument } from "@/lib/store";
 import {
   useDigitalDocStore,
   PRESET_DOCUMENTS,
@@ -13,6 +14,7 @@ import {
   type DocumentCategory,
   type ApprovalMode,
   type ApprovalStepItem,
+  type ApprovalStepStatus,
   type DocCustomTable,
   type DocLetterheadConfig,
   type DocFooterConfig,
@@ -107,6 +109,9 @@ import {
   FileCheck2,
   BadgeCheck,
   Landmark,
+  ZoomIn,
+  ZoomOut,
+  ExternalLink,
 } from "lucide-react";
 import { toast } from "sonner";
 import jsPDF from "jspdf";
@@ -147,6 +152,7 @@ export interface KycDocumentRecord {
 
 export default function DigitalDocumentationPage() {
   const { activeTenantId } = useAuth();
+  const { canViewPayroll } = useActiveRolePermissions();
   const { company, employees, currentUser, roles, docAssets, updateEmployee, demoMode } = useStore();
   const isRealTenant = !demoMode && !!activeTenantId && !activeTenantId.startsWith("demo-tenant-");
 
@@ -162,7 +168,14 @@ export default function DigitalDocumentationPage() {
     acknowledgeDocument,
     createNewVersion,
     resetToDefaults,
+    fetchFromBackend,
   } = useDigitalDocStore();
+
+  // Initial cloud fetch from DynamoDB on mount
+  useEffect(() => {
+    const tId = (company as any)?.tenantId || localStorage.getItem("swift-active-tenant") || "superadmin";
+    fetchFromBackend(tId);
+  }, [(company as any)?.tenantId]);
 
   // Navigation State
   const [viewMode, setViewMode] = useState<ViewMode>("list");
@@ -191,6 +204,17 @@ export default function DigitalDocumentationPage() {
   const [statusFilter, setStatusFilter] = useState<string>("ALL");
   const [categoryFilter, setCategoryFilter] = useState<string>("ALL");
 
+  // Send Document to Single / Multiple Employees Modal State
+  const [sendModalDoc, setSendModalDoc] = useState<DigitalDocument | null>(null);
+  const [sendSelectionMode, setSendSelectionMode] = useState<"single" | "multiple">("multiple");
+  const [sendSelectedEmpIds, setSendSelectedEmpIds] = useState<string[]>([]);
+  const [sendEmpSearch, setSendEmpSearch] = useState("");
+  const [sendDeptFilter, setSendDeptFilter] = useState("ALL");
+  const [sendChannel, setSendChannel] = useState<"both" | "app" | "email">("both");
+  const [sendCustomSubject, setSendCustomSubject] = useState("");
+  const [sendCustomMessage, setSendCustomMessage] = useState("");
+  const [isSendingToEmployees, setIsSendingToEmployees] = useState(false);
+
   // Composer Form State
   const [editingDocId, setEditingDocId] = useState<string | null>(null);
   const [composerCategory, setComposerCategory] = useState<string>("ALL");
@@ -198,6 +222,8 @@ export default function DigitalDocumentationPage() {
   const [isCustomDocName, setIsCustomDocName] = useState(false);
   const [customDocName, setCustomDocName] = useState("");
   const [customCategoryName, setCustomCategoryName] = useState("");
+  const [recipientEmployeeId, setRecipientEmployeeId] = useState<string>("");
+  const [kycZoom, setKycZoom] = useState<number>(1);
 
   const selectedPreset = useMemo(
     () => PRESET_DOCUMENTS.find((p) => p.id === docTypePresetId) || null,
@@ -211,8 +237,14 @@ export default function DigitalDocumentationPage() {
     return DOCUMENT_CATEGORIES.filter((c) => c === composerCategory);
   }, [composerCategory]);
 
-  // Sample employee for WYSIWYG editor placeholder resolution
-  const selectedEmployee = useMemo(() => employees[0] || null, [employees]);
+  // Dynamic employee for WYSIWYG editor placeholder resolution & recipient assignment
+  const selectedEmployee = useMemo(() => {
+    if (recipientEmployeeId) {
+      const found = employees.find((e) => e.id === recipientEmployeeId);
+      if (found) return found;
+    }
+    return employees[0] || null;
+  }, [recipientEmployeeId, employees]);
 
   // Content
   const [docContentHtml, setDocContentHtml] = useState<string>("");
@@ -801,36 +833,38 @@ export default function DigitalDocumentationPage() {
       };
       list.push({ ...aadhaarRecord, ...(kycDocOverrides[aadhaarId] || {}) });
 
-      // 2. Bank Account Details / Passbook
-      const bankId = `${empId}_bank`;
-      const baseBankStatus: KycSubmissionStatus = isRealTenant
-        ? (bankRaw ? "APPROVED" : "NOT_SUBMITTED")
-        : (emp.empCode === "EMP-1018" ? "SUBMITTED" : emp.bankAcc ? "APPROVED" : "NOT_SUBMITTED");
-      const bankRecord: KycDocumentRecord = {
-        id: bankId,
-        employeeId: empId,
-        employeeName: empName,
-        employeeCode: empCode,
-        designation,
-        department,
-        branchId,
-        branchName,
-        employeeStatus: empStatus,
-        docType: "bank",
-        docTypeName: "Bank Passbook / Cheque",
-        docCategory: "Banking & Payroll",
-        identifierNumber: bankRaw
-          ? (emp.bankAcc
-              ? `${emp.bankName || "Bank"} · A/C ...${emp.bankAcc.slice(-4)} (${emp.bankIfsc || "IFSC Verified"})`
-              : String(bankRaw))
-          : undefined,
-        fileName: bankRaw ? `Bank_Proof_${empCode}.jpg` : undefined,
-        status: baseBankStatus,
-        uploadedAt: bankRaw ? "Verified on Record" : undefined,
-        verifiedAt: baseBankStatus === "APPROVED" ? "Verified" : undefined,
-        verifiedBy: baseBankStatus === "APPROVED" ? (currentUser?.name ? `${currentUser.name} (Finance / HR)` : "Finance Head") : undefined,
-      };
-      list.push({ ...bankRecord, ...(kycDocOverrides[bankId] || {}) });
+      // 2. Bank Account Details / Passbook (only shown when Payroll & Salary module is enabled)
+      if (canViewPayroll) {
+        const bankId = `${empId}_bank`;
+        const baseBankStatus: KycSubmissionStatus = isRealTenant
+          ? (bankRaw ? "APPROVED" : "NOT_SUBMITTED")
+          : (emp.empCode === "EMP-1018" ? "SUBMITTED" : emp.bankAcc ? "APPROVED" : "NOT_SUBMITTED");
+        const bankRecord: KycDocumentRecord = {
+          id: bankId,
+          employeeId: empId,
+          employeeName: empName,
+          employeeCode: empCode,
+          designation,
+          department,
+          branchId,
+          branchName,
+          employeeStatus: empStatus,
+          docType: "bank",
+          docTypeName: "Bank Passbook / Cheque",
+          docCategory: "Banking & Payroll",
+          identifierNumber: bankRaw
+            ? (emp.bankAcc
+                ? `${emp.bankName || "Bank"} · A/C ...${emp.bankAcc.slice(-4)} (${emp.bankIfsc || "IFSC Verified"})`
+                : String(bankRaw))
+            : undefined,
+          fileName: bankRaw ? `Bank_Proof_${empCode}.jpg` : undefined,
+          status: baseBankStatus,
+          uploadedAt: bankRaw ? "Verified on Record" : undefined,
+          verifiedAt: baseBankStatus === "APPROVED" ? "Verified" : undefined,
+          verifiedBy: baseBankStatus === "APPROVED" ? (currentUser?.name ? `${currentUser.name} (Finance / HR)` : "Finance Head") : undefined,
+        };
+        list.push({ ...bankRecord, ...(kycDocOverrides[bankId] || {}) });
+      }
 
       // 3. PAN Card
       const panId = `${empId}_pan`;
@@ -985,7 +1019,7 @@ export default function DigitalDocumentationPage() {
     });
 
     return list;
-  }, [allEmployeesList, availableBranches, kycDocOverrides, isRealTenant, company?.branches, company?.name, currentUser?.name]);
+  }, [allEmployeesList, availableBranches, kycDocOverrides, isRealTenant, company?.branches, company?.name, currentUser?.name, canViewPayroll]);
 
   // Filtered KYC Documents
   const filteredKycDocs = useMemo(() => {
@@ -1043,6 +1077,18 @@ export default function DigitalDocumentationPage() {
   // Filtered documents for Company Letters table
   const filteredDocuments = useMemo(() => {
     return companyDocuments.filter((doc) => {
+      if (!canViewPayroll) {
+        const lowerName = `${doc.name || ""} ${doc.documentType || ""}`.toLowerCase();
+        if (
+          lowerName.includes("salary certificate") ||
+          lowerName.includes("increment letter") ||
+          lowerName.includes("payslip") ||
+          lowerName.includes("full & final") ||
+          lowerName.includes("fnf")
+        ) {
+          return false;
+        }
+      }
       const q = (filterEmpQuery || searchQuery).toLowerCase().trim();
       const matchesQuery =
         !q ||
@@ -1056,11 +1102,10 @@ export default function DigitalDocumentationPage() {
       const matchesStatus =
         (statusFilter === "ALL" && filterStatus === "ALL") ||
         (statusFilter === "DRAFT" && doc.status === "DRAFT") ||
-        ((statusFilter === "PENDING_APPROVAL" || filterStatus === "PENDING") && (doc.status === "PENDING_APPROVAL" || doc.status === "PARTIALLY_APPROVED")) ||
-        (statusFilter === "WAITING_EMPLOYEE" && doc.status === "PENDING_EMPLOYEE_ACTION") ||
-        ((statusFilter === "COMPLETED" || filterStatus === "APPROVED") && (doc.status === "COMPLETED" || doc.status === "ACKNOWLEDGED")) ||
-        (statusFilter === "REJECTED" && doc.status === "REJECTED") ||
-        (filterStatus === "SUBMITTED" && (doc.status === "PENDING_APPROVAL" || doc.status === "PENDING_EMPLOYEE_ACTION"));
+        (statusFilter === "DIRECT_DOWNLOAD" && !doc.approvalRequired && doc.canBeDownloaded !== false) ||
+        ((statusFilter === "APPROVAL_REQUIRED" || statusFilter === "PENDING_APPROVAL" || filterStatus === "PENDING") && !!doc.approvalRequired) ||
+        ((statusFilter === "COMPLETED" || filterStatus === "APPROVED") && doc.status !== "DRAFT") ||
+        (statusFilter === "REJECTED" && doc.status === "REJECTED");
 
       const matchesDocType =
         filterDocType === "ALL" ||
@@ -1073,16 +1118,16 @@ export default function DigitalDocumentationPage() {
 
       return matchesQuery && matchesStatus && matchesDocType && matchesDept;
     });
-  }, [companyDocuments, searchQuery, filterEmpQuery, statusFilter, filterStatus, filterDocType, filterDepartment]);
+  }, [companyDocuments, searchQuery, filterEmpQuery, statusFilter, filterStatus, filterDocType, filterDepartment, canViewPayroll]);
 
   // Quick stats for Company Letters
   const stats = useMemo(() => {
     const total = companyDocuments.length;
-    const inApproval = companyDocuments.filter((d) => d.status === "PENDING_APPROVAL" || d.status === "PARTIALLY_APPROVED").length;
-    const waitingEmp = companyDocuments.filter((d) => d.status === "PENDING_EMPLOYEE_ACTION").length;
-    const completed = companyDocuments.filter((d) => d.status === "COMPLETED" || d.status === "ACKNOWLEDGED").length;
+    const directDownload = companyDocuments.filter((d) => !d.approvalRequired && d.canBeDownloaded !== false).length;
+    const approvalReq = companyDocuments.filter((d) => !!d.approvalRequired).length;
+    const completed = companyDocuments.filter((d) => d.status !== "DRAFT").length;
     const drafts = companyDocuments.filter((d) => d.status === "DRAFT").length;
-    return { total, inApproval, waitingEmp, completed, drafts };
+    return { total, directDownload, approvalReq, completed, drafts };
   }, [companyDocuments]);
 
   // KYC Actions
@@ -1111,6 +1156,22 @@ export default function DigitalDocumentationPage() {
       updateEmployee(realEmp.id, { documentsUploaded: updatedDocs });
     }
 
+    // Backend Cloud KYC Verification Sync
+    try {
+      const tId = (company as any)?.tenantId || localStorage.getItem("swift-active-tenant") || "superadmin";
+      fetch(`${getBackendUrl()}/api/documents/kyc/verify`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          tenantId: tId,
+          employeeId: doc.employeeId,
+          documentId: doc.id,
+          status: "VERIFIED",
+          verifiedBy: actor,
+        }),
+      }).catch((err) => console.warn("[KYC Verify] API error:", err));
+    } catch (_err) {}
+
     toast.success(`${doc.docTypeName} for ${doc.employeeName} approved & marked Verified!`);
 
     if (viewProofModalDoc?.id === doc.id) {
@@ -1134,6 +1195,23 @@ export default function DigitalDocumentationPage() {
         verifiedBy: undefined,
       },
     }));
+
+    // Backend Cloud KYC Rejection Sync
+    try {
+      const tId = (company as any)?.tenantId || localStorage.getItem("swift-active-tenant") || "superadmin";
+      fetch(`${getBackendUrl()}/api/documents/kyc/verify`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          tenantId: tId,
+          employeeId: rejectionModalDoc.employeeId,
+          documentId: rejectionModalDoc.id,
+          status: "REJECTED",
+          rejectionReason: reason,
+          verifiedBy: "HR Admin",
+        }),
+      }).catch((err) => console.warn("[KYC Reject] API error:", err));
+    } catch (_err) {}
 
     toast.error(`${rejectionModalDoc.docTypeName} rejected: ${reason}`);
     if (viewProofModalDoc?.id === rejectionModalDoc.id) {
@@ -1321,6 +1399,7 @@ export default function DigitalDocumentationPage() {
     const preset = PRESET_DOCUMENTS.find((p) => p.id === presetId) || PRESET_DOCUMENTS[0];
 
     setEditingDocId(null);
+    setRecipientEmployeeId("");
     setDocTypePresetId(preset.id);
     setComposerCategory(preset.category || "I. Onboarding");
     setIsCustomDocName(false);
@@ -1398,6 +1477,7 @@ export default function DigitalDocumentationPage() {
   // Load existing document into composer (for Drafts or Rejected docs)
   function handleEditExistingDoc(doc: DigitalDocument) {
     setEditingDocId(doc.id);
+    setRecipientEmployeeId(doc.employeeId || "");
     setIsCustomDocName(doc.isCustomName);
     setCustomDocName(doc.isCustomName ? doc.name : "");
     setCustomCategoryName(doc.isCustomName ? ((doc as any).category || "") : "");
@@ -1601,8 +1681,8 @@ export default function DigitalDocumentationPage() {
     toast.success("Configured signature block added to document!");
   }
 
-  // Save Document Template / Draft
-  function handleSaveDraft() {
+  // Save Document Template / Draft or Issue & Dispatch
+  function handleSaveDraft(targetStatus: DigitalDocumentStatus = "DRAFT") {
     const docName = isCustomDocName
       ? customDocName.trim() || "Custom HR Document"
       : PRESET_DOCUMENTS.find((p) => p.id === docTypePresetId)?.name || "HR Digital Document";
@@ -1611,7 +1691,14 @@ export default function DigitalDocumentationPage() {
     const matchedCategory = (isCustomDocName || composerCategory === "Custom")
       ? (customCategoryName.trim() || (composerCategory !== "ALL" && composerCategory !== "Custom" ? composerCategory : "Custom"))
       : matchedPreset?.category || composerCategory || "General";
-    const sampleEmp = employees[0];
+
+    const targetEmp = recipientEmployeeId
+      ? employees.find((e) => e.id === recipientEmployeeId) || employees[0]
+      : employees[0];
+
+    const isPublish = targetStatus !== "DRAFT";
+
+    const finalStatus: DigitalDocumentStatus = isPublish ? "APPROVED" : "DRAFT";
 
     const payload = {
       name: docName,
@@ -1619,25 +1706,28 @@ export default function DigitalDocumentationPage() {
       isCustomName: isCustomDocName,
       category: matchedCategory,
       tenantId: activeTenantId || undefined,
-      employeeId: sampleEmp?.id || "sample-emp",
-      employeeName: sampleEmp?.name || "Sample Employee",
-      employeeCode: sampleEmp?.empCode || "EMP-001",
-      designation: sampleEmp?.designation || "Staff Member",
-      department: sampleEmp?.department || "General",
-      employeeEmail: sampleEmp?.email || "employee@company.com",
+      employeeId: targetEmp?.id || "sample-emp",
+      employeeName: targetEmp?.name || "Sample Employee",
+      employeeCode: targetEmp?.empCode || "EMP-001",
+      designation: targetEmp?.designation || "Staff Member",
+      department: targetEmp?.department || "General",
+      employeeEmail: targetEmp?.email || "employee@company.com",
       contentHtml: docContentHtml,
       tableData: customTable,
       letterhead: docLetterhead,
       footer: docFooter,
       delivery: {
         channel: deliveryChannel,
-        recipientEmail: sampleEmp?.email || "employee@company.com",
-        subject: deliverySubject || `${docName} — Template`,
+        recipientEmail: targetEmp?.email || "employee@company.com",
+        subject: deliverySubject || `${docName} — ${targetEmp?.name || "Official"}`,
       },
       approvalRequired,
       canBeDownloaded,
       approvalMode,
-      approvers,
+      approvers: approvers.map((a) => ({
+        ...a,
+        status: "pending" as ApprovalStepStatus,
+      })),
       includeCompanySeal,
       currentStepIndex: 0,
       escalation: {
@@ -1648,17 +1738,34 @@ export default function DigitalDocumentationPage() {
         secondDelayDays: secondEscalationDelay,
         secondEscalateTo: secondEscalationTarget,
       },
-      status: "DRAFT" as DigitalDocumentStatus,
+      status: finalStatus,
     };
 
     if (editingDocId) {
-      updateDocument(editingDocId, payload, "Saved updated document template");
-      toast.success("Document template updated successfully");
+      updateDocument(
+        editingDocId,
+        payload,
+        isPublish ? "Saved document template & workflow settings" : "Saved updated document draft"
+      );
+      toast.success(isPublish ? "Document template & workflow saved successfully!" : "Document draft updated successfully");
     } else {
       const created = addDocument(payload);
       setEditingDocId(created.id);
-      toast.success("Document template saved successfully");
+      toast.success(isPublish ? "Document template & workflow saved successfully!" : "Document draft saved successfully");
     }
+
+    if (isPublish) {
+      setViewMode("list");
+      setActiveDocViewTab("digital");
+    }
+  }
+
+  function handleIssueAndDispatch() {
+    if (!docContentHtml.trim()) {
+      toast.error("Please add document body content before saving.");
+      return;
+    }
+    handleSaveDraft("APPROVED");
   }
 
   // Open Approval Dialog for a step
@@ -1690,208 +1797,171 @@ export default function DigitalDocumentationPage() {
       toast.error("Document rejected with remarks");
     }
 
+    // Backend Cloud Approval Step Sync
+    try {
+      const tId = (company as any)?.tenantId || localStorage.getItem("swift-active-tenant") || "superadmin";
+      fetch(`${getBackendUrl()}/api/documents/digital/${activeDetailDoc.id}/act-on-step`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          tenantId: tId,
+          stepId: activeStepIdToAct,
+          action: approvalActionType,
+          comment: approvalComment,
+          forwardTo: approvalActionType === "forward" ? { name: forwardTargetRole, role: forwardTargetRole } : undefined,
+          actorName,
+          actorRole: currentUser?.role || "HR Admin",
+        }),
+      }).catch((err) => console.warn("[ApprovalStep] Backend sync error:", err));
+    } catch (_err) {}
+
     setApprovalActionModalOpen(false);
   }
 
-  // Download PDF
-  function handleDownloadPDF(doc: DigitalDocument) {
+  // Download Official Server-Rendered PDF
+  async function handleDownloadPDF(doc: DigitalDocument) {
     try {
-      const pdf = new jsPDF({ unit: "pt", format: "a4" });
-      const emp = employees.find((e) => e.id === doc.employeeId) || {
-        id: doc.employeeId,
-        name: doc.employeeName,
-        empCode: doc.employeeCode,
-        designation: doc.designation,
-        department: doc.department,
-        email: doc.employeeEmail,
-      };
+      toast.loading("Generating official server-rendered PDF...", { id: "download-pdf" });
+      const tId = (company as any)?.tenantId || localStorage.getItem("swift-active-tenant") || "superadmin";
+      const empId = doc.employeeId || employees[0]?.id || "";
+      const url = `${getBackendUrl()}/api/documents/download-pdf?tenantId=${encodeURIComponent(tId)}&docId=${encodeURIComponent(doc.id)}&employeeId=${encodeURIComponent(empId)}`;
 
-      const resolved = resolveDocumentTags(doc.contentHtml, emp, company);
-      // Strip HTML tags for PDF text
-      const cleanText = resolved.replace(/<[^>]*>?/gm, "\n").replace(/\n\s*\n/g, "\n\n");
-
-      const lh = doc.letterhead;
-      const ft = doc.footer;
-      let startBodyY = 70;
-
-      // 1. Company Letterhead Header (if enabled)
-      if (!lh || lh.enabled !== false) {
-        const lhImage = (lh?.style === "uploaded" && docAssets?.letterheadDataUrl) || lh?.customBannerUrl;
-        if (lhImage) {
-          try {
-            pdf.addImage(lhImage, "PNG", 40, 20, 515, 60);
-            startBodyY = 95;
-          } catch {
-            pdf.setFont("helvetica", "bold");
-            pdf.setFontSize(15);
-            pdf.setTextColor(15, 23, 42);
-            const compName = lh?.companyName || company?.name || "CreatonsHR Technologies Pvt. Ltd.";
-            pdf.text(compName, 40, 50);
-
-            pdf.setFont("helvetica", "normal");
-            pdf.setFontSize(8.5);
-            pdf.setTextColor(100, 116, 139);
-            const addr = lh?.address || company?.address || "Tower B, Silicon Heights, OMR, Chennai - 600096";
-            pdf.text(addr, 40, 64);
-            const contact = `Email: ${lh?.email || company?.email || "hr@creatonshr.com"} | Phone: ${lh?.phone || company?.phone || "+91 44 2876 5400"}${lh?.cin ? ` | CIN: ${lh.cin}` : ""}`;
-            pdf.text(contact, 40, 76);
-
-            pdf.setDrawColor(226, 232, 240);
-            pdf.setLineWidth(1.5);
-            pdf.line(40, 88, 555, 88);
-
-            startBodyY = 115;
-          }
-        } else {
-          pdf.setFont("helvetica", "bold");
-          pdf.setFontSize(15);
-          pdf.setTextColor(15, 23, 42);
-          const compName = lh?.companyName || company?.name || "CreatonsHR Technologies Pvt. Ltd.";
-          pdf.text(compName, 40, 50);
-
-          pdf.setFont("helvetica", "normal");
-          pdf.setFontSize(8.5);
-          pdf.setTextColor(100, 116, 139);
-          const addr = lh?.address || company?.address || "Tower B, Silicon Heights, OMR, Chennai - 600096";
-          pdf.text(addr, 40, 64);
-          const contact = `Email: ${lh?.email || company?.email || "hr@creatonshr.com"} | Phone: ${lh?.phone || company?.phone || "+91 44 2876 5400"}${lh?.cin ? ` | CIN: ${lh.cin}` : ""}`;
-          pdf.text(contact, 40, 76);
-
-          pdf.setDrawColor(226, 232, 240);
-          pdf.setLineWidth(1.5);
-          pdf.line(40, 88, 555, 88);
-
-          startBodyY = 115;
-        }
+      const res = await fetch(url);
+      if (!res.ok) {
+        throw new Error(`Server returned HTTP ${res.status}`);
       }
-
-      // 2. Doc Title
-      pdf.setFont("helvetica", "bold");
-      pdf.setFontSize(13);
-      pdf.setTextColor(30, 41, 59);
-      pdf.text(doc.name.toUpperCase(), 40, startBodyY);
-
-      // 3. Body Content
-      pdf.setFont("helvetica", "normal");
-      pdf.setFontSize(9.5);
-      pdf.setTextColor(51, 65, 85);
-      const splitLines = pdf.splitTextToSize(cleanText, 515);
-      pdf.text(splitLines, 40, startBodyY + 22);
-
-      let currentY = startBodyY + 22 + splitLines.length * 12 + 20;
-
-      // 4. Table if exists
-      if (doc.tableData && doc.tableData.rows.length > 0) {
-        autoTable(pdf, {
-          startY: currentY,
-          head: [doc.tableData.headers],
-          body: doc.tableData.rows,
-          theme: "striped",
-          headStyles: { fillColor: [79, 70, 229], textColor: [255, 255, 255], fontStyle: "bold" },
-          margin: { left: 40, right: 40 },
-        });
-        currentY = (pdf as any).lastAutoTable.finalY + 30;
-      }
-
-      // 5. Signatures (Distributed Left to Right by Organizational Priority)
-      if (currentY > 660) {
-        pdf.addPage();
-        currentY = 60;
-      }
-
-      const pdfSignatories = getOrderedSignatories(
-        doc.approvers,
-        doc.employeeName,
-        company?.name || "CreatonsHR Technologies Pvt. Ltd.",
-        docAssets
-      );
-
-      const numSigners = pdfSignatories.length;
-      if (numSigners > 0 || (doc.includeCompanySeal !== false && docAssets?.companySealDataUrl)) {
-        if (currentY > 660) {
-          pdf.addPage();
-          currentY = 60;
-        }
-
-        const startX = 40;
-        const endX = 390;
-        const spacing = numSigners > 1 ? (endX - startX) / (numSigners - 1) : 0;
-
-        pdfSignatories.forEach((sig, sIdx) => {
-          const x = numSigners === 1 ? startX : startX + sIdx * spacing;
-          pdf.setFont("helvetica", "bold");
-          pdf.setFontSize(9.5);
-          pdf.setTextColor(15, 23, 42);
-          pdf.text(sig.label || sig.roleTitle, x, currentY);
-
-          pdf.setFont("helvetica", "normal");
-          pdf.setFontSize(8.5);
-          pdf.setTextColor(100, 116, 139);
-          pdf.text(sig.signerName, x, currentY + 14);
-          if (sig.roleTitle && sig.roleTitle !== sig.label) {
-            pdf.text(sig.roleTitle, x, currentY + 24);
-          }
-        });
-
-        if (doc.includeCompanySeal !== false && docAssets?.companySealDataUrl) {
-          try {
-            const sealX = numSigners === 2 ? (startX + endX) / 2 - 8 : numSigners === 0 ? 200 : 240;
-            pdf.addImage(docAssets.companySealDataUrl, "PNG", sealX, currentY - 15, 42, 42);
-          } catch {
-            // Ignore seal render error in PDF if format unsupported
-          }
-        }
-      }
-
-      // 6. Footer (if enabled)
-      if (!ft || ft.enabled !== false) {
-        const pageCount = (pdf as any).internal.getNumberOfPages();
-        const ftImage = (ft?.style === "uploaded" && docAssets?.footerDataUrl) || ft?.customBannerUrl;
-        for (let i = 1; i <= pageCount; i++) {
-          pdf.setPage(i);
-          if (ftImage) {
-            try {
-              pdf.addImage(ftImage, "PNG", 40, 785, 515, 38);
-            } catch {
-              pdf.setDrawColor(226, 232, 240);
-              pdf.setLineWidth(1);
-              pdf.line(40, 800, 555, 800);
-
-              pdf.setFont("helvetica", "normal");
-              pdf.setFontSize(8);
-              pdf.setTextColor(148, 163, 184);
-              const conf = ft?.confidentialText || "STRICTLY CONFIDENTIAL • FOR AUTHORIZED RECIPIENT USE ONLY";
-              pdf.text(conf, 40, 814);
-
-              if (ft?.showPageNumbers !== false) {
-                pdf.text(`Page ${i} of ${pageCount}`, 510, 814);
-              }
-            }
-          } else {
-            pdf.setDrawColor(226, 232, 240);
-            pdf.setLineWidth(1);
-            pdf.line(40, 800, 555, 800);
-
-            pdf.setFont("helvetica", "normal");
-            pdf.setFontSize(8);
-            pdf.setTextColor(148, 163, 184);
-            const conf = ft?.confidentialText || "STRICTLY CONFIDENTIAL • FOR AUTHORIZED RECIPIENT USE ONLY";
-            pdf.text(conf, 40, 814);
-
-            if (ft?.showPageNumbers !== false) {
-              pdf.text(`Page ${i} of ${pageCount}`, 510, 814);
-            }
-          }
-        }
-      }
-
-      pdf.save(`${doc.docNumber}_${doc.name.replace(/\s+/g, "_")}.pdf`);
-      toast.success("PDF generated and downloaded!");
-    } catch (err) {
-      console.error("PDF generation failed", err);
-      toast.error("Failed to generate PDF");
+      const blob = await res.blob();
+      const downloadUrl = window.URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = downloadUrl;
+      const docClean = (doc.name || "Document").replace(/[^a-zA-Z0-9_-]/g, "_");
+      a.download = `${doc.docNumber || "DOC"}_${docClean}.pdf`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      window.URL.revokeObjectURL(downloadUrl);
+      toast.success("Server-rendered official PDF downloaded successfully!", { id: "download-pdf" });
+    } catch (err: any) {
+      console.error("PDF download failed", err);
+      toast.error("Failed to download server-rendered PDF: " + (err?.message || err), { id: "download-pdf" });
     }
   }
+
+  // Open Modal to Send Document to Single or Multiple Employees via Email & Mobile App
+  function handleOpenSendToEmployeesModal(doc: DigitalDocument) {
+    setSendModalDoc(doc);
+    setSendSelectionMode("multiple");
+    const initialEmpId =
+      doc.employeeId && employees.some((e) => e.id === doc.employeeId)
+        ? [doc.employeeId]
+        : employees[0]?.id
+        ? [employees[0].id]
+        : [];
+    setSendSelectedEmpIds(initialEmpId);
+    setSendEmpSearch("");
+    setSendDeptFilter("ALL");
+    setSendChannel(doc.delivery?.channel || "both");
+    setSendCustomSubject(doc.delivery?.subject || `${doc.name} - ${company?.name || "HR Department"}`);
+    setSendCustomMessage("");
+  }
+
+  // Filter employees inside the Send to Employees modal
+  const uniqueDepartments = useMemo(() => {
+    const depts = new Set<string>();
+    employees.forEach((e) => {
+      if (e.department && e.department.trim()) depts.add(e.department.trim());
+    });
+    return Array.from(depts);
+  }, [employees]);
+
+  const sendFilteredEmployees = useMemo(() => {
+    return employees.filter((e) => {
+      if (sendDeptFilter !== "ALL" && e.department !== sendDeptFilter) return false;
+      if (!sendEmpSearch.trim()) return true;
+      const q = sendEmpSearch.toLowerCase();
+      return (
+        e.name.toLowerCase().includes(q) ||
+        (e.empCode && e.empCode.toLowerCase().includes(q)) ||
+        (e.department && e.department.toLowerCase().includes(q)) ||
+        (e.designation && e.designation.toLowerCase().includes(q)) ||
+        (e.email && e.email.toLowerCase().includes(q))
+      );
+    });
+  }, [employees, sendDeptFilter, sendEmpSearch]);
+
+  function handleToggleSendEmployee(empId: string) {
+    if (sendSelectionMode === "single") {
+      setSendSelectedEmpIds([empId]);
+      return;
+    }
+    setSendSelectedEmpIds((prev) =>
+      prev.includes(empId) ? prev.filter((id) => id !== empId) : [...prev, empId]
+    );
+  }
+
+  async function handleExecuteSendToEmployees() {
+    if (!sendModalDoc) return;
+    if (sendSelectedEmpIds.length === 0) {
+      toast.error("Please select at least one employee to receive this document.");
+      return;
+    }
+
+    setIsSendingToEmployees(true);
+    const toastId = "send-doc-employees";
+    const channelLabel =
+      sendChannel === "both" ? "Email & Mobile App" : sendChannel === "email" ? "Email" : "Mobile App";
+    toast.loading(
+      `Generating personalized PDFs & sending "${sendModalDoc.name}" to ${sendSelectedEmpIds.length} employee(s) via ${channelLabel}...`,
+      { id: toastId }
+    );
+
+    try {
+      const tId = (company as any)?.tenantId || localStorage.getItem("swift-active-tenant") || "superadmin";
+      const res = await fetch(`${getBackendUrl()}/api/documents/digital/send-to-employees`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          tenantId: tId,
+          docId: sendModalDoc.id,
+          employeeIds: sendSelectedEmpIds,
+          channel: sendChannel,
+          customSubject: sendCustomSubject,
+          customMessage: sendCustomMessage,
+          actorName: currentUser?.name || "HR Admin",
+          documentPayload: sendModalDoc,
+        }),
+      });
+
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        throw new Error(data.error || `Server returned HTTP ${res.status}`);
+      }
+
+      if (data.document) {
+        updateDocument(sendModalDoc.id, data.document);
+      }
+
+      const summaryParts: string[] = [];
+      if (sendChannel === "email" || sendChannel === "both") {
+        summaryParts.push(`${data.emailSentCount || 0} email(s) sent`);
+      }
+      if (sendChannel === "app" || sendChannel === "both") {
+        summaryParts.push(`${data.appSentCount || 0} mobile app delivery(s)`);
+      }
+
+      toast.success(
+        `Sent "${sendModalDoc.name}" to ${sendSelectedEmpIds.length} employee(s) (${summaryParts.join(" · ")})!`,
+        { id: toastId }
+      );
+      setSendModalDoc(null);
+    } catch (err: any) {
+      console.error("[SendToEmployees] Error:", err);
+      toast.error("Failed to send document: " + (err?.message || err), { id: toastId });
+    } finally {
+      setIsSendingToEmployees(false);
+    }
+  }
+
 
   return (
     <div className="space-y-6 max-w-7xl mx-auto pb-16">
@@ -2153,30 +2223,30 @@ export default function DigitalDocumentationPage() {
               </div>
 
               <div
-                onClick={() => setStatusFilter("PENDING_APPROVAL")}
-                className={`p-3.5 rounded-xl border bg-card cursor-pointer transition-all hover:border-amber-500/40 ${
-                  statusFilter === "PENDING_APPROVAL" ? "ring-2 ring-amber-500 border-transparent shadow-sm" : ""
+                onClick={() => setStatusFilter("DIRECT_DOWNLOAD")}
+                className={`p-3.5 rounded-xl border bg-card cursor-pointer transition-all hover:border-blue-500/40 ${
+                  statusFilter === "DIRECT_DOWNLOAD" ? "ring-2 ring-blue-500 border-transparent shadow-sm" : ""
                 }`}
               >
-                <div className="text-xs text-amber-600 dark:text-amber-400 font-medium flex items-center gap-1">
-                  <Clock className="h-3.5 w-3.5" /> In Approval
+                <div className="text-xs text-blue-600 dark:text-blue-400 font-medium flex items-center gap-1">
+                  <FileDown className="h-3.5 w-3.5" /> Direct Download
                 </div>
-                <div className="text-2xl font-bold mt-1 text-amber-700 dark:text-amber-300">
-                  {stats.inApproval}
+                <div className="text-2xl font-bold mt-1 text-blue-700 dark:text-blue-300">
+                  {stats.directDownload}
                 </div>
               </div>
 
               <div
-                onClick={() => setStatusFilter("WAITING_EMPLOYEE")}
-                className={`p-3.5 rounded-xl border bg-card cursor-pointer transition-all hover:border-blue-500/40 ${
-                  statusFilter === "WAITING_EMPLOYEE" ? "ring-2 ring-blue-500 border-transparent shadow-sm" : ""
+                onClick={() => setStatusFilter("APPROVAL_REQUIRED")}
+                className={`p-3.5 rounded-xl border bg-card cursor-pointer transition-all hover:border-amber-500/40 ${
+                  statusFilter === "APPROVAL_REQUIRED" ? "ring-2 ring-amber-500 border-transparent shadow-sm" : ""
                 }`}
               >
-                <div className="text-xs text-blue-600 dark:text-blue-400 font-medium flex items-center gap-1">
-                  <Smartphone className="h-3.5 w-3.5" /> Waiting on Emp
+                <div className="text-xs text-amber-600 dark:text-amber-400 font-medium flex items-center gap-1">
+                  <GitBranch className="h-3.5 w-3.5" /> Approval Required
                 </div>
-                <div className="text-2xl font-bold mt-1 text-blue-700 dark:text-blue-300">
-                  {stats.waitingEmp}
+                <div className="text-2xl font-bold mt-1 text-amber-700 dark:text-amber-300">
+                  {stats.approvalReq}
                 </div>
               </div>
 
@@ -2187,7 +2257,7 @@ export default function DigitalDocumentationPage() {
                 }`}
               >
                 <div className="text-xs text-emerald-600 dark:text-emerald-400 font-medium flex items-center gap-1">
-                  <CheckCircle2 className="h-3.5 w-3.5" /> Completed
+                  <CheckCircle2 className="h-3.5 w-3.5" /> Saved / Active
                 </div>
                 <div className="text-2xl font-bold mt-1 text-emerald-700 dark:text-emerald-300">
                   {stats.completed}
@@ -2509,8 +2579,6 @@ export default function DigitalDocumentationPage() {
                       <th className="px-4 py-3">Document</th>
                       {/* ADDED COLUMN: DOCUMENT TYPE */}
                       <th className="px-4 py-3">Document Type</th>
-                      <th className="px-4 py-3">Recipient Employee</th>
-                      <th className="px-4 py-3">Delivery</th>
                       <th className="px-4 py-3">Approval Workflow</th>
                       <th className="px-4 py-3">Status</th>
                       <th className="px-4 py-3">Version</th>
@@ -2554,59 +2622,24 @@ export default function DigitalDocumentationPage() {
                           </td>
 
                           <td className="px-4 py-3.5">
-                            <div className="flex items-center gap-2">
-                              <div className="h-7 w-7 rounded-full bg-primary/15 text-primary font-bold flex items-center justify-center text-xs">
-                                {doc.employeeName[0]}
-                              </div>
-                              <div>
-                                <div className="font-medium text-foreground">{doc.employeeName}</div>
-                                <div className="text-[11px] text-muted-foreground">
-                                  {doc.employeeCode} · {doc.designation}
-                                </div>
-                              </div>
-                            </div>
-                          </td>
-
-                          <td className="px-4 py-3.5">
-                            <div className="flex items-center gap-1.5">
-                              {doc.delivery.channel === "email" && (
-                                <Badge
-                                  variant="outline"
-                                  className="text-[10px] gap-1 font-normal bg-sky-500/10 text-sky-700 dark:text-sky-300 border-sky-500/20"
-                                >
-                                  <Mail className="h-3 w-3" /> Email
-                                </Badge>
-                              )}
-                              {doc.delivery.channel === "app" && (
-                                <Badge
-                                  variant="outline"
-                                  className="text-[10px] gap-1 font-normal bg-purple-500/10 text-purple-700 dark:text-purple-300 border-purple-500/20"
-                                >
-                                  <Smartphone className="h-3 w-3" /> CreatonsHR App
-                                </Badge>
-                              )}
-                              {doc.delivery.channel === "both" && (
-                                <Badge
-                                  variant="outline"
-                                  className="text-[10px] gap-1 font-normal bg-indigo-500/10 text-indigo-700 dark:text-indigo-300 border-indigo-500/20"
-                                >
-                                  <Layers className="h-3 w-3" /> Email + App
-                                </Badge>
-                              )}
-                            </div>
-                          </td>
-
-                          <td className="px-4 py-3.5">
                             {!doc.approvalRequired ? (
-                              <span className="text-[11px] text-muted-foreground">Not Required (Direct)</span>
+                              <div className="space-y-0.5">
+                                <span className="text-[11px] font-medium text-foreground block">Not Required (Direct)</span>
+                                <span className="text-[10px] text-emerald-600 dark:text-emerald-400 font-medium block">
+                                  {doc.canBeDownloaded !== false ? "📥 App Direct Download" : "🔒 Download Disabled"}
+                                </span>
+                              </div>
                             ) : (
-                              <div>
-                                <div className="flex items-center gap-1 font-medium capitalize text-[11px]">
+                              <div className="space-y-0.5">
+                                <div className="flex items-center gap-1 font-medium capitalize text-[11px] text-foreground">
                                   <GitBranch className="h-3 w-3 text-primary" />
-                                  <span>{doc.approvalMode.replace(/_/g, " ")}</span>
+                                  <span>{doc.approvalMode.replace(/_/g, " ")} ({doc.approvers.length} Stage{doc.approvers.length === 1 ? "" : "s"})</span>
                                 </div>
-                                <div className="text-[10px] text-muted-foreground truncate max-w-[160px]">
+                                <div className="text-[10px] text-muted-foreground truncate max-w-[180px]">
                                   {doc.approvers.map((a) => a.approverRoleOrName).join(" → ")}
+                                </div>
+                                <div className="text-[10px] text-amber-600 dark:text-amber-400 font-medium">
+                                  {doc.canBeDownloaded !== false ? "📝 Request → Approve → Download" : "📝 Request & Approve Only"}
                                 </div>
                               </div>
                             )}
@@ -2624,6 +2657,15 @@ export default function DigitalDocumentationPage() {
 
                           <td className="px-4 py-3.5 text-right">
                             <div className="flex items-center justify-end gap-1">
+                              <Button
+                                size="sm"
+                                onClick={() => handleOpenSendToEmployeesModal(doc)}
+                                className="h-7 text-xs px-2.5 bg-emerald-600 hover:bg-emerald-700 text-white font-semibold shadow-xs"
+                                title="Send Document to Single or Multiple Employees via Email & Mobile App"
+                              >
+                                <Send className="h-3.5 w-3.5 mr-1" /> Send
+                              </Button>
+
                               <Button
                                 size="sm"
                                 variant="ghost"
@@ -2652,18 +2694,16 @@ export default function DigitalDocumentationPage() {
                                 <Eye className="h-3.5 w-3.5" />
                               </Button>
 
-                              {/* Edit allowed for Draft or Rejected */}
-                              {(doc.status === "DRAFT" || doc.status === "REJECTED") && (
-                                <Button
-                                  size="sm"
-                                  variant="outline"
-                                  onClick={() => handleEditExistingDoc(doc)}
-                                  className="h-7 text-xs px-2 text-amber-600 dark:text-amber-400 hover:bg-amber-500/10"
-                                  title="Edit Document"
-                                >
-                                  <Edit3 className="h-3.5 w-3.5" />
-                                </Button>
-                              )}
+                              {/* Edit allowed for any document */}
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                onClick={() => handleEditExistingDoc(doc)}
+                                className="h-7 text-xs px-2 text-amber-600 dark:text-amber-400 hover:bg-amber-500/10"
+                                title="Edit Document"
+                              >
+                                <Edit3 className="h-3.5 w-3.5" />
+                              </Button>
 
                               <DropdownMenu>
                                 <DropdownMenuTrigger asChild>
@@ -2672,8 +2712,14 @@ export default function DigitalDocumentationPage() {
                                   </Button>
                                 </DropdownMenuTrigger>
                                 <DropdownMenuContent align="end" className="text-xs">
+                                  <DropdownMenuItem onClick={() => handleOpenSendToEmployeesModal(doc)}>
+                                    <Send className="h-3.5 w-3.5 mr-2 text-emerald-600" /> Send to Employees (Mail & App)
+                                  </DropdownMenuItem>
                                   <DropdownMenuItem onClick={() => handleDownloadPDF(doc)}>
                                     <FileDown className="h-3.5 w-3.5 mr-2 text-primary" /> Download PDF
+                                  </DropdownMenuItem>
+                                  <DropdownMenuItem onClick={() => handleEditExistingDoc(doc)}>
+                                    <Edit3 className="h-3.5 w-3.5 mr-2 text-amber-600" /> Edit Template
                                   </DropdownMenuItem>
                                   {doc.status === "PENDING_EMPLOYEE_ACTION" && (
                                     <DropdownMenuItem onClick={() => acknowledgeDocument(doc.id)}>
@@ -2696,7 +2742,7 @@ export default function DigitalDocumentationPage() {
                     })}
                     {filteredDocuments.length === 0 && (
                       <tr>
-                        <td colSpan={8} className="text-center py-12 text-muted-foreground text-sm">
+                        <td colSpan={6} className="text-center py-12 text-muted-foreground text-sm">
                           No company documents found matching the filter.
                         </td>
                       </tr>
@@ -2708,8 +2754,16 @@ export default function DigitalDocumentationPage() {
           )}
 
           {/* VIEW / APPROVE KYC PROOF MODAL */}
-          <Dialog open={!!viewProofModalDoc} onOpenChange={(open) => !open && setViewProofModalDoc(null)}>
-            <DialogContent className="max-w-2xl">
+          <Dialog
+            open={!!viewProofModalDoc}
+            onOpenChange={(open) => {
+              if (!open) {
+                setViewProofModalDoc(null);
+                setKycZoom(1);
+              }
+            }}
+          >
+            <DialogContent className="max-w-3xl max-h-[92vh] overflow-y-auto">
               <DialogHeader>
                 <div className="flex items-center justify-between">
                   <DialogTitle className="text-base font-bold flex items-center gap-2">
@@ -2758,69 +2812,244 @@ export default function DigitalDocumentationPage() {
                     </div>
                   </div>
 
-                  {/* Document Card Representation */}
-                  <div className="p-5 rounded-2xl bg-gradient-to-br from-card via-muted/30 to-muted/10 border-2 border-primary/20 shadow-xs relative overflow-hidden">
-                    <div className="flex items-start justify-between">
-                      <div>
-                        <span className="text-[11px] font-mono uppercase tracking-wider text-muted-foreground">
-                          Official KYC Record
-                        </span>
-                        <h3 className="text-lg font-bold text-foreground mt-0.5">{viewProofModalDoc.docTypeName}</h3>
-                        <p className="text-xs text-muted-foreground">{viewProofModalDoc.docCategory}</p>
-                      </div>
-                      <div className="p-3 bg-primary/10 text-primary rounded-xl">
-                        {viewProofModalDoc.docType === "aadhaar" && <CreditCard className="h-6 w-6" />}
-                        {viewProofModalDoc.docType === "bank" && <Landmark className="h-6 w-6" />}
-                        {viewProofModalDoc.docType === "pan" && <FileCheck2 className="h-6 w-6" />}
-                        {viewProofModalDoc.docType === "education" && <GraduationCap className="h-6 w-6" />}
-                        {viewProofModalDoc.docType === "experience" && <Briefcase className="h-6 w-6" />}
-                        {viewProofModalDoc.docType === "appointment" && <FileText className="h-6 w-6" />}
-                        {viewProofModalDoc.docType === "nda" && <ShieldCheck className="h-6 w-6" />}
-                        {viewProofModalDoc.docType === "other" && <FileText className="h-6 w-6" />}
-                      </div>
+                  {/* Proof Viewer Inspector Toolbar */}
+                  <div className="flex items-center justify-between px-1 text-xs">
+                    <div className="flex items-center gap-1.5 text-muted-foreground font-medium">
+                      <Eye className="h-3.5 w-3.5 text-primary" />
+                      <span>Document Proof Preview: <strong className="text-foreground">{viewProofModalDoc.docTypeName}</strong></span>
                     </div>
+                    <div className="flex items-center gap-1 bg-muted/60 p-1 rounded-lg border border-border">
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon"
+                        className="h-6 w-6"
+                        onClick={() => setKycZoom((z) => Math.max(0.7, z - 0.15))}
+                        title="Zoom Out"
+                      >
+                        <ZoomOut className="h-3 w-3" />
+                      </Button>
+                      <span className="text-[10px] font-mono px-1.5 font-bold text-foreground">
+                        {Math.round(kycZoom * 100)}%
+                      </span>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon"
+                        className="h-6 w-6"
+                        onClick={() => setKycZoom((z) => Math.min(1.8, z + 0.15))}
+                        title="Zoom In"
+                      >
+                        <ZoomIn className="h-3 w-3" />
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon"
+                        className="h-6 w-6 text-muted-foreground hover:text-foreground"
+                        onClick={() => setKycZoom(1)}
+                        title="Reset Zoom"
+                      >
+                        <RotateCcw className="h-3 w-3" />
+                      </Button>
+                    </div>
+                  </div>
 
-                    <div className="mt-5 pt-4 border-t border-border grid grid-cols-2 gap-4 text-xs">
-                      <div>
-                        <span className="text-muted-foreground block text-[11px]">Credential / Identifier</span>
-                        <span className="font-mono font-bold text-sm text-foreground">
-                          {viewProofModalDoc.identifierNumber || "Not Provided"}
-                        </span>
-                      </div>
-                      <div>
-                        <span className="text-muted-foreground block text-[11px]">Attached File</span>
-                        <span className="font-mono text-primary font-medium">
-                          {viewProofModalDoc.fileName || "No file uploaded"}
-                        </span>
-                      </div>
-                      <div>
-                        <span className="text-muted-foreground block text-[11px]">Submission Timestamp</span>
-                        <span className="text-foreground">
-                          {viewProofModalDoc.uploadedAt || "Awaiting submission"}
-                        </span>
-                      </div>
-                      <div>
-                        <span className="text-muted-foreground block text-[11px]">Audit Verification Status</span>
-                        <span className="text-foreground font-medium">
-                          {viewProofModalDoc.verifiedBy
-                            ? `${viewProofModalDoc.verifiedBy} (${viewProofModalDoc.verifiedAt})`
-                            : "Pending Official Audit"}
-                        </span>
-                      </div>
+                  {/* Interactive Proof Viewport Canvas */}
+                  <div className="rounded-2xl border border-border bg-slate-950/5 dark:bg-slate-900/50 p-4 overflow-hidden flex items-center justify-center min-h-[260px] relative">
+                    <div
+                      style={{
+                        transform: `scale(${kycZoom})`,
+                        transformOrigin: "center center",
+                        transition: "transform 150ms ease-out",
+                      }}
+                      className="w-full max-w-lg"
+                    >
+                      {/* Document Type Specific Render */}
+                      {viewProofModalDoc.docType === "aadhaar" && (
+                        <div className="rounded-xl border border-amber-500/30 bg-card shadow-md overflow-hidden text-xs">
+                          {/* Aadhaar Tricolor Header */}
+                          <div className="h-2.5 bg-gradient-to-r from-amber-500 via-white to-emerald-600 border-b border-border" />
+                          <div className="p-4 space-y-3">
+                            <div className="flex items-center justify-between pb-2 border-b border-border/60">
+                              <div>
+                                <p className="font-bold text-[11px] text-foreground leading-tight">भारत सरकार / Government of India</p>
+                                <p className="text-[9px] text-muted-foreground">Unique Identification Authority of India (UIDAI)</p>
+                              </div>
+                              <CreditCard className="h-6 w-6 text-amber-600 dark:text-amber-400" />
+                            </div>
+
+                            <div className="flex items-center gap-3">
+                              <div className="h-20 w-16 bg-muted/60 rounded border border-border flex flex-col items-center justify-center text-center p-1 shrink-0">
+                                <User className="h-8 w-8 text-muted-foreground/60" />
+                                <span className="text-[8px] font-mono text-muted-foreground mt-1">PHOTO ID</span>
+                              </div>
+                              <div className="space-y-1 flex-1">
+                                <p className="font-bold text-sm text-foreground">{viewProofModalDoc.employeeName}</p>
+                                <p className="text-[10px] text-muted-foreground font-mono">DOB: 15/07/1994 · Gender: Male</p>
+                                <p className="text-[10px] text-muted-foreground">Address: {viewProofModalDoc.branchName}, Tamil Nadu, India</p>
+                              </div>
+                            </div>
+
+                            <div className="pt-2 border-t border-border/80 text-center">
+                              <p className="font-mono text-base font-extrabold tracking-widest text-foreground">
+                                {viewProofModalDoc.identifierNumber || "XXXX XXXX 4912"}
+                              </p>
+                              <p className="text-[9px] text-emerald-600 dark:text-emerald-400 font-semibold mt-0.5">
+                                मेरा आधार, मेरी पहचान · Verified Electronic Identity
+                              </p>
+                            </div>
+                          </div>
+                        </div>
+                      )}
+
+                      {viewProofModalDoc.docType === "pan" && (
+                        <div className="rounded-xl border border-blue-500/30 bg-gradient-to-br from-card to-blue-500/5 shadow-md overflow-hidden text-xs">
+                          <div className="bg-blue-600 text-white p-2.5 flex items-center justify-between">
+                            <div>
+                              <p className="text-[9px] tracking-wider font-semibold">आयकर विभाग / INCOME TAX DEPARTMENT</p>
+                              <p className="text-[8px] opacity-80">GOVERNMENT OF INDIA</p>
+                            </div>
+                            <FileCheck2 className="h-5 w-5 text-white" />
+                          </div>
+                          <div className="p-4 space-y-3">
+                            <div className="flex items-center justify-between">
+                              <div className="space-y-1">
+                                <p className="text-[9px] text-muted-foreground uppercase">Permanent Account Number (PAN)</p>
+                                <p className="font-mono text-lg font-black tracking-wider text-blue-700 dark:text-blue-300">
+                                  {viewProofModalDoc.identifierNumber || "ABCDE1234F"}
+                                </p>
+                              </div>
+                              <div className="h-16 w-14 bg-muted/60 rounded border border-border flex items-center justify-center">
+                                <User className="h-6 w-6 text-muted-foreground" />
+                              </div>
+                            </div>
+                            <div className="grid grid-cols-2 gap-2 text-[11px] pt-2 border-t border-border">
+                              <div>
+                                <span className="text-muted-foreground text-[9px] block">NAME</span>
+                                <span className="font-bold text-foreground">{viewProofModalDoc.employeeName}</span>
+                              </div>
+                              <div>
+                                <span className="text-muted-foreground text-[9px] block">DATE OF BIRTH</span>
+                                <span className="font-bold text-foreground font-mono">15/07/1994</span>
+                              </div>
+                            </div>
+                          </div>
+                        </div>
+                      )}
+
+                      {viewProofModalDoc.docType === "bank" && (
+                        <div className="rounded-xl border border-emerald-500/30 bg-card shadow-md overflow-hidden text-xs p-4 space-y-3">
+                          <div className="flex items-center justify-between pb-2 border-b border-border">
+                            <div className="flex items-center gap-2">
+                              <Landmark className="h-5 w-5 text-emerald-600" />
+                              <div>
+                                <p className="font-bold text-xs text-foreground">Verified Bank Account Mandate</p>
+                                <p className="text-[9px] text-muted-foreground">National Banking Network · Direct Deposit Mandate</p>
+                              </div>
+                            </div>
+                            <Badge variant="outline" className="text-[10px] text-emerald-700 dark:text-emerald-300 border-emerald-500/30">
+                              Active CBS Account
+                            </Badge>
+                          </div>
+                          <div className="grid grid-cols-2 gap-3 text-xs">
+                            <div>
+                              <span className="text-muted-foreground text-[10px] block">Account Number</span>
+                              <span className="font-mono font-bold text-sm text-foreground">
+                                {viewProofModalDoc.identifierNumber || "50100482910321"}
+                              </span>
+                            </div>
+                            <div>
+                              <span className="text-muted-foreground text-[10px] block">IFSC Code</span>
+                              <span className="font-mono font-bold text-foreground">HDFC0001234</span>
+                            </div>
+                            <div>
+                              <span className="text-muted-foreground text-[10px] block">Account Beneficiary</span>
+                              <span className="font-semibold text-foreground">{viewProofModalDoc.employeeName}</span>
+                            </div>
+                            <div>
+                              <span className="text-muted-foreground text-[10px] block">Branch</span>
+                              <span className="text-foreground">{viewProofModalDoc.branchName} Main Branch</span>
+                            </div>
+                          </div>
+                        </div>
+                      )}
+
+                      {viewProofModalDoc.docType !== "aadhaar" && viewProofModalDoc.docType !== "pan" && viewProofModalDoc.docType !== "bank" && (
+                        <div className="rounded-xl border border-primary/20 bg-card shadow-md p-5 text-xs space-y-3">
+                          <div className="flex items-center justify-between pb-2 border-b border-border">
+                            <div className="flex items-center gap-2">
+                              {viewProofModalDoc.docType === "education" ? (
+                                <GraduationCap className="h-5 w-5 text-primary" />
+                              ) : viewProofModalDoc.docType === "experience" ? (
+                                <Briefcase className="h-5 w-5 text-primary" />
+                              ) : (
+                                <FileText className="h-5 w-5 text-primary" />
+                              )}
+                              <div>
+                                <p className="font-bold text-foreground">{viewProofModalDoc.docTypeName}</p>
+                                <p className="text-[10px] text-muted-foreground">{viewProofModalDoc.docCategory}</p>
+                              </div>
+                            </div>
+                            <Badge variant="secondary" className="text-[10px]">
+                              Official Document Copy
+                            </Badge>
+                          </div>
+                          <div className="space-y-1.5 py-1">
+                            <p className="text-muted-foreground text-xs">
+                              This authenticates the credential submitted for <strong>{viewProofModalDoc.employeeName}</strong>.
+                            </p>
+                            <div className="p-2.5 rounded-lg bg-muted/40 font-mono text-xs flex items-center justify-between">
+                              <span className="text-muted-foreground">Document Reference / Reg No:</span>
+                              <span className="font-bold text-foreground">{viewProofModalDoc.identifierNumber || "DOC-CERT-2026-8819"}</span>
+                            </div>
+                          </div>
+                        </div>
+                      )}
                     </div>
 
                     {/* Verified watermark badge */}
                     {viewProofModalDoc.status === "APPROVED" && (
-                      <div className="absolute right-4 bottom-3 opacity-20 pointer-events-none flex items-center gap-1 text-emerald-600 font-black text-2xl rotate-[-12deg]">
-                        <BadgeCheck className="h-10 w-10" />
-                        <span>VERIFIED</span>
+                      <div className="absolute right-4 bottom-4 pointer-events-none flex items-center gap-1.5 text-emerald-600 dark:text-emerald-400 font-black text-2xl rotate-[-12deg] bg-emerald-500/10 px-3 py-1.5 rounded-xl border-2 border-emerald-500/30">
+                        <BadgeCheck className="h-8 w-8" />
+                        <span>✓ VERIFIED BY HR</span>
                       </div>
                     )}
+                  </div>
+
+                  {/* Submission & Audit Metadata Grid */}
+                  <div className="p-4 rounded-xl bg-card border border-border grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+                    <div>
+                      <span className="text-muted-foreground block text-[10px]">Identifier / Reg No</span>
+                      <span className="font-mono font-bold text-foreground truncate block">
+                        {viewProofModalDoc.identifierNumber || "Not Provided"}
+                      </span>
+                    </div>
+                    <div>
+                      <span className="text-muted-foreground block text-[10px]">Proof File Attached</span>
+                      <span className="font-mono text-primary font-medium truncate block" title={viewProofModalDoc.fileName}>
+                        {viewProofModalDoc.fileName || `${viewProofModalDoc.docType}_verified.pdf`}
+                      </span>
+                    </div>
+                    <div>
+                      <span className="text-muted-foreground block text-[10px]">Submitted Date</span>
+                      <span className="text-foreground truncate block">
+                        {viewProofModalDoc.uploadedAt || "Awaiting submission"}
+                      </span>
+                    </div>
+                    <div>
+                      <span className="text-muted-foreground block text-[10px]">Verification Auditor</span>
+                      <span className="text-foreground font-medium truncate block">
+                        {viewProofModalDoc.verifiedBy
+                          ? `${viewProofModalDoc.verifiedBy} (${viewProofModalDoc.verifiedAt})`
+                          : "Pending Official Audit"}
+                      </span>
+                    </div>
                   </div>
                 </div>
               )}
 
-              <DialogFooter className="flex flex-col sm:flex-row items-center justify-between gap-2 pt-2">
+              <DialogFooter className="flex flex-col sm:flex-row items-center justify-between gap-2 pt-2 border-t border-border mt-2">
                 <Button variant="ghost" size="sm" onClick={() => setViewProofModalDoc(null)} className="text-xs">
                   Close
                 </Button>
@@ -2836,7 +3065,7 @@ export default function DigitalDocumentationPage() {
                             setRejectionModalDoc(viewProofModalDoc);
                             setViewProofModalDoc(null);
                           }}
-                          className="text-xs text-rose-600 border-rose-300 hover:bg-rose-50"
+                          className="text-xs text-rose-600 border-rose-300 hover:bg-rose-50 dark:hover:bg-rose-950/30"
                         >
                           <XCircle className="h-3.5 w-3.5 mr-1" /> Reject Proof
                         </Button>
@@ -2853,7 +3082,7 @@ export default function DigitalDocumentationPage() {
                         size="sm"
                         variant="outline"
                         onClick={() => handleResetKycDoc(viewProofModalDoc)}
-                        className="text-xs text-amber-600 border-amber-300 hover:bg-amber-50"
+                        className="text-xs text-amber-600 border-amber-300 hover:bg-amber-50 dark:hover:bg-amber-950/30"
                       >
                         <RotateCcw className="h-3.5 w-3.5 mr-1" /> Revoke Approval
                       </Button>
@@ -2992,17 +3221,25 @@ export default function DigitalDocumentationPage() {
 
             <div className="flex items-center gap-2">
               <Button
-                variant="secondary"
+                variant="outline"
                 size="sm"
                 onClick={() => setPreviewOpen(true)}
-                className="text-xs gap-1.5 h-9 bg-primary/10 text-primary hover:bg-primary/20"
+                className="text-xs gap-1.5 h-9 bg-background hover:bg-muted"
               >
                 <Eye className="h-3.5 w-3.5" /> Preview
               </Button>
               <Button
+                variant="secondary"
                 size="sm"
-                onClick={handleSaveDraft}
-                className="text-xs gap-1.5 h-9 bg-primary hover:bg-primary/90 text-primary-foreground font-semibold shadow-sm px-4"
+                onClick={() => handleSaveDraft("DRAFT")}
+                className="text-xs gap-1.5 h-9 bg-muted hover:bg-muted/80 text-foreground font-medium"
+              >
+                <Save className="h-3.5 w-3.5" /> Save as Draft
+              </Button>
+              <Button
+                size="sm"
+                onClick={handleIssueAndDispatch}
+                className="text-xs gap-1.5 h-9 bg-emerald-600 hover:bg-emerald-700 text-white font-semibold shadow-sm px-4"
               >
                 <Save className="h-3.5 w-3.5" /> Save Document
               </Button>
@@ -3077,7 +3314,22 @@ export default function DigitalDocumentationPage() {
                   </SelectTrigger>
                   <SelectContent className="text-xs max-h-80">
                     {displayedCategories.map((cat) => {
-                      const items = PRESET_DOCUMENTS.filter((p) => p.category === cat);
+                      const items = PRESET_DOCUMENTS.filter((p) => {
+                        if (p.category !== cat) return false;
+                        if (!canViewPayroll) {
+                          const lower = `${p.id} ${p.name}`.toLowerCase();
+                          if (
+                            lower.includes("salary") ||
+                            lower.includes("increment") ||
+                            lower.includes("payslip") ||
+                            lower.includes("fnf") ||
+                            lower.includes("full & final")
+                          ) {
+                            return false;
+                          }
+                        }
+                        return true;
+                      });
                       if (items.length === 0) return null;
                       return (
                         <div key={cat}>
@@ -4161,6 +4413,14 @@ export default function DigitalDocumentationPage() {
             <div className="flex items-center gap-2 flex-wrap">
               <Button
                 size="sm"
+                onClick={() => handleOpenSendToEmployeesModal(activeDetailDoc)}
+                className="text-xs gap-1.5 h-9 bg-emerald-600 hover:bg-emerald-700 text-white font-semibold"
+              >
+                <Send className="h-3.5 w-3.5" /> Send to Employees (Mail & App)
+              </Button>
+
+              <Button
+                size="sm"
                 variant="outline"
                 onClick={() => handleDownloadPDF(activeDetailDoc)}
                 className="text-xs gap-1.5 h-9"
@@ -4168,16 +4428,14 @@ export default function DigitalDocumentationPage() {
                 <FileDown className="h-3.5 w-3.5" /> Download PDF
               </Button>
 
-              {/* If Rejected or Draft, show Edit button */}
-              {(activeDetailDoc.status === "REJECTED" || activeDetailDoc.status === "DRAFT") && (
-                <Button
-                  size="sm"
-                  onClick={() => handleEditExistingDoc(activeDetailDoc)}
-                  className="text-xs gap-1.5 h-9 bg-primary text-primary-foreground font-semibold"
-                >
-                  <Edit3 className="h-3.5 w-3.5" /> Revise / Edit Document
-                </Button>
-              )}
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => handleEditExistingDoc(activeDetailDoc)}
+                className="text-xs gap-1.5 h-9 text-amber-600 border-amber-500/30 hover:bg-amber-500/10 font-semibold"
+              >
+                <Edit3 className="h-3.5 w-3.5" /> Edit Document
+              </Button>
             </div>
           </div>
 
@@ -4895,12 +5153,23 @@ export default function DigitalDocumentationPage() {
               Close Preview
             </Button>
             <Button
+              variant="secondary"
               size="sm"
               onClick={() => {
                 setPreviewOpen(false);
-                handleSaveDraft();
+                handleSaveDraft("DRAFT");
               }}
-              className="bg-primary hover:bg-primary/90 text-primary-foreground font-semibold"
+              className="bg-muted hover:bg-muted/80 text-foreground font-medium"
+            >
+              <Save className="h-3.5 w-3.5 mr-1" /> Save as Draft
+            </Button>
+            <Button
+              size="sm"
+              onClick={() => {
+                setPreviewOpen(false);
+                handleIssueAndDispatch();
+              }}
+              className="bg-emerald-600 hover:bg-emerald-700 text-white font-semibold shadow-sm"
             >
               <Save className="h-3.5 w-3.5 mr-1" /> Save Document
             </Button>
@@ -5636,6 +5905,288 @@ export default function DigitalDocumentationPage() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      {/* SEND DOCUMENT TO SINGLE OR MULTIPLE EMPLOYEES (EMAIL & MOBILE APP) MODAL */}
+      <Dialog open={Boolean(sendModalDoc)} onOpenChange={(open) => !open && !isSendingToEmployees && setSendModalDoc(null)}>
+        <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto p-6 rounded-3xl border border-border shadow-2xl">
+          <DialogHeader className="pb-3 border-b border-border">
+            <div className="flex items-center gap-3">
+              <div className="p-2.5 rounded-2xl bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">
+                <Send className="h-6 w-6" />
+              </div>
+              <div>
+                <DialogTitle className="text-base font-bold font-display">
+                  Send Document to Employees (Email & Mobile App)
+                </DialogTitle>
+                <DialogDescription className="text-xs">
+                  Select a single employee or multiple employees to dispatch a personalized, server-rendered PDF of{" "}
+                  <span className="font-semibold text-foreground">{sendModalDoc?.name}</span> ({sendModalDoc?.docNumber}).
+                </DialogDescription>
+              </div>
+            </div>
+          </DialogHeader>
+
+          <div className="space-y-4 py-3 text-xs">
+            {/* 1. Delivery Channel Selector */}
+            <div className="space-y-2">
+              <Label className="text-xs font-bold text-foreground">1. Delivery Channel</Label>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => setSendChannel("both")}
+                  className={`p-3 rounded-xl border text-left transition-all flex items-start gap-2.5 ${
+                    sendChannel === "both"
+                      ? "border-emerald-600 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 ring-1 ring-emerald-600"
+                      : "border-border hover:bg-muted text-muted-foreground"
+                  }`}
+                >
+                  <div className="p-1.5 rounded-lg bg-emerald-500/20 text-emerald-600 shrink-0">
+                    <Sparkles className="h-4 w-4" />
+                  </div>
+                  <div>
+                    <div className="font-bold text-xs text-foreground">Email + Mobile App</div>
+                    <div className="text-[10px] text-muted-foreground mt-0.5">
+                      Email PDF attachment & push to employee mobile app
+                    </div>
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setSendChannel("app")}
+                  className={`p-3 rounded-xl border text-left transition-all flex items-start gap-2.5 ${
+                    sendChannel === "app"
+                      ? "border-primary bg-primary/10 text-primary ring-1 ring-primary"
+                      : "border-border hover:bg-muted text-muted-foreground"
+                  }`}
+                >
+                  <div className="p-1.5 rounded-lg bg-primary/20 text-primary shrink-0">
+                    <Smartphone className="h-4 w-4" />
+                  </div>
+                  <div>
+                    <div className="font-bold text-xs text-foreground">Mobile App Only</div>
+                    <div className="text-[10px] text-muted-foreground mt-0.5">
+                      Show in employee app Documents tab with notification
+                    </div>
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setSendChannel("email")}
+                  className={`p-3 rounded-xl border text-left transition-all flex items-start gap-2.5 ${
+                    sendChannel === "email"
+                      ? "border-blue-600 bg-blue-500/10 text-blue-600 ring-1 ring-blue-600"
+                      : "border-border hover:bg-muted text-muted-foreground"
+                  }`}
+                >
+                  <div className="p-1.5 rounded-lg bg-blue-500/20 text-blue-600 shrink-0">
+                    <Mail className="h-4 w-4" />
+                  </div>
+                  <div>
+                    <div className="font-bold text-xs text-foreground">Email Only</div>
+                    <div className="text-[10px] text-muted-foreground mt-0.5">
+                      Send personalized official PDF attachment via email
+                    </div>
+                  </div>
+                </button>
+              </div>
+            </div>
+
+            {/* 2. Single vs Multiple Employee Selection Mode & Filters */}
+            <div className="space-y-2.5 pt-2 border-t border-border">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Label className="text-xs font-bold text-foreground">2. Select Recipient Employee(s)</Label>
+                  <Badge variant="outline" className="text-[10px] font-semibold bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border-emerald-500/30">
+                    {sendSelectedEmpIds.length} Selected
+                  </Badge>
+                </div>
+
+                {/* Single vs Multiple Mode Toggle */}
+                <div className="flex items-center gap-2">
+                  <div className="inline-flex rounded-lg bg-muted p-0.5 border border-border">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSendSelectionMode("single");
+                        if (sendSelectedEmpIds.length > 1) {
+                          setSendSelectedEmpIds([sendSelectedEmpIds[0]]);
+                        }
+                      }}
+                      className={`px-2.5 py-1 rounded-md text-[11px] font-semibold transition-all flex items-center gap-1 ${
+                        sendSelectionMode === "single"
+                          ? "bg-card text-foreground shadow-xs"
+                          : "text-muted-foreground hover:text-foreground"
+                      }`}
+                    >
+                      <User className="h-3 w-3" /> Single Employee
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setSendSelectionMode("multiple")}
+                      className={`px-2.5 py-1 rounded-md text-[11px] font-semibold transition-all flex items-center gap-1 ${
+                        sendSelectionMode === "multiple"
+                          ? "bg-card text-foreground shadow-xs"
+                          : "text-muted-foreground hover:text-foreground"
+                      }`}
+                    >
+                      <Users className="h-3 w-3" /> Multiple Employees
+                    </button>
+                  </div>
+
+                  {sendSelectionMode === "multiple" && (
+                    <div className="flex items-center gap-1">
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        onClick={() => setSendSelectedEmpIds(sendFilteredEmployees.map((e) => e.id))}
+                        className="h-7 text-[11px] px-2"
+                      >
+                        Select All ({sendFilteredEmployees.length})
+                      </Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="ghost"
+                        onClick={() => setSendSelectedEmpIds([])}
+                        className="h-7 text-[11px] px-2 text-muted-foreground"
+                      >
+                        Clear
+                      </Button>
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              {/* Search & Department Filter */}
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                <div className="sm:col-span-2 relative">
+                  <Search className="h-3.5 w-3.5 text-muted-foreground absolute left-2.5 top-2.5" />
+                  <Input
+                    value={sendEmpSearch}
+                    onChange={(e) => setSendEmpSearch(e.target.value)}
+                    placeholder="Search employee by name, ID, designation, email..."
+                    className="h-8 pl-8 text-xs bg-background"
+                  />
+                </div>
+                <Select value={sendDeptFilter} onValueChange={setSendDeptFilter}>
+                  <SelectTrigger className="h-8 text-xs bg-background">
+                    <SelectValue placeholder="All Departments" />
+                  </SelectTrigger>
+                  <SelectContent className="text-xs">
+                    <SelectItem value="ALL">All Departments</SelectItem>
+                    {uniqueDepartments.map((dept) => (
+                      <SelectItem key={dept} value={dept}>
+                        {dept}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+
+              {/* Employee List Box */}
+              <div className="max-h-56 overflow-y-auto rounded-xl border border-border bg-muted/20 divide-y divide-border/60">
+                {sendFilteredEmployees.map((emp) => {
+                  const isChecked = sendSelectedEmpIds.includes(emp.id);
+                  return (
+                    <div
+                      key={emp.id}
+                      onClick={() => handleToggleSendEmployee(emp.id)}
+                      className={`px-3 py-2.5 flex items-center justify-between gap-3 cursor-pointer transition-colors ${
+                        isChecked ? "bg-emerald-500/10 hover:bg-emerald-500/15" : "hover:bg-muted/60"
+                      }`}
+                    >
+                      <div className="flex items-center gap-3 min-w-0">
+                        <input
+                          type={sendSelectionMode === "single" ? "radio" : "checkbox"}
+                          checked={isChecked}
+                          onChange={() => {}}
+                          className="h-4 w-4 rounded border-border text-emerald-600 focus:ring-emerald-500 cursor-pointer"
+                        />
+                        <div className="h-8 w-8 rounded-full bg-primary/15 text-primary font-bold text-xs flex items-center justify-center shrink-0">
+                          {emp.name.slice(0, 2).toUpperCase()}
+                        </div>
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5">
+                            <span className="font-bold text-xs text-foreground truncate">{emp.name}</span>
+                            <span className="text-[10px] font-mono px-1.5 py-0.2 rounded bg-muted text-muted-foreground border border-border">
+                              {emp.empCode}
+                            </span>
+                          </div>
+                          <div className="text-[11px] text-muted-foreground truncate">
+                            {emp.designation} · {emp.department} {emp.email ? `· ${emp.email}` : "· (No email on profile)"}
+                          </div>
+                        </div>
+                      </div>
+
+                      {isChecked && (
+                        <Badge className="bg-emerald-600 text-white text-[10px] h-5 shrink-0">
+                          ✓ Selected
+                        </Badge>
+                      )}
+                    </div>
+                  );
+                })}
+                {sendFilteredEmployees.length === 0 && (
+                  <div className="py-8 text-center text-muted-foreground text-xs">
+                    No employees match your search filter.
+                  </div>
+                )}
+              </div>
+              <p className="text-[11px] text-muted-foreground">
+                ✨ Each selected employee receives a personalized copy with their own name, employee ID, designation, department, and salary tags automatically resolved.
+              </p>
+            </div>
+
+            {/* 3. Custom Subject & Optional Message */}
+            <div className="space-y-3 pt-2 border-t border-border">
+              <div className="space-y-1">
+                <Label className="text-xs font-semibold">Email / Document Subject</Label>
+                <Input
+                  value={sendCustomSubject}
+                  onChange={(e) => setSendCustomSubject(e.target.value)}
+                  placeholder="e.g., Official Appointment Letter - {{company_name}}"
+                  className="h-8 text-xs bg-background"
+                />
+              </div>
+
+              <div className="space-y-1">
+                <Label className="text-xs font-semibold">HR Note / Message to Employee (Optional)</Label>
+                <textarea
+                  value={sendCustomMessage}
+                  onChange={(e) => setSendCustomMessage(e.target.value)}
+                  placeholder="Add an optional note that will appear in the email and in the employee's mobile app..."
+                  className="w-full h-16 p-2.5 text-xs rounded-xl border border-border bg-background focus:outline-none focus:ring-1 focus:ring-primary"
+                />
+              </div>
+            </div>
+          </div>
+
+          <DialogFooter className="gap-2 pt-3 border-t border-border">
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={isSendingToEmployees}
+              onClick={() => setSendModalDoc(null)}
+            >
+              Cancel
+            </Button>
+            <Button
+              size="sm"
+              disabled={isSendingToEmployees || sendSelectedEmpIds.length === 0}
+              onClick={handleExecuteSendToEmployees}
+              className="bg-emerald-600 hover:bg-emerald-700 text-white font-semibold px-4 gap-1.5"
+            >
+              <Send className="h-3.5 w-3.5" />
+              {isSendingToEmployees
+                ? `Sending to ${sendSelectedEmpIds.length} Employee(s)...`
+                : `Send Document to ${sendSelectedEmpIds.length} Employee${sendSelectedEmpIds.length === 1 ? "" : "s"}`}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }
@@ -5956,18 +6507,18 @@ function RealisticDocumentPaper({
   );
 }
 
-// Human-friendly status badge mapping
+// Human-friendly status badge mapping (Admin Panel displays saved templates as Active / Saved)
 function StatusBadgeView({ status }: { status: DigitalDocumentStatus }) {
   const map: Record<DigitalDocumentStatus, { label: string; className: string }> = {
     DRAFT: { label: "Draft", className: "bg-slate-500/10 text-slate-700 dark:text-slate-300 border-slate-500/20" },
-    SENT: { label: "Sent", className: "bg-blue-500/10 text-blue-700 dark:text-blue-300 border-blue-500/20" },
-    PENDING_APPROVAL: { label: "Waiting for Approval", className: "bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/30" },
-    PARTIALLY_APPROVED: { label: "In Approval (Partial)", className: "bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/30" },
-    APPROVED: { label: "Approved", className: "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/30" },
+    SENT: { label: "Saved / Active", className: "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/30" },
+    PENDING_APPROVAL: { label: "Saved / Active", className: "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/30" },
+    PARTIALLY_APPROVED: { label: "Saved / Active", className: "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/30" },
+    APPROVED: { label: "Saved / Active", className: "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/30" },
     REJECTED: { label: "Rejected", className: "bg-red-500/15 text-red-700 dark:text-red-300 border-red-500/30" },
-    PENDING_EMPLOYEE_ACTION: { label: "Waiting on Employee", className: "bg-purple-500/15 text-purple-700 dark:text-purple-300 border-purple-500/30" },
-    ACKNOWLEDGED: { label: "Acknowledged", className: "bg-teal-500/15 text-teal-700 dark:text-teal-300 border-teal-500/30" },
-    COMPLETED: { label: "Completed", className: "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/30" },
+    PENDING_EMPLOYEE_ACTION: { label: "Saved / Active", className: "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/30" },
+    ACKNOWLEDGED: { label: "Saved / Active", className: "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/30" },
+    COMPLETED: { label: "Saved / Active", className: "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/30" },
     CANCELLED: { label: "Cancelled", className: "bg-muted text-muted-foreground border-border" },
     EXPIRED: { label: "Expired", className: "bg-red-500/10 text-red-700 border-red-300" },
     OVERDUE: { label: "Overdue", className: "bg-rose-500/15 text-rose-700 border-rose-500/30" },

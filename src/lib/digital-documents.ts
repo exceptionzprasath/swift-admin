@@ -1,6 +1,13 @@
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
-import type { Company, Employee } from "./store";
+import { getBackendUrl, type Company, type Employee } from "./store";
+
+function getActiveTenantId(): string {
+  if (typeof window !== "undefined") {
+    return localStorage.getItem("swift-active-tenant") || "superadmin";
+  }
+  return "superadmin";
+}
 
 // ============================================================
 // Types for Digital Document Composer & Lifecycle
@@ -117,14 +124,58 @@ export const ORG_SIGNATORY_TIERS: Record<string, number> = {
   "authorised signatory": 5,
 };
 
-export function getSignatoryRank(roleOrName: string, category?: string): number {
-  if (category === "employee") return 1;
-  const lower = (roleOrName || "").toLowerCase();
-  if (lower.includes("employee") || lower.includes("recipient")) return 1;
-  if (lower.includes("ceo") || lower.includes("md") || lower.includes("director") || lower.includes("signatory") || lower.includes("admin")) return 5;
-  if (lower.includes("hr") || lower.includes("human resources") || lower.includes("priya")) return 4;
-  if (lower.includes("department") || lower.includes("branch") || lower.includes("factory") || lower.includes("finance") || lower.includes("cfo") || lower.includes("hod")) return 3;
-  if (lower.includes("lead") || lower.includes("supervisor") || lower.includes("manager")) return 2;
+export function isRecipientEmployeeStep(step?: Partial<ApprovalStepItem> | null): boolean {
+  const rawRole = (step?.approverRoleOrName || "").toLowerCase().trim();
+  const roleType = (step?.roleType || "").toLowerCase().trim();
+  if (
+    rawRole === "employee" ||
+    rawRole === "recipient" ||
+    rawRole.startsWith("employee:") ||
+    rawRole.includes("recipient") ||
+    rawRole.includes("selected employee") ||
+    rawRole.includes("all employees")
+  ) {
+    return true;
+  }
+  if (step?.category === "employee" && (roleType === "employee" || roleType === "recipient")) {
+    return true;
+  }
+  return false;
+}
+
+export function getSignatoryRank(roleOrName: string, category?: string, roleType?: string): number {
+  const combined = `${roleOrName || ""} ${roleType || ""}`.toLowerCase();
+  if (
+    combined.trim() === "employee" ||
+    combined.includes("recipient") ||
+    (roleOrName || "").toLowerCase().startsWith("employee:") ||
+    (category === "employee" && (roleType || "").toLowerCase() === "employee")
+  ) {
+    return 1;
+  }
+  if (
+    combined.includes("founder") ||
+    combined.includes("ceo") ||
+    combined.includes("md") ||
+    combined.includes("director") ||
+    combined.includes("signatory") ||
+    combined.includes("admin") ||
+    combined.includes("president")
+  ) {
+    return 5;
+  }
+  if (combined.includes("hr") || combined.includes("human resources") || combined.includes("priya")) return 4;
+  if (
+    combined.includes("department") ||
+    combined.includes("branch") ||
+    combined.includes("factory") ||
+    combined.includes("finance") ||
+    combined.includes("cfo") ||
+    combined.includes("hod")
+  ) {
+    return 3;
+  }
+  if (combined.includes("lead") || combined.includes("supervisor") || combined.includes("manager")) return 2;
   return 3;
 }
 
@@ -159,29 +210,35 @@ export function getOrderedSignatories(
 
   activeApprovers.forEach((step) => {
     const rawRole = step.approverRoleOrName || step.roleType || "Signatory";
-    const rank = getSignatoryRank(rawRole, step.category);
-    const isEmp = rank === 1 || step.category === "employee";
+    const isEmp = isRecipientEmployeeStep(step);
+    const rank = isEmp ? 1 : getSignatoryRank(rawRole, step.category, step.roleType);
     const positionGroup: "left" | "middle" | "right" =
       isEmp ? "left" : rank <= 4 ? "middle" : "right";
 
     let dataUrl: string | undefined = step.signatureDataUrl;
     if (!dataUrl && !isEmp) {
-      const lower = rawRole.toLowerCase();
-      if (lower.includes("md") || lower.includes("director")) {
-        dataUrl = docAssets?.mdSignatureDataUrl || docAssets?.authorisedSignatoryDataUrl;
-      } else if (lower.includes("hr") || lower.includes("human resources") || lower.includes("priya")) {
+      const lower = `${rawRole} ${step.roleType || ""}`.toLowerCase();
+      if (lower.includes("hr") || lower.includes("human resources") || lower.includes("priya")) {
         dataUrl = docAssets?.hrSignatureDataUrl;
       } else if (lower.includes("branch")) {
         dataUrl = docAssets?.branchManagerSignatureDataUrl;
       } else if (lower.includes("factory")) {
         dataUrl = docAssets?.factoryManagerSignatureDataUrl;
-      } else if (lower.includes("ceo") || lower.includes("super admin") || lower.includes("signatory") || lower.includes("admin")) {
+      } else if (lower.includes("md") || lower.includes("director")) {
+        dataUrl = docAssets?.mdSignatureDataUrl || docAssets?.authorisedSignatoryDataUrl;
+      } else if (
+        lower.includes("ceo") ||
+        lower.includes("super admin") ||
+        lower.includes("signatory") ||
+        lower.includes("admin") ||
+        lower.includes("founder")
+      ) {
         dataUrl = docAssets?.authorisedSignatoryDataUrl;
       }
     }
 
     let cleanSignerName = rawRole;
-    let cleanRoleTitle = rawRole;
+    let cleanRoleTitle = step.roleType || rawRole;
     if (isEmp) {
       if (rawRole.toLowerCase().startsWith("employee:")) {
         cleanSignerName = rawRole.replace(/^employee:\s*/i, "").trim() || employeeName || "Employee Signature";
@@ -193,6 +250,7 @@ export function getOrderedSignatories(
       cleanRoleTitle = "Recipient Acknowledgment";
     } else {
       cleanSignerName = rawRole || "Authorized Signatory";
+      cleanRoleTitle = step.roleType || rawRole;
     }
 
     slots.push({
@@ -207,7 +265,16 @@ export function getOrderedSignatories(
     });
   });
 
-  return slots.sort((a, b) => a.rank - b.rank);
+  const sorted = slots.sort((a, b) => a.rank - b.rank);
+  if (docAssets?.authorisedSignatoryDataUrl && sorted.length >= 2) {
+    const usingFallback = sorted.filter((s) => !s.isEmployee && s.dataUrl === docAssets.authorisedSignatoryDataUrl);
+    if (usingFallback.length > 1) {
+      for (let i = 0; i < usingFallback.length - 1; i++) {
+        usingFallback[i].dataUrl = docAssets?.hrSignatureDataUrl || undefined;
+      }
+    }
+  }
+  return sorted;
 }
 
 export interface EscalationRule {
@@ -1021,6 +1088,7 @@ interface DigitalDocStoreState {
     footer?: DocFooterConfig,
     includeCompanySeal?: boolean
   ) => void;
+  fetchFromBackend: (tenantId?: string) => Promise<void>;
   resetToDefaults: () => void;
 }
 
@@ -1082,6 +1150,16 @@ export const useDigitalDocStore = create<DigitalDocStoreState>()(
           documents: [newDoc, ...state.documents],
         }));
 
+        // Cloud persistence sync to DynamoDB
+        try {
+          const tId = getActiveTenantId();
+          fetch(`${getBackendUrl()}/api/documents/digital`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ tenantId: tId, document: newDoc }),
+          }).catch((err) => console.warn("[DigitalDocs] Cloud save error:", err));
+        } catch (_err) {}
+
         return newDoc;
       },
 
@@ -1095,8 +1173,10 @@ export const useDigitalDocStore = create<DigitalDocStoreState>()(
           minute: "2-digit",
         });
 
-        set((state) => ({
-          documents: state.documents.map((d) => {
+        let updatedItem: DigitalDocument | null = null;
+
+        set((state) => {
+          const nextDocs = state.documents.map((d) => {
             if (d.id !== id) return d;
             const newLogs = [...d.auditLogs];
             if (changeSummary) {
@@ -1110,20 +1190,43 @@ export const useDigitalDocStore = create<DigitalDocStoreState>()(
                 type: "update",
               });
             }
-            return {
+            const updated = {
               ...d,
               ...updates,
               updatedAt: now,
               auditLogs: newLogs,
             };
-          }),
-        }));
+            updatedItem = updated;
+            return updated;
+          });
+          return { documents: nextDocs };
+        });
+
+        // Cloud update sync to DynamoDB
+        if (updatedItem) {
+          try {
+            const tId = getActiveTenantId();
+            fetch(`${getBackendUrl()}/api/documents/digital/${id}`, {
+              method: "PUT",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ tenantId: tId, updates: updatedItem }),
+            }).catch((err) => console.warn("[DigitalDocs] Cloud update error:", err));
+          } catch (_err) {}
+        }
       },
 
       deleteDocument: (id) => {
         set((state) => ({
           documents: state.documents.filter((d) => d.id !== id),
         }));
+
+        // Cloud delete sync
+        try {
+          const tId = getActiveTenantId();
+          fetch(`${getBackendUrl()}/api/documents/digital/${id}?tenantId=${tId}`, {
+            method: "DELETE",
+          }).catch((err) => console.warn("[DigitalDocs] Cloud delete error:", err));
+        } catch (_err) {}
       },
 
       sendDocument: (id, actorName = "HR Admin") => {
@@ -1491,6 +1594,25 @@ export const useDigitalDocStore = create<DigitalDocStoreState>()(
             };
           }),
         }));
+      },
+
+      fetchFromBackend: async (tenantId) => {
+        try {
+          const tId = tenantId || getActiveTenantId();
+          const res = await fetch(`${getBackendUrl()}/api/documents/digital?tenantId=${tId}`);
+          if (res.ok) {
+            const data = await res.json();
+            if (Array.isArray(data.documents) && data.documents.length > 0) {
+              set((state) => {
+                const cloudIds = new Set(data.documents.map((d: any) => d.id));
+                const localDrafts = state.documents.filter((d) => !cloudIds.has(d.id));
+                return { documents: [...data.documents, ...localDrafts] };
+              });
+            }
+          }
+        } catch (err) {
+          console.warn("[DigitalDocs] Fetch from backend failed:", err);
+        }
       },
 
       resetToDefaults: () => {

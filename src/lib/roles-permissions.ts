@@ -1,6 +1,8 @@
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
-import type { PredefinedRole } from "./store";
+import { useMemo } from "react";
+import { useStore, type PredefinedRole } from "./store";
+import { useAuth } from "./auth";
 
 export type ModuleKey =
   | "dashboard"
@@ -20,6 +22,7 @@ export type ModuleKey =
   | "org"
   | "vault"
   | "roles"
+  | "whatsapp"
   | "settings";
 
 export type ModulePermission = {
@@ -159,6 +162,13 @@ export const MODULE_REGISTRY: Record<ModuleKey, ModuleMetadata> = {
     description: "Manage job positions, side-panel feature toggles, and CRUD access",
     path: "/admin/roles",
   },
+  whatsapp: {
+    key: "whatsapp",
+    label: "Whatsapp Message",
+    category: "Workforce",
+    description: "Meta-approved WhatsApp utility notifications and test sender",
+    path: "/admin/whatsapp",
+  },
   settings: {
     key: "settings",
     label: "Company Settings",
@@ -229,6 +239,7 @@ export function resolveModulePermissions(
         break;
       case "ai":
       case "teamChat":
+      case "whatsapp":
         result[key] = { enabledInSidebar: true, canRead: true, canWrite: true, canDelete: false };
         break;
       case "notices":
@@ -309,3 +320,227 @@ export const useRolePreview = create<RolePreviewStore>()(
     { name: "swift-role-preview-state" }
   )
 );
+
+/**
+ * Linked Cross-Module Cascade Descriptions:
+ * Shows the admin in Roles & Responsibilities which interlinked elements across other modules
+ * will automatically be hidden when a module is disabled.
+ */
+export const MODULE_LINKED_CASCADES: Record<ModuleKey, string[]> = {
+  dashboard: [
+    "Main Analytics Overview (/admin)",
+    "Hero Highlights & Quick Shortcuts Bar",
+  ],
+  payroll: [
+    "Dashboard: Current Payroll KPI card, Monthly Payroll Trend chart & Run Payroll shortcut",
+    "Employees Directory: Basic Salary & Monthly CTC table columns",
+    "Employee Profile & Onboarding Wizard: Salary & Compensation inputs, CTC breakdown, Statutory Bank account details, and Excel Bulk Upload salary column",
+    "Requests & Approvals: Salary Advance, Handloan & Expense claim tickets",
+    "Documentations: Dynamic {{salary}} / {{ctc}} fields, Compensation Breakdown tables, Payslips, Increment Letters & Salary Certificates",
+    "SWIFT AI Copilot: Redacts employee salary & payroll figures from AI responses",
+  ],
+  employees: [
+    "Dashboard: Workforce Onboarding Journey & KYC Verification Ratio cards, Headcount & KYC charts, Add Employee shortcut",
+    "Global Command Search (Ctrl+K): Employees directory search list",
+    "Past Employees: Active Employees navigation link",
+  ],
+  pastEmployees: [
+    "Employees Directory: Archiving to Past Employees & Freezed Employees vault links",
+  ],
+  attendance: [
+    "Dashboard: Workforce Attendance Trends chart, Today's Absentees KPI card, Attendance Status & Turnout Target gauges, Biometric check-in activity stream",
+    "Employees Profile: Attendance Shift, Grace Time, Geofence & Biometric Device mapping tab",
+    "Requests & Approvals: Attendance Regularization & Missed Punch tickets",
+    "Side Panel: Attendance Kiosk (/admin/common-attendance)",
+  ],
+  leaveCalendar: [
+    "Dashboard: On-Leave badges & Leave approval requests",
+    "Requests & Approvals: Leave & Permission application tickets",
+    "Employees Profile: Mobile App Leave Apply Eligibility toggle",
+  ],
+  shiftRoster: [
+    "Dashboard: Shift Roster quick shortcut & Hero Carousel CTA",
+    "Requests & Approvals: Comp-Off & Shift Swap requests",
+  ],
+  requests: [
+    "Dashboard: Total Pendings KPI card, Approval Requests widget & Pending notifications count",
+  ],
+  documentation: [
+    "Dashboard: Documentation quick shortcut & Document requests feed",
+    "Employees Directory: Documents & Signatures modal, Download Appointment PDF & Send Appointment Mail actions",
+    "Onboarding Checklist: Official Appointment Letter preview & dispatch card",
+    "Requests & Approvals: Official Letter & Certificate approval tickets",
+  ],
+  notices: [
+    "Dashboard: Broadcast Notice quick shortcut & Recent Notices activity stream",
+  ],
+  ai: [
+    "Dashboard: Swift AI Hub quick shortcut",
+    "Global Floating Widget: CREATONS AI Digital Teammate floating assistant",
+  ],
+  teamChat: [
+    "Global Floating Widget: Internal Team Chat drawer",
+    "Requests & Approvals: Team Group creation approval tickets",
+  ],
+  whatsapp: [
+    "Side Panel & Notifications: Meta WhatsApp utility message dispatcher",
+  ],
+  approvalSettings: [
+    "Dashboard & Hero Banner: Centralized Approval Settings shortcut",
+    "Organization Chart: Approvals configuration buttons on employee nodes",
+  ],
+  branches: [
+    "Top Profile Menu: Branches quick link",
+    "Employees Directory: Branch assignment & geofence configuration",
+  ],
+  org: [
+    "Dashboard Hero Banner & Top Profile Menu: Organization Chart links",
+  ],
+  vault: [
+    "Top Profile Menu: Company Vault quick link",
+  ],
+  roles: [
+    "Employees Profile: Assigned Predefined Role selector",
+  ],
+  settings: [
+    "Top Profile Menu: Company Settings quick link",
+  ],
+};
+
+/**
+ * Checks whether a specific module is enabled (readable) for the given resolved module permissions map.
+ * When `permissions` is null (e.g., workspace owner not in Role Preview), all modules are enabled.
+ */
+export function isModuleEnabled(
+  permissions: Record<ModuleKey, ModulePermission> | null | undefined,
+  key: ModuleKey
+): boolean {
+  if (!permissions) return true;
+  const perm = permissions[key];
+  if (!perm) return false;
+  return Boolean(perm.canRead && perm.enabledInSidebar !== false);
+}
+
+/**
+ * Checks whether a specific module is readable (even if hidden from sidebar) or strictly enabled.
+ * For cross-module data hiding (e.g., hiding salary across Dashboard, Employees, Docs when Payroll is disabled),
+ * if the admin turns off EITHER "Side Panel Visible" OR "Read" on a module, all interlinked features across other modules are hidden.
+ */
+export function useActiveRolePermissions() {
+  const { user, isSuperAdmin, memberships } = useAuth();
+  const roles = useStore((s) => s.roles || []);
+  const employees = useStore((s) => s.employees || []);
+  const { previewRoleId, setPreviewRoleId } = useRolePreview();
+
+  const isSuperAdminOrOwner =
+    (isSuperAdmin || memberships[0]?.role === "owner") && !user?.isEmployeeLogin;
+
+  const previewRole = useMemo(
+    () => (previewRoleId ? roles.find((r) => r.id === previewRoleId) || null : null),
+    [previewRoleId, roles]
+  );
+
+  const currentEmp = useMemo(
+    () =>
+      employees.find(
+        (e) =>
+          (e.email && user?.email && e.email.toLowerCase() === user.email.toLowerCase()) ||
+          (user?.id && e.id === user.id) ||
+          (user?.empCode && e.empCode && e.empCode.toLowerCase() === user.empCode.toLowerCase())
+      ) || null,
+    [employees, user]
+  );
+
+  const employeeRole = useMemo(
+    () =>
+      (user?.roleId ? roles.find((r) => r.id === user.roleId) : null) ||
+      (currentEmp?.roleId ? roles.find((r) => r.id === currentEmp.roleId) : null) ||
+      (user?.roleName
+        ? roles.find((r) => r.name.toLowerCase() === user.roleName?.toLowerCase())
+        : null) ||
+      (currentEmp?.roleName
+        ? roles.find((r) => r.name.toLowerCase() === currentEmp.roleName?.toLowerCase())
+        : null) ||
+      null,
+    [user, currentEmp, roles]
+  );
+
+  const activeRole = previewRole || employeeRole || (isSuperAdminOrOwner ? null : roles[0] || null);
+
+  const activePermissions = useMemo(() => {
+    if (isSuperAdminOrOwner && !previewRole) {
+      return null; // Full unrestricted access for workspace owners unless previewing a role
+    }
+    return resolveModulePermissions(activeRole);
+  }, [isSuperAdminOrOwner, previewRole, activeRole]);
+
+  const canAccessModule = (key: ModuleKey): boolean => {
+    if (!activePermissions) return true;
+    const perm = activePermissions[key];
+    return Boolean(perm && perm.canRead && perm.enabledInSidebar);
+  };
+
+  const canWriteModule = (key: ModuleKey): boolean => {
+    if (!activePermissions) return true;
+    const perm = activePermissions[key];
+    return Boolean(perm && perm.canRead && perm.enabledInSidebar && perm.canWrite);
+  };
+
+  const canDeleteModule = (key: ModuleKey): boolean => {
+    if (!activePermissions) return true;
+    const perm = activePermissions[key];
+    return Boolean(perm && perm.canRead && perm.enabledInSidebar && perm.canDelete);
+  };
+
+  // Convenience cross-module flags
+  const canViewPayroll = canAccessModule("payroll");
+  const canEditPayroll = canWriteModule("payroll");
+  const canViewEmployees = canAccessModule("employees");
+  const canEditEmployees = canWriteModule("employees");
+  const canDeleteEmployees = canDeleteModule("employees");
+  const canViewAttendance = canAccessModule("attendance");
+  const canViewLeaves = canAccessModule("leaveCalendar");
+  const canViewShiftRoster = canAccessModule("shiftRoster");
+  const canViewRequests = canAccessModule("requests");
+  const canViewDocumentation = canAccessModule("documentation");
+  const canViewNotices = canAccessModule("notices");
+  const canViewAi = canAccessModule("ai");
+  const canViewTeamChat = canAccessModule("teamChat");
+  const canViewApprovalSettings = canAccessModule("approvalSettings");
+  const canViewBranches = canAccessModule("branches");
+  const canViewOrg = canAccessModule("org");
+  const canViewVault = canAccessModule("vault");
+  const canViewRoles = canAccessModule("roles");
+  const canViewSettings = canAccessModule("settings");
+
+  return {
+    activeRole,
+    previewRole,
+    previewRoleId,
+    setPreviewRoleId,
+    isSuperAdminOrOwner,
+    activePermissions,
+    canAccessModule,
+    canWriteModule,
+    canDeleteModule,
+    canViewPayroll,
+    canEditPayroll,
+    canViewEmployees,
+    canEditEmployees,
+    canDeleteEmployees,
+    canViewAttendance,
+    canViewLeaves,
+    canViewShiftRoster,
+    canViewRequests,
+    canViewDocumentation,
+    canViewNotices,
+    canViewAi,
+    canViewTeamChat,
+    canViewApprovalSettings,
+    canViewBranches,
+    canViewOrg,
+    canViewVault,
+    canViewRoles,
+    canViewSettings,
+  };
+}

@@ -51,6 +51,7 @@ import {
   UserCheck,
   ScanFace,
   KeyRound,
+  MessageCircle,
 } from "lucide-react";
 import { CreatonsAiIcon } from "@/components/icons/creatons-ai-icon";
 import { Button } from "@/components/ui/button";
@@ -89,6 +90,7 @@ export function getPathModuleKey(currentPath: string): ModuleKey | null {
   if (currentPath.startsWith("/admin/grievances")) return "requests";
   if (currentPath.startsWith("/admin/ai")) return "ai";
   if (currentPath.startsWith("/admin/team-chat")) return "teamChat";
+  if (currentPath.startsWith("/admin/whatsapp")) return "whatsapp";
   if (currentPath.startsWith("/admin/notices")) return "notices";
   if (currentPath.startsWith("/admin/employees")) return "employees";
   if (currentPath.startsWith("/admin/past-employees")) return "pastEmployees";
@@ -118,6 +120,7 @@ function getSelectedMenuName(currentPath: string): string {
   if (currentPath.startsWith("/admin/roles")) return "Roles & Responsibilities";
   if (currentPath.startsWith("/admin/grievances")) return "Grievance Redressal";
   if (currentPath.startsWith("/admin/documents")) return "Documents Repository";
+  if (currentPath.startsWith("/admin/whatsapp")) return "Whatsapp Message";
   if (currentPath.startsWith("/admin/salary-revision")) return "Salary Revision";
   return "Dashboard";
 }
@@ -344,7 +347,7 @@ function AdminLayout() {
       list = list.filter((item) => {
         if (!item.moduleKey) return true;
         const perm = activePermissions[item.moduleKey];
-        return perm ? perm.enabledInSidebar : true;
+        return perm ? perm.enabledInSidebar && perm.canRead : true;
       });
     }
     if (searchQuery.trim()) {
@@ -358,7 +361,7 @@ function AdminLayout() {
     currentModuleKey &&
     activePermissions &&
     activePermissions[currentModuleKey] &&
-    !activePermissions[currentModuleKey].canRead;
+    (!activePermissions[currentModuleKey].canRead || !activePermissions[currentModuleKey].enabledInSidebar);
 
   if (!demoMode && (loading || !user)) {
     return (
@@ -990,18 +993,26 @@ function AdminLayout() {
                     </div>
                   </DropdownMenuLabel>
                   <DropdownMenuSeparator />
-                  <DropdownMenuItem onClick={() => navigate({ to: "/admin/org" })}>
-                    <Building2 className="h-4 w-4 mr-2 text-primary" /> Organization
-                  </DropdownMenuItem>
-                  <DropdownMenuItem onClick={() => navigate({ to: "/admin/branches" })}>
-                    <Network className="h-4 w-4 mr-2 text-primary" /> Branches
-                  </DropdownMenuItem>
-                  <DropdownMenuItem onClick={() => navigate({ to: "/admin/vault" })}>
-                    <FolderLock className="h-4 w-4 mr-2 text-primary" /> Vault
-                  </DropdownMenuItem>
-                  <DropdownMenuItem onClick={() => navigate({ to: "/admin/settings" })}>
-                    <Settings className="h-4 w-4 mr-2 text-primary" /> Settings
-                  </DropdownMenuItem>
+                  {(!activePermissions || (activePermissions.org?.canRead && activePermissions.org?.enabledInSidebar)) && (
+                    <DropdownMenuItem onClick={() => navigate({ to: "/admin/org" })}>
+                      <Building2 className="h-4 w-4 mr-2 text-primary" /> Organization
+                    </DropdownMenuItem>
+                  )}
+                  {(!activePermissions || (activePermissions.branches?.canRead && activePermissions.branches?.enabledInSidebar)) && (
+                    <DropdownMenuItem onClick={() => navigate({ to: "/admin/branches" })}>
+                      <Network className="h-4 w-4 mr-2 text-primary" /> Branches
+                    </DropdownMenuItem>
+                  )}
+                  {(!activePermissions || (activePermissions.vault?.canRead && activePermissions.vault?.enabledInSidebar)) && (
+                    <DropdownMenuItem onClick={() => navigate({ to: "/admin/vault" })}>
+                      <FolderLock className="h-4 w-4 mr-2 text-primary" /> Vault
+                    </DropdownMenuItem>
+                  )}
+                  {(!activePermissions || (activePermissions.settings?.canRead && activePermissions.settings?.enabledInSidebar)) && (
+                    <DropdownMenuItem onClick={() => navigate({ to: "/admin/settings" })}>
+                      <Settings className="h-4 w-4 mr-2 text-primary" /> Settings
+                    </DropdownMenuItem>
+                  )}
                   <DropdownMenuItem onClick={lockPanel} className="text-amber-600 dark:text-amber-400 font-medium">
                     <Lock className="h-4 w-4 mr-2 text-amber-500" /> Lock Panel
                   </DropdownMenuItem>
@@ -1034,7 +1045,7 @@ function AdminLayout() {
           <CommandList className="max-h-[380px] overflow-y-auto">
             <CommandEmpty>No matching results found.</CommandEmpty>
             <CommandGroup heading="Quick Navigation">
-              {nav.map((item) => (
+              {filteredNav.map((item) => (
                 <CommandItem
                   key={item.to}
                   onSelect={() => {
@@ -1054,7 +1065,7 @@ function AdminLayout() {
               ))}
             </CommandGroup>
 
-            {employees.length > 0 && (
+            {employees.length > 0 && (!activePermissions || (activePermissions.employees?.canRead && activePermissions.employees?.enabledInSidebar)) && (
               <>
                 <CommandSeparator />
                 <CommandGroup heading="Employees & Directory">
@@ -1128,8 +1139,12 @@ function AdminLayout() {
         </main>
       </div>
 
-      {!path.startsWith("/admin/ai") && <SwiftAiCopilot role={isSuperAdmin ? "super_admin" : "admin"} />}
-      {!isFullBleed && <AdminInternalChat />}
+      {!path.startsWith("/admin/ai") && (!activePermissions || (activePermissions.ai?.canRead && activePermissions.ai?.enabledInSidebar)) && (
+        <SwiftAiCopilot role={isSuperAdmin ? "super_admin" : "admin"} />
+      )}
+      {!isFullBleed && (!activePermissions || (activePermissions.teamChat?.canRead && activePermissions.teamChat?.enabledInSidebar)) && (
+        <AdminInternalChat />
+      )}
     </div>
   );
 }

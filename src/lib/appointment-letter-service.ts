@@ -51,47 +51,27 @@ async function fetchBase64DocAssets(tenantId?: string | null): Promise<{
  * or falls back to the official preset template from the Documentations composer.
  */
 export function getSavedAppointmentLetterTemplate(): {
-  template: Partial<DigitalDocument>;
+  template: Partial<DigitalDocument> | null;
   isCustom: boolean;
 } {
   const { documents } = useDigitalDocStore.getState();
   const activeTenantId = useAuth.getState().activeTenantId;
 
-  // 1. Look for custom saved template explicitly saved under active tenant with template placeholders
+  // Look for custom saved Appointment Letter template under active tenant
   const savedDoc = (documents || []).find(
     (d) =>
-      d.tenantId === activeTenantId &&
+      (!activeTenantId || !d.tenantId || d.tenantId === activeTenantId) &&
       !d.id.startsWith("doc-10") && // Exclude seed demo documents
       (d.documentType?.toLowerCase() === "appointment letter" ||
         d.name?.toLowerCase().includes("appointment") ||
-        d.id === "appointment_letter") &&
-      (d.contentHtml?.includes("{{") || d.status === "DRAFT")
+        d.id === "appointment_letter")
   );
 
   if (savedDoc) {
     return { template: savedDoc, isCustom: true };
   }
 
-  // 2. Use the official preset template from Documentations Composer
-  const preset = PRESET_DOCUMENTS.find((p) => p.id === "appointment_letter") || PRESET_DOCUMENTS[0];
-  return {
-    template: {
-      name: preset.name,
-      documentType: preset.name,
-      contentHtml: preset.templateBody,
-      letterhead: preset.defaultLetterhead,
-      footer: preset.defaultFooter,
-      approvalMode: preset.defaultApprovalMode,
-      approvers: (preset.defaultApprovers || ["HR Manager", "Authorized Signatory"]).map((role, idx) => ({
-        id: `appr-${idx}`,
-        approverRoleOrName: role,
-        order: idx + 1,
-        status: "approved",
-      })),
-      includeCompanySeal: true,
-    },
-    isCustom: false,
-  };
+  return { template: null, isCustom: false };
 }
 
 /**
@@ -207,6 +187,9 @@ export async function generateAppointmentLetterPDF(
 
   // 2. Retrieve template and resolve placeholders
   const { template } = getSavedAppointmentLetterTemplate();
+  if (!template) {
+    throw new Error("Please configure an Appointment Letter template in Documentations first");
+  }
   const rawHtml = template.contentHtml || "<p>Formal Appointment Letter</p>";
   const resolvedHtml = resolveAppointmentPlaceholders(rawHtml, employee, safeComp);
 
@@ -450,56 +433,26 @@ export async function generateAppointmentLetterPDF(
 }
 
 /**
- * Dispatches the appointment letter email with the attached PDF to the employee.
+ * Dispatches the official server-rendered appointment letter via BOTH Email (with PDF attachment)
+ * and Mobile App (Documents tab + In-App Notification) when an employee completes 100% onboarding.
  */
 export async function sendAppointmentLetterForEmployee(
   employee: Employee,
   company?: Company | null,
   options?: { manual?: boolean; notifySuccess?: boolean }
-): Promise<{ success: boolean; error?: string; messageId?: string }> {
-  const recipientEmail = employee.email || (employee as any).workEmail || (employee as any).personalEmail;
-
-  if (!recipientEmail || !recipientEmail.includes("@")) {
-    const errMsg = `Cannot send appointment letter: No valid email address on file for ${employee.name} (${employee.empCode}).`;
-    if (options?.manual) toast.error(errMsg);
-    return { success: false, error: errMsg };
-  }
+): Promise<{ success: boolean; error?: string; messageId?: string; appDelivered?: boolean; emailDelivered?: boolean }> {
+  const recipientEmail = employee.email || (employee as any).workEmail || (employee as any).personalEmail || "";
 
   try {
-    const activeTenantId = useAuth.getState().activeTenantId;
+    const activeTenantId =
+      useAuth.getState().activeTenantId ||
+      (company as any)?.tenantId ||
+      localStorage.getItem("swift-active-tenant") ||
+      "superadmin";
     const safeComp = company || useStore.getState().company || ({} as Company);
     const compName = safeComp.name || safeComp.legalName || "Inkpen Erode";
 
-    // Generate accurate PDF with real values and base64 letterhead & signatures
-    const { pdfBase64, fileName } = await generateAppointmentLetterPDF(employee, safeComp);
-
     const subject = `Formal Letter of Appointment — ${employee.name} (${employee.empCode})`;
-
-    const htmlBody = `
-      <div style="font-family: Arial, sans-serif; max-width: 650px; margin: 0 auto; padding: 28px; border: 1px solid #e2e8f0; border-radius: 12px; background: #ffffff;">
-        <div style="text-align: center; margin-bottom: 24px;">
-          <h2 style="color: #059669; margin: 0; font-size: 22px;">Formal Letter of Appointment</h2>
-          <p style="color: #64748b; font-size: 14px; margin-top: 6px;">${compName} Workforce Operations</p>
-        </div>
-        <p style="color: #334155; font-size: 15px;">Dear <strong>${employee.name}</strong> (Employee ID: <strong>${employee.empCode}</strong>),</p>
-        <p style="color: #334155; font-size: 15px; line-height: 1.6;">
-          Congratulations on successfully completing <strong>100% of your onboarding process</strong> at <strong>${compName}</strong>!
-        </p>
-        <div style="background: #f0fdf4; border: 1px solid #bbf7d0; border-radius: 8px; padding: 18px; margin: 20px 0;">
-          <p style="margin: 0; color: #166534; font-weight: bold; font-size: 14px;">📄 Official Appointment Letter Attached</p>
-          <p style="margin: 8px 0 0 0; color: #15803d; font-size: 13px; line-height: 1.5;">
-            Your officially verified Appointment Letter has been generated with your formal designation (<strong>${employee.designation || "Staff Member"}</strong>), department (<strong>${employee.department || "General"}</strong>), and approved compensation structure, and is attached to this email as a PDF document for your records.
-          </p>
-        </div>
-        <p style="color: #475569; font-size: 14px; line-height: 1.5;">
-          We are thrilled to welcome you officially to our team and look forward to an impactful journey together.
-        </p>
-        <hr style="border: none; border-top: 1px solid #e2e8f0; margin: 24px 0;" />
-        <p style="color: #94a3b8; font-size: 12px; text-align: center;">
-          This is an official automated dispatch from ${compName} via SwiftHR Systems.
-        </p>
-      </div>
-    `;
 
     const res = await fetch(`${getBackendUrl()}/api/employees/send-appointment-letter`, {
       method: "POST",
@@ -512,31 +465,48 @@ export async function sendAppointmentLetterForEmployee(
         to: recipientEmail,
         subject,
         companyName: compName,
-        htmlBody,
-        pdfBase64,
-        pdfFileName: fileName,
       }),
     });
 
     const data = await res.json();
     if (!res.ok || !data.success) {
-      throw new Error(data.error || "Failed to dispatch appointment letter email");
+      if (data.code === "TEMPLATE_NOT_CONFIGURED" || String(data.error || "").includes("configure an Appointment Letter")) {
+        const warnMsg = "Please configure an Appointment Letter template in Documentations first";
+        toast.warning(warnMsg, { duration: 6000 });
+        return { success: false, error: warnMsg };
+      }
+      throw new Error(data.error || "Failed to dispatch appointment letter to Email & Mobile App");
     }
 
     // Update local store with sent timestamp
-    const nowIso = new Date().toISOString();
+    const nowIso = data.appointmentLetterSentAt || new Date().toISOString();
     useStore.getState().updateEmployee(employee.id, {
       appointmentLetterSent: true,
       appointmentLetterSentAt: nowIso,
     });
 
     if (options?.notifySuccess !== false) {
-      toast.success(
-        `Appointment letter with attached PDF successfully emailed to ${employee.name} (${recipientEmail})!`
-      );
+      if (data.emailDelivered && data.appDelivered) {
+        toast.success(
+          `100% Onboarding Complete: Appointment Letter auto-sent to ${employee.name} via Email (${recipientEmail}) & Mobile App!`
+        );
+      } else if (data.appDelivered) {
+        toast.success(
+          `100% Onboarding Complete: Appointment Letter auto-sent to ${employee.name}'s Mobile App!`
+        );
+      } else {
+        toast.success(
+          `Appointment Letter successfully sent to ${employee.name}!`
+        );
+      }
     }
 
-    return { success: true, messageId: data.messageId };
+    return {
+      success: true,
+      messageId: data.messageId,
+      emailDelivered: data.emailDelivered,
+      appDelivered: data.appDelivered,
+    };
   } catch (err: any) {
     console.error("[AppointmentLetterService] Error:", err);
     if (options?.manual) {

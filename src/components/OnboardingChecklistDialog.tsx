@@ -34,9 +34,11 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { useStore } from "@/lib/store";
+import { useActiveRolePermissions } from "@/lib/roles-permissions";
 import {
   sendAppointmentLetterForEmployee,
   generateAppointmentLetterPDF,
+  getSavedAppointmentLetterTemplate,
 } from "@/lib/appointment-letter-service";
 
 interface OnboardingChecklistDialogProps {
@@ -56,11 +58,14 @@ export function OnboardingChecklistDialog({
   const [copied, setCopied] = useState(false);
   const [sendingLetter, setSendingLetter] = useState(false);
   const company = useStore((s) => s.company);
+  const { canViewPayroll, canViewDocumentation } = useActiveRolePermissions();
 
 
   if (!employee) return null;
 
   const completion = calculateProfileCompletion(employee);
+  const { template: configuredApptTemplate } = getSavedAppointmentLetterTemplate();
+  const hasConfiguredApptTemplate = Boolean(configuredApptTemplate);
 
   // Grouped checklist items for display
   const categories = [
@@ -95,17 +100,25 @@ export function OnboardingChecklistDialog({
     },
     {
       id: "statutory" as const,
-      title: "Salary Bank & Statutory",
+      title: canViewPayroll ? "Salary Bank & Statutory" : "Statutory KYC",
       icon: Building2,
       color: "text-emerald-500",
       items: [
-        { label: "Salary Bank Name", isFilled: Boolean(employee.bankName || (employee as any).bankAccount), value: employee.bankName },
-        { label: "Bank Account Number", isFilled: Boolean(employee.bankAcc || (employee as any).bankAccount), value: employee.bankAcc ? `••••${employee.bankAcc.slice(-4)}` : undefined },
-        { label: "Bank IFSC Code", isFilled: Boolean(employee.bankIfsc && employee.bankIfsc !== "-"), value: employee.bankIfsc },
+        ...(canViewPayroll
+          ? [
+              { label: "Salary Bank Name", isFilled: Boolean(employee.bankName || (employee as any).bankAccount), value: employee.bankName },
+              { label: "Bank Account Number", isFilled: Boolean(employee.bankAcc || (employee as any).bankAccount), value: employee.bankAcc ? `••••${employee.bankAcc.slice(-4)}` : undefined },
+              { label: "Bank IFSC Code", isFilled: Boolean(employee.bankIfsc && employee.bankIfsc !== "-"), value: employee.bankIfsc },
+            ]
+          : []),
         { label: "PAN Card Number", isFilled: Boolean(employee.pan || (employee as any).panNumber), value: employee.pan || (employee as any).panNumber },
         { label: "Aadhaar Number", isFilled: Boolean(employee.aadhaar && employee.aadhaar !== "-"), value: employee.aadhaar ? `••••••••${employee.aadhaar.slice(-4)}` : undefined },
-        { label: "PF UAN / Registration", isFilled: Boolean(employee.uan || employee.pfEligible !== undefined), value: employee.uan || "Enrolled" },
-        { label: "Overtime (OT) Calculation", isFilled: true, value: employee.otEnabled === false ? "Disabled" : "Eligible (Enabled)" },
+        ...(canViewPayroll
+          ? [
+              { label: "PF UAN / Registration", isFilled: Boolean(employee.uan || employee.pfEligible !== undefined), value: employee.uan || "Enrolled" },
+              { label: "Overtime (OT) Calculation", isFilled: true, value: employee.otEnabled === false ? "Disabled" : "Eligible (Enabled)" },
+            ]
+          : []),
       ],
     },
     {
@@ -179,7 +192,11 @@ export function OnboardingChecklistDialog({
       document.body.removeChild(a);
       toast.success(`Generated appointment letter preview: ${fileName}`);
     } catch (e: any) {
-      toast.error(`Could not generate preview: ${e.message}`);
+      if (String(e?.message || "").includes("configure an Appointment Letter")) {
+        toast.warning("Please configure an Appointment Letter template in Documentations first", { duration: 6000 });
+      } else {
+        toast.error(`Could not generate preview: ${e.message}`);
+      }
     }
   };
 
@@ -262,7 +279,7 @@ export function OnboardingChecklistDialog({
         </div>
 
         {/* 100% Completion & Appointment Letter Action Card */}
-        {completion.isComplete && (
+        {completion.isComplete && canViewDocumentation && canViewPayroll && (
           <div className="p-4 rounded-2xl border border-emerald-500/30 bg-emerald-500/5 dark:bg-emerald-950/20 space-y-3">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div className="flex items-start gap-3">
@@ -276,7 +293,11 @@ export function OnboardingChecklistDialog({
                     </h4>
                     {employee.appointmentLetterSent ? (
                       <Badge className="bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border-emerald-500/30 text-[10px] gap-1">
-                        <MailCheck className="h-3 w-3" /> Emailed to Staff
+                        <MailCheck className="h-3 w-3" /> Auto-Sent (Email & Mobile App)
+                      </Badge>
+                    ) : !hasConfiguredApptTemplate ? (
+                      <Badge className="bg-amber-500/15 text-amber-600 dark:text-amber-400 border-amber-500/30 text-[10px] gap-1">
+                        <AlertTriangle className="h-3 w-3" /> Template Not Configured
                       </Badge>
                     ) : (
                       <Badge className="bg-amber-500/15 text-amber-600 dark:text-amber-400 border-amber-500/30 text-[10px] gap-1">
@@ -286,8 +307,10 @@ export function OnboardingChecklistDialog({
                   </div>
                   <p className="text-xs text-muted-foreground mt-1">
                     {employee.appointmentLetterSent
-                      ? `Appointment letter and PDF was sent to ${employee.email || "staff email"}${employee.appointmentLetterSentAt ? ` on ${new Date(employee.appointmentLetterSentAt).toLocaleDateString()}` : ""}.`
-                      : `Employee has achieved 100% onboarding. Uses the saved Appointment Letter template from Documentations.`}
+                      ? `Official Appointment Letter PDF was automatically sent to ${employee.email || "staff email"} and delivered to the employee's Mobile App Documents tab${employee.appointmentLetterSentAt ? ` on ${new Date(employee.appointmentLetterSentAt).toLocaleDateString()}` : ""}.`
+                      : !hasConfiguredApptTemplate
+                      ? "⚠️ Please configure an Appointment Letter template in Documentations first."
+                      : `Employee has achieved 100% onboarding. Auto-dispatches the saved Appointment Letter template to Email & Mobile App.`}
                   </p>
                 </div>
               </div>
@@ -316,7 +339,7 @@ export function OnboardingChecklistDialog({
                   ) : (
                     <Mail className="h-3.5 w-3.5" />
                   )}
-                  <span>{employee.appointmentLetterSent ? "Resend Mail" : "Send Appointment Mail"}</span>
+                  <span>{employee.appointmentLetterSent ? "Resend (Mail & App)" : "Send (Mail & App)"}</span>
                 </Button>
               </div>
             </div>
@@ -330,7 +353,7 @@ export function OnboardingChecklistDialog({
             { id: "all", label: "All Items", count: completion.totalFieldsCount },
             { id: "personal", label: "Personal", count: categories[0].items.length },
             { id: "work", label: "Work", count: categories[1].items.length },
-            { id: "statutory", label: "Statutory & Bank", count: categories[2].items.length },
+            { id: "statutory", label: canViewPayroll ? "Statutory & Bank" : "Statutory KYC", count: categories[2].items.length },
             { id: "history", label: "Skills & Edu", count: categories[3].items.length },
             { id: "documents", label: "Biometrics & Docs", count: categories[4].items.length },
           ].map((t) => (

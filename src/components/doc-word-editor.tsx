@@ -94,6 +94,7 @@ import type {
   FooterStyle,
 } from "@/lib/digital-documents";
 import { DYNAMIC_FIELDS } from "@/lib/digital-documents";
+import { useActiveRolePermissions } from "@/lib/roles-permissions";
 import type { Employee, Company } from "@/lib/store";
 
 interface DocWordEditorProps {
@@ -175,6 +176,7 @@ export function DocWordEditor({
 }: DocWordEditorProps) {
   const editorRef = useRef<HTMLDivElement>(null);
   const isInternalUpdate = useRef(false);
+  const { canViewPayroll } = useActiveRolePermissions();
 
   // View & formatting states
   const [activeFont, setActiveFont] = useState("Calibri, 'Segoe UI', Arial, sans-serif");
@@ -975,7 +977,16 @@ export function DocWordEditor({
               <DropdownMenuLabel className="text-[10px] uppercase font-bold text-muted-foreground">
                 Employee Dynamic Tags
               </DropdownMenuLabel>
-              {DYNAMIC_FIELDS.filter((f) => f.category === "Employee").map((f) => (
+              {DYNAMIC_FIELDS.filter((f) => {
+                if (f.category !== "Employee") return false;
+                if (!canViewPayroll) {
+                  const t = `${f.tag} ${f.label}`.toLowerCase();
+                  if (t.includes("salary") || t.includes("ctc") || t.includes("basic") || t.includes("hra") || t.includes("pay")) {
+                    return false;
+                  }
+                }
+                return true;
+              }).map((f) => (
                 <DropdownMenuItem key={f.tag} onClick={() => insertTag(f.tag)}>
                   <span className="font-mono font-semibold text-primary mr-1.5">{f.tag}</span>
                   <span className="text-muted-foreground text-[11px] truncate">({f.label})</span>
@@ -1003,12 +1014,16 @@ export function DocWordEditor({
               </Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="w-56 text-xs">
-              <DropdownMenuItem onClick={insertPayslip}>
-                <Receipt className="h-4 w-4 mr-2 text-emerald-600" /> Insert Payslip
-              </DropdownMenuItem>
-              <DropdownMenuItem onClick={onOpenTableModal}>
-                <TableIcon className="h-4 w-4 mr-2 text-indigo-500" /> Insert Annexure Table
-              </DropdownMenuItem>
+              {canViewPayroll && (
+                <DropdownMenuItem onClick={insertPayslip}>
+                  <Receipt className="h-4 w-4 mr-2 text-emerald-600" /> Insert Payslip
+                </DropdownMenuItem>
+              )}
+              {canViewPayroll && (
+                <DropdownMenuItem onClick={onOpenTableModal}>
+                  <TableIcon className="h-4 w-4 mr-2 text-indigo-500" /> Insert Annexure Table
+                </DropdownMenuItem>
+              )}
               <DropdownMenuItem onClick={insertDivider}>
                 <Layers className="h-4 w-4 mr-2 text-slate-500" /> Horizontal Divider Line
               </DropdownMenuItem>

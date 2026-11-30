@@ -11,6 +11,7 @@ import {
 } from "@/lib/store";
 import {
   MODULE_REGISTRY,
+  MODULE_LINKED_CASCADES,
   resolveModulePermissions,
   useRolePreview,
   DEFAULT_FULL_MODULE_PERMISSION,
@@ -165,15 +166,20 @@ function RolesAndResponsibilitiesPage() {
 
   // Module permission toggles
   const handleToggleSidebar = (key: ModuleKey) => {
-    setModules((prev) => ({
-      ...prev,
-      [key]: {
-        ...prev[key],
-        enabledInSidebar: !prev[key].enabledInSidebar,
-        // If enabling sidebar, ensure read is also true
-        canRead: !prev[key].enabledInSidebar ? true : prev[key].canRead,
-      },
-    }));
+    setModules((prev) => {
+      const nextSidebar = !prev[key].enabledInSidebar;
+      return {
+        ...prev,
+        [key]: {
+          ...prev[key],
+          enabledInSidebar: nextSidebar,
+          // Disabling a module in the sidebar disables its Read/Write/Delete and cascades to all interlinked modules
+          canRead: nextSidebar ? true : false,
+          canWrite: nextSidebar ? prev[key].canWrite : false,
+          canDelete: nextSidebar ? prev[key].canDelete : false,
+        },
+      };
+    });
   };
 
   const handleToggleRead = (key: ModuleKey) => {
@@ -263,12 +269,19 @@ function RolesAndResponsibilitiesPage() {
       modules,
       permissions: {
         ...permissions,
-        payrollDashboard: !!modules.payroll?.canRead,
-        employeeManagement: !!modules.employees?.canWrite,
-        attendanceApproval: !!modules.attendance?.canWrite,
-        leaveApproval: !!modules.leaveCalendar?.canWrite,
-        documentsApproval: !!modules.documentation?.canWrite,
-        noticesAnnouncements: !!modules.notices?.canWrite,
+        payrollDashboard: !!(modules.payroll?.canRead && modules.payroll?.enabledInSidebar),
+        expenseHandloanApproval: !!(modules.payroll?.canRead && modules.payroll?.enabledInSidebar && modules.requests?.canWrite),
+        invoiceApproval: !!(modules.payroll?.canWrite && modules.payroll?.enabledInSidebar),
+        employeeManagement: !!(modules.employees?.canWrite && modules.employees?.enabledInSidebar),
+        attendanceApproval: !!(modules.attendance?.canWrite && modules.attendance?.enabledInSidebar),
+        leaveApproval: !!(modules.leaveCalendar?.canWrite && modules.leaveCalendar?.enabledInSidebar),
+        documentsApproval: !!(modules.documentation?.canWrite && modules.documentation?.enabledInSidebar),
+        noticesAnnouncements: !!(modules.notices?.canWrite && modules.notices?.enabledInSidebar),
+        documentTypes: {
+          ...(permissions.documentTypes || defaultDocPermissions),
+          salaryCertificate: !!(modules.payroll?.canRead && modules.payroll?.enabledInSidebar),
+          incrementLetter: !!(modules.payroll?.canRead && modules.payroll?.enabledInSidebar),
+        },
       },
     };
 
@@ -345,7 +358,8 @@ function RolesAndResponsibilitiesPage() {
     let writeCount = 0;
     let deleteCount = 0;
 
-    for (const m of Object.values(modMap)) {
+    for (const [k, m] of Object.entries(modMap)) {
+      if (k === "whatsapp") continue;
       if (m.enabledInSidebar) sidebarCount++;
       if (m.canRead) readCount++;
       if (m.canWrite) writeCount++;
@@ -365,6 +379,7 @@ function RolesAndResponsibilitiesPage() {
       System: [],
     };
     for (const key of Object.keys(MODULE_REGISTRY) as ModuleKey[]) {
+      if (key === "whatsapp") continue;
       const cat = MODULE_REGISTRY[key].category;
       categories[cat].push(key);
     }
@@ -827,17 +842,38 @@ function RolesAndResponsibilitiesPage() {
                           {moduleKeys.map((key) => {
                             const meta = MODULE_REGISTRY[key];
                             const perm = modules[key] || DEFAULT_DISABLED_MODULE_PERMISSION;
+                            const isModuleDisabled = !perm.enabledInSidebar || !perm.canRead;
+                            const linkedCascades = MODULE_LINKED_CASCADES[key] || [];
 
                             return (
                               <div
                                 key={key}
-                                className="p-3 grid grid-cols-12 gap-2 items-center hover:bg-muted/10 transition-colors"
+                                className={`p-3 grid grid-cols-12 gap-2 items-center transition-colors ${
+                                  isModuleDisabled ? "bg-rose-500/[0.03] hover:bg-rose-500/[0.06]" : "hover:bg-muted/10"
+                                }`}
                               >
                                 <div className="col-span-5 pr-2">
-                                  <div className="font-semibold text-sm text-foreground flex items-center gap-1.5">
+                                  <div className="font-semibold text-sm text-foreground flex items-center gap-1.5 flex-wrap">
                                     <span>{meta.label}</span>
+                                    {isModuleDisabled && (
+                                      <Badge variant="outline" className="text-[9.5px] px-1.5 py-0 bg-rose-500/10 text-rose-600 dark:text-rose-400 border-rose-500/30 font-semibold">
+                                        <Lock className="h-2.5 w-2.5 mr-1" /> Hidden Across Linked Modules
+                                      </Badge>
+                                    )}
                                   </div>
                                   <div className="text-[11px] text-muted-foreground line-clamp-1">{meta.description}</div>
+                                  {isModuleDisabled && linkedCascades.length > 0 && (
+                                    <div className="mt-1.5 p-2 rounded-lg bg-rose-500/5 border border-rose-500/20 text-[10px] text-rose-700 dark:text-rose-300 space-y-0.5">
+                                      <div className="font-bold uppercase tracking-wider text-[9px] text-rose-600 dark:text-rose-400">
+                                        Auto-Hidden Interlinked Elements:
+                                      </div>
+                                      <ul className="list-disc pl-3.5 space-y-0.5">
+                                        {linkedCascades.map((c, cIdx) => (
+                                          <li key={cIdx}>{c}</li>
+                                        ))}
+                                      </ul>
+                                    </div>
+                                  )}
                                 </div>
 
                                 <div className="col-span-3 flex justify-center">

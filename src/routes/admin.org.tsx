@@ -7,6 +7,7 @@ import {
   getEmployeeBranchIds,
   type Employee,
 } from "@/lib/store";
+import { useActiveRolePermissions } from "@/lib/roles-permissions";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -37,6 +38,7 @@ type ViewMode = "tree" | "grid";
 
 function OrgPage() {
   const { employees: rawEmployees, updateEmployee, company } = useStore();
+  const { canViewApprovalSettings } = useActiveRolePermissions();
   const employees = useMemo(() => (rawEmployees || []).filter(isActiveEmployee), [rawEmployees]);
   const branches = company.branches ?? [];
 
@@ -173,15 +175,27 @@ function OrgPage() {
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div className="min-w-0">
           <p className="text-sm text-muted-foreground">
-            Visual reporting hierarchy and team structure. Approvals are automatically orchestrated via the centralized <Link to="/admin/approval-settings" className="font-semibold text-primary underline underline-offset-4">Approval Settings</Link> studio.
+            Visual reporting hierarchy and team structure.
+            {canViewApprovalSettings && (
+              <>
+                {" "}
+                Approvals are automatically orchestrated via the centralized{" "}
+                <Link to="/admin/approval-settings" className="font-semibold text-primary underline underline-offset-4">
+                  Approval Settings
+                </Link>{" "}
+                studio.
+              </>
+            )}
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <Link to="/admin/approval-settings">
-            <Button size="sm" variant="outline" className="h-9 gap-1.5 font-semibold text-xs border-primary/30 text-primary bg-primary/5 hover:bg-primary hover:text-white">
-              <SlidersHorizontal className="h-3.5 w-3.5" /> Centralized Approval Settings
-            </Button>
-          </Link>
+          {canViewApprovalSettings && (
+            <Link to="/admin/approval-settings">
+              <Button size="sm" variant="outline" className="h-9 gap-1.5 font-semibold text-xs border-primary/30 text-primary bg-primary/5 hover:bg-primary hover:text-white">
+                <SlidersHorizontal className="h-3.5 w-3.5" /> Centralized Approval Settings
+              </Button>
+            </Link>
+          )}
           <div className="hidden sm:flex items-center gap-1.5 text-xs text-muted-foreground bg-muted/50 rounded-lg px-3 py-1.5">
             <Users className="h-3.5 w-3.5" /> {totalPeople} people · {managerCount} managers · {topLevel} at top
           </div>
@@ -439,6 +453,7 @@ function NameBadge({
   branchName?: string;
 }) {
   const teamSize = directs.length;
+  const { canViewApprovalSettings } = useActiveRolePermissions();
   return (
     <HoverCard openDelay={120} closeDelay={80}>
       <HoverCardTrigger asChild>
@@ -484,16 +499,18 @@ function NameBadge({
             >
               <Pencil className="h-3 w-3 mr-1" /> Edit
             </Button>
-            <Link to="/admin/approval-settings" className="flex-1">
-              <Button
-                variant="outline"
-                size="sm"
-                className="h-7 text-[11px] w-full font-medium bg-primary/5 border-primary/30 text-primary hover:bg-primary hover:text-primary-foreground transition-all gap-1"
-                onClick={(e) => e.stopPropagation()}
-              >
-                <SlidersHorizontal className="h-3 w-3" /> Approvals
-              </Button>
-            </Link>
+            {canViewApprovalSettings && (
+              <Link to="/admin/approval-settings" className="flex-1">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="h-7 text-[11px] w-full font-medium bg-primary/5 border-primary/30 text-primary hover:bg-primary hover:text-primary-foreground transition-all gap-1"
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  <SlidersHorizontal className="h-3 w-3" /> Approvals
+                </Button>
+              </Link>
+            )}
           </div>
         </div>
       </HoverCardTrigger>
@@ -511,18 +528,20 @@ function NameBadge({
             </div>
           </div>
 
-          <div className="grid grid-cols-2 gap-2 pt-2 border-t border-border">
+          <div className={`grid ${canViewApprovalSettings ? "grid-cols-2" : "grid-cols-1"} gap-2 pt-2 border-t border-border`}>
             <Button size="sm" variant="outline" className="w-full text-xs" onClick={() => onEdit(emp)}>
               <Pencil className="h-3.5 w-3.5 mr-1" /> Edit
             </Button>
-            <Link to="/admin/approval-settings" className="w-full">
-              <Button
-                size="sm"
-                className="w-full text-xs bg-primary text-primary-foreground"
-              >
-                <SlidersHorizontal className="h-3.5 w-3.5 mr-1" /> Approvals
-              </Button>
-            </Link>
+            {canViewApprovalSettings && (
+              <Link to="/admin/approval-settings" className="w-full">
+                <Button
+                  size="sm"
+                  className="w-full text-xs bg-primary text-primary-foreground"
+                >
+                  <SlidersHorizontal className="h-3.5 w-3.5 mr-1" /> Approvals
+                </Button>
+              </Link>
+            )}
           </div>
         </div>
       </HoverCardContent>

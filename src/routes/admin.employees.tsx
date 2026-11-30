@@ -64,6 +64,7 @@ import {
   validateBankAccountFormat,
 } from "@/lib/employee-validation";
 import { useAuth } from "@/lib/auth";
+import { useActiveRolePermissions } from "@/lib/roles-permissions";
 import { DeleteEmployeeDialog } from "@/components/delete-employee-dialog";
 
 export const Route = createFileRoute("/admin/employees")({
@@ -282,6 +283,11 @@ function EmployeesPage() {
     purgeMockEmployees,
   } = useStore();
 
+  const {
+    canViewPayroll,
+    canViewDocumentation,
+  } = useActiveRolePermissions();
+
   const employees = useMemo(() => (rawEmployees || []).filter((e) => !isMockEmployee(e) && !isFrozenEmployee(e)), [rawEmployees]);
 
   useEffect(() => {
@@ -352,10 +358,7 @@ function EmployeesPage() {
         !processedAutoLettersRef.current.has(e.id)
       ) {
         processedAutoLettersRef.current.add(e.id);
-        const empEmail = e.email || (e as any).workEmail || (e as any).personalEmail;
-        if (empEmail && empEmail.includes("@")) {
-          sendAppointmentLetterForEmployee(e, company, { notifySuccess: true });
-        }
+        sendAppointmentLetterForEmployee(e, company, { notifySuccess: true });
       }
     });
   }, [employeesWithCompletion, company]);
@@ -728,15 +731,15 @@ function EmployeesPage() {
                 <th className="p-3 whitespace-nowrap">Department</th>
                 <th className="p-3 whitespace-nowrap">Branch</th>
                 <th className="p-3 whitespace-nowrap min-w-[220px]">Onboarding Progress</th>
-                <th className="p-3 text-right whitespace-nowrap">Basic</th>
-                <th className="p-3 text-right whitespace-nowrap">Monthly CTC</th>
+                {canViewPayroll && <th className="p-3 text-right whitespace-nowrap">Basic</th>}
+                {canViewPayroll && <th className="p-3 text-right whitespace-nowrap">Monthly CTC</th>}
                 <th className="p-3 text-center pr-4 whitespace-nowrap w-16">Actions</th>
               </tr>
             </thead>
             <tbody>
               {displayedEmployees.length === 0 ? (
                 <tr>
-                  <td colSpan={8} className="p-10 text-center text-muted-foreground">
+                  <td colSpan={canViewPayroll ? 8 : 6} className="p-10 text-center text-muted-foreground">
                     {statusFilter === "all" && onboardingFilter === "all"
                       ? "No employees yet. Click Add Employee to start the guided registration."
                     : `No employees matching current filters found.`}
@@ -856,8 +859,8 @@ function EmployeesPage() {
                         )}
                       </div>
                     </td>
-                    <td className="p-3 text-right whitespace-nowrap font-mono">{inr(e.basic)}</td>
-                    <td className="p-3 text-right text-primary font-medium whitespace-nowrap font-mono">{inr(p.monthlyCTC)}</td>
+                    {canViewPayroll && <td className="p-3 text-right whitespace-nowrap font-mono">{inr(e.basic)}</td>}
+                    {canViewPayroll && <td className="p-3 text-right text-primary font-medium whitespace-nowrap font-mono">{inr(p.monthlyCTC)}</td>}
                     <td className="p-3 text-right pr-4 whitespace-nowrap">
                       <div className="flex items-center justify-end gap-1.5">
                         {(e.status === "notice_period" || e.status === "notice") && (
@@ -917,29 +920,35 @@ function EmployeesPage() {
                             <span>Edit Employee</span>
                           </DropdownMenuItem>
 
-                          <DropdownMenuItem
-                            onClick={() => setDocsEmp(e)}
-                            className="gap-2 cursor-pointer"
-                          >
-                            <FileText className="h-4 w-4 text-sky-600" />
-                            <span>Documents & Signatures</span>
-                          </DropdownMenuItem>
+                          {canViewDocumentation && (
+                            <DropdownMenuItem
+                              onClick={() => setDocsEmp(e)}
+                              className="gap-2 cursor-pointer"
+                            >
+                              <FileText className="h-4 w-4 text-sky-600" />
+                              <span>Documents & Signatures</span>
+                            </DropdownMenuItem>
+                          )}
 
-                          <DropdownMenuItem
-                            onClick={() => void generateAppointmentPDF(company, e, p, docAssets)}
-                            className="gap-2 cursor-pointer"
-                          >
-                            <FileDown className="h-4 w-4 text-emerald-600" />
-                            <span>Download Appointment PDF</span>
-                          </DropdownMenuItem>
+                          {canViewDocumentation && canViewPayroll && (
+                            <DropdownMenuItem
+                              onClick={() => void generateAppointmentPDF(company, e, p, docAssets)}
+                              className="gap-2 cursor-pointer"
+                            >
+                              <FileDown className="h-4 w-4 text-emerald-600" />
+                              <span>Download Appointment PDF</span>
+                            </DropdownMenuItem>
+                          )}
 
-                          <DropdownMenuItem
-                            onClick={() => void sendAppointmentLetterForEmployee(e, company, { manual: true, notifySuccess: true })}
-                            className="gap-2 cursor-pointer font-medium text-emerald-700 dark:text-emerald-400"
-                          >
-                            <Mail className="h-4 w-4 text-emerald-600" />
-                            <span>{e.appointmentLetterSent ? "Resend Appointment Mail" : "Send Appointment Mail"}</span>
-                          </DropdownMenuItem>
+                          {canViewDocumentation && canViewPayroll && (
+                            <DropdownMenuItem
+                              onClick={() => void sendAppointmentLetterForEmployee(e, company, { manual: true, notifySuccess: true })}
+                              className="gap-2 cursor-pointer font-medium text-emerald-700 dark:text-emerald-400"
+                            >
+                              <Mail className="h-4 w-4 text-emerald-600" />
+                              <span>{e.appointmentLetterSent ? "Resend Appointment Mail" : "Send Appointment Mail"}</span>
+                            </DropdownMenuItem>
+                          )}
 
                           <DropdownMenuSeparator />
 
@@ -1499,6 +1508,7 @@ function RegistrationWizard({ onDone, draftId }: { onDone: () => void; draftId?:
     addEmployee, company, ensureJourney,
     saveRegistrationDraft, deleteRegistrationDraft, addAudit, currentUser, employees, roles, devices,
   } = useStore();
+  const { canViewPayroll, canViewRoles, canViewLeaves, canViewAttendance } = useActiveRolePermissions();
   // Read initial draft ONCE without subscribing to registrationDrafts — otherwise every
   // autosave re-renders the parent and the wizard flickers/appears to reload.
   const [initialDraft] = useState(() => (draftId ? useStore.getState().registrationDrafts.find((d) => d.id === draftId) : undefined));
@@ -2405,7 +2415,15 @@ function RegistrationWizard({ onDone, draftId }: { onDone: () => void; draftId?:
 
               {current?.key === "employment" && (
                 <div className="space-y-4">
-                  <StepHead icon={Briefcase} title="Employment, Fixed Salary & Compliance" subtitle="Fixed salary, statutory deductions, eligibility dates, and role assignment." />
+                  <StepHead
+                    icon={Briefcase}
+                    title={canViewPayroll ? "Employment, Fixed Salary & Compliance" : "Employment & Work Assignment"}
+                    subtitle={
+                      canViewPayroll
+                        ? "Fixed salary, statutory deductions, eligibility dates, and role assignment."
+                        : "Department, designation, eligibility dates, and shift assignment."
+                    }
+                  />
                   <div className="grid grid-cols-2 gap-4">
                     <DepartmentSelect
                       label="Department *"
@@ -2426,69 +2444,75 @@ function RegistrationWizard({ onDone, draftId }: { onDone: () => void; draftId?:
                       triggerClassName="h-9"
                     />
                     <Field label="Date of Joining *" type="date" value={form.doj} onChange={(v) => setForm({ ...form, doj: v })} />
-                    <Field
-                      label="Fixed Salary (Monthly ₹) *"
-                      type="number"
-                      value={String(form.fixedSalary ?? form.basic ?? 0)}
-                      onChange={(v) => {
-                        const salaryVal = +v || 0;
-                        const ctcVal = computeCalculatedCtc(company, form, salaryVal);
-                        setForm({ ...form, fixedSalary: salaryVal, basic: salaryVal, salary: salaryVal, ctc: ctcVal });
-                      }}
-                    />
-                    <div>
-                      <div className="flex items-center justify-between">
-                        <Label className="text-xs font-semibold text-primary">CTC (Monthly ₹) *</Label>
-                        {(form.ctc || computeCalculatedCtc(company, form, form.fixedSalary ?? form.basic ?? 0)) > 0 && (
-                          <span className="text-[10px] text-muted-foreground font-mono">
-                            ₹{((form.ctc || computeCalculatedCtc(company, form, form.fixedSalary ?? form.basic ?? 0)) * 12).toLocaleString("en-IN")}/yr
-                          </span>
-                        )}
+                    {canViewPayroll && (
+                      <>
+                        <Field
+                          label="Fixed Salary (Monthly ₹) *"
+                          type="number"
+                          value={String(form.fixedSalary ?? form.basic ?? 0)}
+                          onChange={(v) => {
+                            const salaryVal = +v || 0;
+                            const ctcVal = computeCalculatedCtc(company, form, salaryVal);
+                            setForm({ ...form, fixedSalary: salaryVal, basic: salaryVal, salary: salaryVal, ctc: ctcVal });
+                          }}
+                        />
+                        <div>
+                          <div className="flex items-center justify-between">
+                            <Label className="text-xs font-semibold text-primary">CTC (Monthly ₹) *</Label>
+                            {(form.ctc || computeCalculatedCtc(company, form, form.fixedSalary ?? form.basic ?? 0)) > 0 && (
+                              <span className="text-[10px] text-muted-foreground font-mono">
+                                ₹{((form.ctc || computeCalculatedCtc(company, form, form.fixedSalary ?? form.basic ?? 0)) * 12).toLocaleString("en-IN")}/yr
+                              </span>
+                            )}
+                          </div>
+                          <Input
+                            type="number"
+                            className="font-bold text-xs h-9 mt-1 font-mono"
+                            value={String(form.ctc ?? computeCalculatedCtc(company, form, form.fixedSalary ?? form.basic ?? 0))}
+                            onChange={(e) => setForm({ ...form, ctc: +e.target.value || 0 })}
+                          />
+                        </div>
+                        <Field
+                          label="PF Number"
+                          value={form.pfNumber || ""}
+                          onChange={(v) => setForm({ ...form, pfNumber: v })}
+                        />
+                        <Field
+                          label="UAN Number"
+                          value={form.uan || ""}
+                          onChange={(v) => setForm({ ...form, uan: v.replace(/\D/g, "").slice(0, 12) })}
+                          error={duplicatesResult.byField.uan?.message}
+                        />
+                        <Field label="Bank Account" value={form.bankAcc || ""} onChange={(v) => setForm({ ...form, bankAcc: v })} />
+                        <Field label="IFSC" value={form.bankIfsc || ""} onChange={(v) => setForm({ ...form, bankIfsc: v.toUpperCase() })} />
+                      </>
+                    )}
+                    {canViewRoles && (
+                      <div>
+                        <Label>Assigned Role</Label>
+                        <Select
+                          value={form.roleId || "__none"}
+                          onValueChange={(v) => {
+                            const selected = (roles || []).find((r: PredefinedRole) => r.id === v);
+                            setForm({
+                              ...form,
+                              roleId: v === "__none" ? undefined : v,
+                              roleName: selected ? selected.name : undefined,
+                            });
+                          }}
+                        >
+                          <SelectTrigger><SelectValue placeholder="Select Predefined Role" /></SelectTrigger>
+                          <SelectContent>
+                            <SelectItem value="__none">— Standard / Default —</SelectItem>
+                            {(roles || []).map((r: PredefinedRole) => (
+                              <SelectItem key={r.id} value={r.id}>
+                                {r.name} {r.isSystemDefault ? "(Default)" : "(Custom)"}
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
                       </div>
-                      <Input
-                        type="number"
-                        className="font-bold text-xs h-9 mt-1 font-mono"
-                        value={String(form.ctc ?? computeCalculatedCtc(company, form, form.fixedSalary ?? form.basic ?? 0))}
-                        onChange={(e) => setForm({ ...form, ctc: +e.target.value || 0 })}
-                      />
-                    </div>
-                    <Field
-                      label="PF Number"
-                      value={form.pfNumber || ""}
-                      onChange={(v) => setForm({ ...form, pfNumber: v })}
-                    />
-                    <Field
-                      label="UAN Number"
-                      value={form.uan || ""}
-                      onChange={(v) => setForm({ ...form, uan: v.replace(/\D/g, "").slice(0, 12) })}
-                      error={duplicatesResult.byField.uan?.message}
-                    />
-                    <Field label="Bank Account" value={form.bankAcc || ""} onChange={(v) => setForm({ ...form, bankAcc: v })} />
-                    <Field label="IFSC" value={form.bankIfsc || ""} onChange={(v) => setForm({ ...form, bankIfsc: v.toUpperCase() })} />
-                    <div>
-                      <Label>Assigned Role</Label>
-                      <Select
-                        value={form.roleId || "__none"}
-                        onValueChange={(v) => {
-                          const selected = (roles || []).find((r: PredefinedRole) => r.id === v);
-                          setForm({
-                            ...form,
-                            roleId: v === "__none" ? undefined : v,
-                            roleName: selected ? selected.name : undefined,
-                          });
-                        }}
-                      >
-                        <SelectTrigger><SelectValue placeholder="Select Predefined Role" /></SelectTrigger>
-                        <SelectContent>
-                          <SelectItem value="__none">— Standard / Default —</SelectItem>
-                          {(roles || []).map((r: PredefinedRole) => (
-                            <SelectItem key={r.id} value={r.id}>
-                              {r.name} {r.isSystemDefault ? "(Default)" : "(Custom)"}
-                            </SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
-                    </div>
+                    )}
                     <div>
                       <Label>Shift</Label>
                       <Select value={form.shiftId} onValueChange={(v) => setForm({ ...form, shiftId: v })}>
@@ -3115,7 +3139,7 @@ function RegistrationWizard({ onDone, draftId }: { onDone: () => void; draftId?:
                       <div className="grid grid-cols-2 gap-2 mt-3 text-xs text-muted-foreground">
                         <div>📧 {form.email || "—"}</div>
                         <div>📞 {form.phone || "—"}</div>
-                        <div>💰 Basic {inr(form.basic)}</div>
+                        {canViewPayroll && <div>💰 Basic {inr(form.basic)}</div>}
                         <div>📅 DOJ {form.doj}</div>
                         <div>
                           🏢 Branches:{" "}
@@ -5343,6 +5367,7 @@ function RepeatingList<T extends Record<string, unknown>>({
 
 function EditEmployeeDialog({ employee, open, onClose }: { employee: Employee | null; open: boolean; onClose: () => void }) {
   const { updateEmployee, company, roles, employees, devices } = useStore();
+  const { canViewPayroll, canViewRoles, canViewAttendance, canViewBranches, canViewLeaves } = useActiveRolePermissions();
   const [form, setForm] = useState<Partial<Employee>>({});
   const [activeTab, setActiveTab] = useState<"identity" | "employment" | "address_kyc" | "branches_policy" | "family_edu" | "experience_skills" | "compliance">("identity");
 
@@ -5440,9 +5465,11 @@ function EditEmployeeDialog({ employee, open, onClose }: { employee: Employee | 
 
   const tabs = [
     { id: "identity", label: "Profile & Identity", icon: User },
-    { id: "employment", label: "Employment & Salary", icon: Briefcase },
+    { id: "employment", label: canViewPayroll ? "Employment & Salary" : "Employment & Work", icon: Briefcase },
     { id: "address_kyc", label: "KYC", icon: FileCheck },
-    { id: "branches_policy", label: "Branches & Policy", icon: Building2 },
+    ...(canViewBranches || canViewAttendance
+      ? [{ id: "branches_policy" as const, label: "Branches & Policy", icon: Building2 }]
+      : []),
     { id: "family_edu", label: "Family & Education", icon: GraduationCap },
     { id: "experience_skills", label: "Experience & Skills", icon: Award },
     { id: "compliance", label: "Compliance & BGV", icon: ShieldCheck },
@@ -5824,30 +5851,32 @@ function EditEmployeeDialog({ employee, open, onClose }: { employee: Employee | 
                       triggerClassName="text-xs h-9"
                     />
                   </div>
-                  <div>
-                    <Label className="text-xs">Assigned Predefined Role</Label>
-                    <Select
-                      value={form.roleId || "__none"}
-                      onValueChange={(v) => {
-                        const selected = (roles || []).find((r: PredefinedRole) => r.id === v);
-                        setForm({
-                          ...form,
-                          roleId: v === "__none" ? undefined : v,
-                          roleName: selected ? selected.name : undefined,
-                        });
-                      }}
-                    >
-                      <SelectTrigger className="text-xs"><SelectValue placeholder="Select Role" /></SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value="__none">— Standard / Default —</SelectItem>
-                        {(roles || []).map((r: PredefinedRole) => (
-                          <SelectItem key={r.id} value={r.id}>
-                            {r.name} {r.isSystemDefault ? "(Default)" : "(Custom)"}
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                  </div>
+                  {canViewRoles && (
+                    <div>
+                      <Label className="text-xs">Assigned Predefined Role</Label>
+                      <Select
+                        value={form.roleId || "__none"}
+                        onValueChange={(v) => {
+                          const selected = (roles || []).find((r: PredefinedRole) => r.id === v);
+                          setForm({
+                            ...form,
+                            roleId: v === "__none" ? undefined : v,
+                            roleName: selected ? selected.name : undefined,
+                          });
+                        }}
+                      >
+                        <SelectTrigger className="text-xs"><SelectValue placeholder="Select Role" /></SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="__none">— Standard / Default —</SelectItem>
+                          {(roles || []).map((r: PredefinedRole) => (
+                            <SelectItem key={r.id} value={r.id}>
+                              {r.name} {r.isSystemDefault ? "(Default)" : "(Custom)"}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    </div>
+                  )}
                   <div>
                     <Label className="text-xs">Reporting Manager</Label>
                     <Select
@@ -5889,99 +5918,101 @@ function EditEmployeeDialog({ employee, open, onClose }: { employee: Employee | 
                 </div>
               </div>
 
-              <div className="rounded-2xl border border-border bg-card p-4 space-y-4">
-                <div className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">Salary & Compensation</div>
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                  <div>
-                    <Label className="text-xs font-semibold text-primary">Fixed Salary (Monthly ₹) *</Label>
-                    <Input
-                      type="number"
-                      value={form.fixedSalary ?? form.basic ?? 0}
-                      onChange={(e) => {
-                        const salaryVal = +e.target.value || 0;
-                        const ctcVal = computeCalculatedCtc(company, form, salaryVal);
-                        setForm({
-                          ...form,
-                          fixedSalary: salaryVal,
-                          basic: salaryVal,
-                          salary: salaryVal,
-                          ctc: ctcVal,
-                        });
-                      }}
-                      className="font-bold text-xs h-9 mt-1"
-                    />
-                  </div>
-                  <div>
-                    <div className="flex items-center justify-between">
-                      <Label className="text-xs font-semibold text-primary">CTC (Monthly ₹) *</Label>
-                      {((form.ctc || computeCalculatedCtc(company, form, form.fixedSalary ?? form.basic ?? 0)) > 0) && (
-                        <span className="text-[10px] text-muted-foreground font-mono">
-                          ₹{(((form.ctc || computeCalculatedCtc(company, form, form.fixedSalary ?? form.basic ?? 0))) * 12).toLocaleString("en-IN")}/yr
-                        </span>
+              {canViewPayroll && (
+                <div className="rounded-2xl border border-border bg-card p-4 space-y-4">
+                  <div className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">Salary & Compensation</div>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <div>
+                      <Label className="text-xs font-semibold text-primary">Fixed Salary (Monthly ₹) *</Label>
+                      <Input
+                        type="number"
+                        value={form.fixedSalary ?? form.basic ?? 0}
+                        onChange={(e) => {
+                          const salaryVal = +e.target.value || 0;
+                          const ctcVal = computeCalculatedCtc(company, form, salaryVal);
+                          setForm({
+                            ...form,
+                            fixedSalary: salaryVal,
+                            basic: salaryVal,
+                            salary: salaryVal,
+                            ctc: ctcVal,
+                          });
+                        }}
+                        className="font-bold text-xs h-9 mt-1"
+                      />
+                    </div>
+                    <div>
+                      <div className="flex items-center justify-between">
+                        <Label className="text-xs font-semibold text-primary">CTC (Monthly ₹) *</Label>
+                        {((form.ctc || computeCalculatedCtc(company, form, form.fixedSalary ?? form.basic ?? 0)) > 0) && (
+                          <span className="text-[10px] text-muted-foreground font-mono">
+                            ₹{(((form.ctc || computeCalculatedCtc(company, form, form.fixedSalary ?? form.basic ?? 0))) * 12).toLocaleString("en-IN")}/yr
+                          </span>
+                        )}
+                      </div>
+                      <Input
+                        type="number"
+                        value={form.ctc ?? computeCalculatedCtc(company, form, form.fixedSalary ?? form.basic ?? 0)}
+                        onChange={(e) => setForm({ ...form, ctc: +e.target.value || 0 })}
+                        className="font-bold text-xs h-9 mt-1 font-mono"
+                      />
+                    </div>
+                    <div>
+                      <Label className="text-xs">PF Number</Label>
+                      <Input
+                        value={form.pfNumber || ""}
+                        onChange={(e) => setForm({ ...form, pfNumber: e.target.value })}
+                        className="text-xs h-9 mt-1"
+                      />
+                    </div>
+                    <div>
+                      <Label className={`text-xs ${editDupCheck.byField.uan ? "text-destructive font-medium" : ""}`}>UAN Number</Label>
+                      <Input
+                        value={form.uan || ""}
+                        onChange={(e) => setForm({ ...form, uan: e.target.value.replace(/\D/g, "").slice(0, 12) })}
+                        className={`text-xs h-9 mt-1 ${editDupCheck.byField.uan ? "border-destructive text-destructive bg-destructive/5 font-medium" : ""}`}
+                      />
+                      {editDupCheck.byField.uan && (
+                        <p className="text-[11px] font-semibold text-destructive mt-1 flex items-center gap-1">
+                          <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                          <span>{editDupCheck.byField.uan.message}</span>
+                        </p>
                       )}
                     </div>
-                    <Input
-                      type="number"
-                      value={form.ctc ?? computeCalculatedCtc(company, form, form.fixedSalary ?? form.basic ?? 0)}
-                      onChange={(e) => setForm({ ...form, ctc: +e.target.value || 0 })}
-                      className="font-bold text-xs h-9 mt-1 font-mono"
-                    />
+                    <div>
+                      <Label className="text-xs">ESIC Insurance Number</Label>
+                      <Input value={form.esic || ""} onChange={(e) => setForm({ ...form, esic: e.target.value })} className="text-xs h-9 mt-1" />
+                    </div>
+                    <div>
+                      <Label className="text-xs">Professional Tax (PT) Reg No</Label>
+                      <Input value={form.ptNumber || ""} onChange={(e) => setForm({ ...form, ptNumber: e.target.value })} className="text-xs h-9 mt-1" />
+                    </div>
                   </div>
-                  <div>
-                    <Label className="text-xs">PF Number</Label>
-                    <Input
-                      value={form.pfNumber || ""}
-                      onChange={(e) => setForm({ ...form, pfNumber: e.target.value })}
-                      className="text-xs h-9 mt-1"
-                    />
-                  </div>
-                  <div>
-                    <Label className={`text-xs ${editDupCheck.byField.uan ? "text-destructive font-medium" : ""}`}>UAN Number</Label>
-                    <Input
-                      value={form.uan || ""}
-                      onChange={(e) => setForm({ ...form, uan: e.target.value.replace(/\D/g, "").slice(0, 12) })}
-                      className={`text-xs h-9 mt-1 ${editDupCheck.byField.uan ? "border-destructive text-destructive bg-destructive/5 font-medium" : ""}`}
-                    />
-                    {editDupCheck.byField.uan && (
-                      <p className="text-[11px] font-semibold text-destructive mt-1 flex items-center gap-1">
-                        <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
-                        <span>{editDupCheck.byField.uan.message}</span>
-                      </p>
-                    )}
-                  </div>
-                  <div>
-                    <Label className="text-xs">ESIC Insurance Number</Label>
-                    <Input value={form.esic || ""} onChange={(e) => setForm({ ...form, esic: e.target.value })} className="text-xs h-9 mt-1" />
-                  </div>
-                  <div>
-                    <Label className="text-xs">Professional Tax (PT) Reg No</Label>
-                    <Input value={form.ptNumber || ""} onChange={(e) => setForm({ ...form, ptNumber: e.target.value })} className="text-xs h-9 mt-1" />
-                  </div>
-                </div>
 
-                {/* Insurance for Non-ESI Toggle */}
-                <div className="flex items-center justify-between p-3 rounded-xl border border-border bg-muted/30">
-                  <div className="space-y-0.5">
-                    <div className="text-xs font-semibold flex items-center gap-2">
-                      <ShieldCheck className="h-4 w-4 text-primary" />
-                      <span>Insurance for Non-ESI</span>
-                      {form.esiEligible && (
-                        <Badge variant="outline" className="text-[9px] text-muted-foreground">
-                          Covered under ESI
-                        </Badge>
-                      )}
+                  {/* Insurance for Non-ESI Toggle */}
+                  <div className="flex items-center justify-between p-3 rounded-xl border border-border bg-muted/30">
+                    <div className="space-y-0.5">
+                      <div className="text-xs font-semibold flex items-center gap-2">
+                        <ShieldCheck className="h-4 w-4 text-primary" />
+                        <span>Insurance for Non-ESI</span>
+                        {form.esiEligible && (
+                          <Badge variant="outline" className="text-[9px] text-muted-foreground">
+                            Covered under ESI
+                          </Badge>
+                        )}
+                      </div>
+                      <p className="text-[11px] text-muted-foreground">
+                        Commercial medical & accident insurance coverage for employees exempt from statutory ESI scheme.
+                      </p>
                     </div>
-                    <p className="text-[11px] text-muted-foreground">
-                      Commercial medical & accident insurance coverage for employees exempt from statutory ESI scheme.
-                    </p>
+                    <Switch
+                      checked={Boolean(form.insuranceForNonEsi ?? (!form.esiEligible && (form.fixedSalary ?? 0) > 21000))}
+                      disabled={form.esiEligible}
+                      onCheckedChange={(c) => setForm({ ...form, insuranceForNonEsi: c })}
+                    />
                   </div>
-                  <Switch
-                    checked={Boolean(form.insuranceForNonEsi ?? (!form.esiEligible && (form.fixedSalary ?? 0) > 21000))}
-                    disabled={form.esiEligible}
-                    onCheckedChange={(c) => setForm({ ...form, insuranceForNonEsi: c })}
-                  />
                 </div>
-              </div>
+              )}
             </div>
           )}
 
@@ -6098,37 +6129,39 @@ function EditEmployeeDialog({ employee, open, onClose }: { employee: Employee | 
                 </div>
               </div>
 
-              <div className="rounded-2xl border border-border bg-card p-4 space-y-4">
-                <div className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">Bank Account Details (for Direct Deposit)</div>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div>
-                    <Label className={`text-xs ${form.bankAcc && !validateBankAccountFormat(form.bankAcc).valid ? "text-destructive font-medium" : ""}`}>Bank Account Number</Label>
-                    <Input
-                      value={form.bankAcc || ""}
-                      onChange={(e) => setForm({ ...form, bankAcc: e.target.value.replace(/\D/g, "").slice(0, 18) })}
-                      className={form.bankAcc && !validateBankAccountFormat(form.bankAcc).valid ? "border-destructive text-destructive bg-destructive/5 font-medium" : ""}
-                    />
-                    {form.bankAcc && !validateBankAccountFormat(form.bankAcc).valid && (
-                      <p className="text-[11px] font-semibold text-destructive mt-1 flex items-center gap-1">
-                        <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
-                        <span>{validateBankAccountFormat(form.bankAcc).message}</span>
-                      </p>
-                    )}
-                  </div>
-                  <div>
-                    <Label className="text-xs">IFSC Code</Label>
-                    <Input value={form.bankIfsc || ""} onChange={(e) => setForm({ ...form, bankIfsc: e.target.value.replace(/[\s-]/g, "").toUpperCase().slice(0, 11) })} />
-                  </div>
-                  <div>
-                    <Label className="text-xs">Bank Name</Label>
-                    <Input value={form.bankName || ""} onChange={(e) => setForm({ ...form, bankName: e.target.value })} />
-                  </div>
-                  <div>
-                    <Label className="text-xs">Branch Name</Label>
-                    <Input value={form.bankBranch || ""} onChange={(e) => setForm({ ...form, bankBranch: e.target.value })} />
+              {canViewPayroll && (
+                <div className="rounded-2xl border border-border bg-card p-4 space-y-4">
+                  <div className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">Bank Account Details (for Direct Deposit)</div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <Label className={`text-xs ${form.bankAcc && !validateBankAccountFormat(form.bankAcc).valid ? "text-destructive font-medium" : ""}`}>Bank Account Number</Label>
+                      <Input
+                        value={form.bankAcc || ""}
+                        onChange={(e) => setForm({ ...form, bankAcc: e.target.value.replace(/\D/g, "").slice(0, 18) })}
+                        className={form.bankAcc && !validateBankAccountFormat(form.bankAcc).valid ? "border-destructive text-destructive bg-destructive/5 font-medium" : ""}
+                      />
+                      {form.bankAcc && !validateBankAccountFormat(form.bankAcc).valid && (
+                        <p className="text-[11px] font-semibold text-destructive mt-1 flex items-center gap-1">
+                          <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                          <span>{validateBankAccountFormat(form.bankAcc).message}</span>
+                        </p>
+                      )}
+                    </div>
+                    <div>
+                      <Label className="text-xs">IFSC Code</Label>
+                      <Input value={form.bankIfsc || ""} onChange={(e) => setForm({ ...form, bankIfsc: e.target.value.replace(/[\s-]/g, "").toUpperCase().slice(0, 11) })} />
+                    </div>
+                    <div>
+                      <Label className="text-xs">Bank Name</Label>
+                      <Input value={form.bankName || ""} onChange={(e) => setForm({ ...form, bankName: e.target.value })} />
+                    </div>
+                    <div>
+                      <Label className="text-xs">Branch Name</Label>
+                      <Input value={form.bankBranch || ""} onChange={(e) => setForm({ ...form, bankBranch: e.target.value })} />
+                    </div>
                   </div>
                 </div>
-              </div>
+              )}
             </div>
           )}
 
@@ -6827,6 +6860,7 @@ function EditEmployeeDialog({ employee, open, onClose }: { employee: Employee | 
 
 function BulkUploadDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
   const { addEmployee, company, employees, roles } = useStore();
+  const { canViewPayroll } = useActiveRolePermissions();
   const branches = company.branches || [];
   const shifts = company.shifts || [];
   const [file, setFile] = useState<File | null>(null);
@@ -6988,7 +7022,7 @@ function BulkUploadDialog({ open, onClose }: { open: boolean; onClose: () => voi
                       <th className="p-2">Contact</th>
                       <th className="p-2">Department</th>
                       <th className="p-2">Designation</th>
-                      <th className="p-2">Fixed Salary</th>
+                      {canViewPayroll && <th className="p-2">Fixed Salary</th>}
                       <th className="p-2">DOJ</th>
                       <th className="p-2">Branch / Shift</th>
                       <th className="p-2">KYC</th>
@@ -7013,7 +7047,9 @@ function BulkUploadDialog({ open, onClose }: { open: boolean; onClose: () => voi
                           </td>
                           <td className="p-2 text-muted-foreground">{emp.department}</td>
                           <td className="p-2 text-muted-foreground">{emp.designation}</td>
-                          <td className="p-2 font-mono">₹{(emp.fixedSalary ?? emp.basic ?? emp.salary ?? 0).toLocaleString()}</td>
+                          {canViewPayroll && (
+                            <td className="p-2 font-mono">₹{(emp.fixedSalary ?? emp.basic ?? emp.salary ?? 0).toLocaleString()}</td>
+                          )}
                           <td className="p-2 font-mono text-[11px]">{emp.doj}</td>
                           <td className="p-2">
                             <div className="text-[11px] font-medium">{branchObj ? branchObj.name : emp.branchId || "All Branches"}</div>

@@ -9,6 +9,7 @@ import {
   type Employee,
 } from "@/lib/store";
 import { useAuth } from "@/lib/auth";
+import { useActiveRolePermissions } from "@/lib/roles-permissions";
 import { getNormalizedRequests, type NormalizedRequest } from "@/lib/requests-normalizer";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -106,6 +107,14 @@ function UnifiedRequestsHubPage() {
   const branches = company?.branches || [];
 
   const { activeTenantId, user } = useAuth();
+  const {
+    canViewPayroll,
+    canViewLeaves,
+    canViewAttendance,
+    canViewDocumentation,
+    canViewShiftRoster,
+    canViewTeamChat,
+  } = useActiveRolePermissions();
 
   // Primary Category Tab Filter
   const [activeCategoryTab, setActiveCategoryTab] = useState<string>("all");
@@ -151,16 +160,50 @@ function UnifiedRequestsHubPage() {
     }
   }, [activeTenantId, loadCompanyState]);
 
-  // Build Normalized Unified Feed
+  // Build Normalized Unified Feed (filtered by enabled modules in Roles & Responsibilities)
   const normalizedRequests: NormalizedRequest[] = useMemo(() => {
-    return getNormalizedRequests({
+    const raw = getNormalizedRequests({
       requests,
       leaves,
       docRequests,
       grievances,
       employees,
     });
-  }, [requests, leaves, docRequests, grievances, employees]);
+    return raw.filter((item) => {
+      if (item.category === "loan" && !canViewPayroll) return false;
+      if (item.category === "leave" && !canViewLeaves) return false;
+      if (item.category === "attendance" && !canViewAttendance) return false;
+      if (item.category === "document" && !canViewDocumentation) return false;
+      if ((item.category === "compoff" || item.category === "shift_swap") && !canViewShiftRoster) return false;
+      if (item.category === "team_group" && !canViewTeamChat) return false;
+      if (!canViewPayroll) {
+        const text = `${item.type || ""} ${item.title || ""} ${item.details || ""}`.toLowerCase();
+        if (
+          text.includes("salary") ||
+          text.includes("payroll") ||
+          text.includes("payslip") ||
+          text.includes("increment") ||
+          text.includes("handloan") ||
+          text.includes("advance")
+        ) {
+          return false;
+        }
+      }
+      return true;
+    });
+  }, [
+    requests,
+    leaves,
+    docRequests,
+    grievances,
+    employees,
+    canViewPayroll,
+    canViewLeaves,
+    canViewAttendance,
+    canViewDocumentation,
+    canViewShiftRoster,
+    canViewTeamChat,
+  ]);
 
   // Filtered Requests based on Search, Category Tab, Status, Dept, etc.
   const filteredRequests = useMemo(() => {
@@ -629,85 +672,93 @@ function UnifiedRequestsHubPage() {
                 All ({kpis.total})
               </TabsTrigger>
 
-              <TabsTrigger
-                value="leave"
-                title="Leaves & Permissions"
-                className="flex-1 rounded-xl px-2 py-2 text-xs font-medium whitespace-nowrap transition-all duration-200 text-center flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-muted/80 data-[state=active]:bg-primary data-[state=active]:text-primary-foreground data-[state=active]:shadow-md data-[state=active]:-translate-y-0.5 data-[state=active]:font-semibold"
-              >
-                Leaves
-                {kpis.leavesPending > 0 && (
-                  <Badge
-                    variant="secondary"
-                    className={`ml-1.5 px-1.5 py-0 text-[10px] font-bold rounded-full transition-colors ${
-                      activeCategoryTab === "leave"
-                        ? "bg-primary-foreground/25 text-primary-foreground"
-                        : "bg-amber-500/15 text-amber-600 dark:text-amber-400"
-                    }`}
-                  >
-                    {kpis.leavesPending}
-                  </Badge>
-                )}
-              </TabsTrigger>
+              {canViewLeaves && (
+                <TabsTrigger
+                  value="leave"
+                  title="Leaves & Permissions"
+                  className="flex-1 rounded-xl px-2 py-2 text-xs font-medium whitespace-nowrap transition-all duration-200 text-center flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-muted/80 data-[state=active]:bg-primary data-[state=active]:text-primary-foreground data-[state=active]:shadow-md data-[state=active]:-translate-y-0.5 data-[state=active]:font-semibold"
+                >
+                  Leaves
+                  {kpis.leavesPending > 0 && (
+                    <Badge
+                      variant="secondary"
+                      className={`ml-1.5 px-1.5 py-0 text-[10px] font-bold rounded-full transition-colors ${
+                        activeCategoryTab === "leave"
+                          ? "bg-primary-foreground/25 text-primary-foreground"
+                          : "bg-amber-500/15 text-amber-600 dark:text-amber-400"
+                      }`}
+                    >
+                      {kpis.leavesPending}
+                    </Badge>
+                  )}
+                </TabsTrigger>
+              )}
 
-              <TabsTrigger
-                value="attendance"
-                title="Punch Regularization"
-                className="flex-1 rounded-xl px-2 py-2 text-xs font-medium whitespace-nowrap transition-all duration-200 text-center flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-muted/80 data-[state=active]:bg-primary data-[state=active]:text-primary-foreground data-[state=active]:shadow-md data-[state=active]:-translate-y-0.5 data-[state=active]:font-semibold"
-              >
-                Attendance
-                {kpis.attPending > 0 && (
-                  <Badge
-                    variant="secondary"
-                    className={`ml-1.5 px-1.5 py-0 text-[10px] font-bold rounded-full transition-colors ${
-                      activeCategoryTab === "attendance"
-                        ? "bg-primary-foreground/25 text-primary-foreground"
-                        : "bg-amber-500/15 text-amber-600 dark:text-amber-400"
-                    }`}
-                  >
-                    {kpis.attPending}
-                  </Badge>
-                )}
-              </TabsTrigger>
+              {canViewAttendance && (
+                <TabsTrigger
+                  value="attendance"
+                  title="Punch Regularization"
+                  className="flex-1 rounded-xl px-2 py-2 text-xs font-medium whitespace-nowrap transition-all duration-200 text-center flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-muted/80 data-[state=active]:bg-primary data-[state=active]:text-primary-foreground data-[state=active]:shadow-md data-[state=active]:-translate-y-0.5 data-[state=active]:font-semibold"
+                >
+                  Attendance
+                  {kpis.attPending > 0 && (
+                    <Badge
+                      variant="secondary"
+                      className={`ml-1.5 px-1.5 py-0 text-[10px] font-bold rounded-full transition-colors ${
+                        activeCategoryTab === "attendance"
+                          ? "bg-primary-foreground/25 text-primary-foreground"
+                          : "bg-amber-500/15 text-amber-600 dark:text-amber-400"
+                      }`}
+                    >
+                      {kpis.attPending}
+                    </Badge>
+                  )}
+                </TabsTrigger>
+              )}
 
-              <TabsTrigger
-                value="document"
-                title="Letters & Documents"
-                className="flex-1 rounded-xl px-2 py-2 text-xs font-medium whitespace-nowrap transition-all duration-200 text-center flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-muted/80 data-[state=active]:bg-primary data-[state=active]:text-primary-foreground data-[state=active]:shadow-md data-[state=active]:-translate-y-0.5 data-[state=active]:font-semibold"
-              >
-                Documents
-                {kpis.docsPending > 0 && (
-                  <Badge
-                    variant="secondary"
-                    className={`ml-1.5 px-1.5 py-0 text-[10px] font-bold rounded-full transition-colors ${
-                      activeCategoryTab === "document"
-                        ? "bg-primary-foreground/25 text-primary-foreground"
-                        : "bg-amber-500/15 text-amber-600 dark:text-amber-400"
-                    }`}
-                  >
-                    {kpis.docsPending}
-                  </Badge>
-                )}
-              </TabsTrigger>
+              {canViewDocumentation && (
+                <TabsTrigger
+                  value="document"
+                  title="Letters & Documents"
+                  className="flex-1 rounded-xl px-2 py-2 text-xs font-medium whitespace-nowrap transition-all duration-200 text-center flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-muted/80 data-[state=active]:bg-primary data-[state=active]:text-primary-foreground data-[state=active]:shadow-md data-[state=active]:-translate-y-0.5 data-[state=active]:font-semibold"
+                >
+                  Documents
+                  {kpis.docsPending > 0 && (
+                    <Badge
+                      variant="secondary"
+                      className={`ml-1.5 px-1.5 py-0 text-[10px] font-bold rounded-full transition-colors ${
+                        activeCategoryTab === "document"
+                          ? "bg-primary-foreground/25 text-primary-foreground"
+                          : "bg-amber-500/15 text-amber-600 dark:text-amber-400"
+                      }`}
+                    >
+                      {kpis.docsPending}
+                    </Badge>
+                  )}
+                </TabsTrigger>
+              )}
 
-              <TabsTrigger
-                value="loan"
-                title="Salary Advance & Loans"
-                className="flex-1 rounded-xl px-2 py-2 text-xs font-medium whitespace-nowrap transition-all duration-200 text-center flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-muted/80 data-[state=active]:bg-primary data-[state=active]:text-primary-foreground data-[state=active]:shadow-md data-[state=active]:-translate-y-0.5 data-[state=active]:font-semibold"
-              >
-                Loans
-                {kpis.loansPending > 0 && (
-                  <Badge
-                    variant="secondary"
-                    className={`ml-1.5 px-1.5 py-0 text-[10px] font-bold rounded-full transition-colors ${
-                      activeCategoryTab === "loan"
-                        ? "bg-primary-foreground/25 text-primary-foreground"
-                        : "bg-amber-500/15 text-amber-600 dark:text-amber-400"
-                    }`}
-                  >
-                    {kpis.loansPending}
-                  </Badge>
-                )}
-              </TabsTrigger>
+              {canViewPayroll && (
+                <TabsTrigger
+                  value="loan"
+                  title="Salary Advance & Loans"
+                  className="flex-1 rounded-xl px-2 py-2 text-xs font-medium whitespace-nowrap transition-all duration-200 text-center flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-muted/80 data-[state=active]:bg-primary data-[state=active]:text-primary-foreground data-[state=active]:shadow-md data-[state=active]:-translate-y-0.5 data-[state=active]:font-semibold"
+                >
+                  Loans
+                  {kpis.loansPending > 0 && (
+                    <Badge
+                      variant="secondary"
+                      className={`ml-1.5 px-1.5 py-0 text-[10px] font-bold rounded-full transition-colors ${
+                        activeCategoryTab === "loan"
+                          ? "bg-primary-foreground/25 text-primary-foreground"
+                          : "bg-amber-500/15 text-amber-600 dark:text-amber-400"
+                      }`}
+                    >
+                      {kpis.loansPending}
+                    </Badge>
+                  )}
+                </TabsTrigger>
+              )}
 
               <TabsTrigger
                 value="grievance"
@@ -729,33 +780,37 @@ function UnifiedRequestsHubPage() {
                 )}
               </TabsTrigger>
 
-              <TabsTrigger
-                value="compoff"
-                title="Comp-Off & Shift Swap"
-                className="flex-1 rounded-xl px-2 py-2 text-xs font-medium whitespace-nowrap transition-all duration-200 text-center flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-muted/80 data-[state=active]:bg-primary data-[state=active]:text-primary-foreground data-[state=active]:shadow-md data-[state=active]:-translate-y-0.5 data-[state=active]:font-semibold"
-              >
-                Comp-Off
-              </TabsTrigger>
+              {canViewShiftRoster && (
+                <TabsTrigger
+                  value="compoff"
+                  title="Comp-Off & Shift Swap"
+                  className="flex-1 rounded-xl px-2 py-2 text-xs font-medium whitespace-nowrap transition-all duration-200 text-center flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-muted/80 data-[state=active]:bg-primary data-[state=active]:text-primary-foreground data-[state=active]:shadow-md data-[state=active]:-translate-y-0.5 data-[state=active]:font-semibold"
+                >
+                  Comp-Off
+                </TabsTrigger>
+              )}
 
-              <TabsTrigger
-                value="team_group"
-                title="Team Groups"
-                className="flex-1 rounded-xl px-2 py-2 text-xs font-medium whitespace-nowrap transition-all duration-200 text-center flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-muted/80 data-[state=active]:bg-primary data-[state=active]:text-primary-foreground data-[state=active]:shadow-md data-[state=active]:-translate-y-0.5 data-[state=active]:font-semibold"
-              >
-                Teams
-                {kpis.groupsPending > 0 && (
-                  <Badge
-                    variant="secondary"
-                    className={`ml-1.5 px-1.5 py-0 text-[10px] font-bold rounded-full transition-colors ${
-                      activeCategoryTab === "team_group"
-                        ? "bg-primary-foreground/25 text-primary-foreground"
-                        : "bg-amber-500/15 text-amber-600 dark:text-amber-400"
-                    }`}
-                  >
-                    {kpis.groupsPending}
-                  </Badge>
-                )}
-              </TabsTrigger>
+              {canViewTeamChat && (
+                <TabsTrigger
+                  value="team_group"
+                  title="Team Groups"
+                  className="flex-1 rounded-xl px-2 py-2 text-xs font-medium whitespace-nowrap transition-all duration-200 text-center flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-muted/80 data-[state=active]:bg-primary data-[state=active]:text-primary-foreground data-[state=active]:shadow-md data-[state=active]:-translate-y-0.5 data-[state=active]:font-semibold"
+                >
+                  Teams
+                  {kpis.groupsPending > 0 && (
+                    <Badge
+                      variant="secondary"
+                      className={`ml-1.5 px-1.5 py-0 text-[10px] font-bold rounded-full transition-colors ${
+                        activeCategoryTab === "team_group"
+                          ? "bg-primary-foreground/25 text-primary-foreground"
+                          : "bg-amber-500/15 text-amber-600 dark:text-amber-400"
+                      }`}
+                    >
+                      {kpis.groupsPending}
+                    </Badge>
+                  )}
+                </TabsTrigger>
+              )}
             </TabsList>
           </Tabs>
         </div>
@@ -1607,10 +1662,10 @@ function UnifiedRequestsHubPage() {
                       <SelectValue placeholder="Category" />
                     </SelectTrigger>
                     <SelectContent>
-                      <SelectItem value="loan">Salary Advance & Loan</SelectItem>
-                      <SelectItem value="attendance">Attendance Regularization</SelectItem>
-                      <SelectItem value="document">Document Certificate</SelectItem>
-                      <SelectItem value="compoff">Comp-Off & Swap</SelectItem>
+                      {canViewPayroll && <SelectItem value="loan">Salary Advance & Loan</SelectItem>}
+                      {canViewAttendance && <SelectItem value="attendance">Attendance Regularization</SelectItem>}
+                      {canViewDocumentation && <SelectItem value="document">Document Certificate</SelectItem>}
+                      {canViewShiftRoster && <SelectItem value="compoff">Comp-Off & Swap</SelectItem>}
                       <SelectItem value="grievance">Grievance Ticket</SelectItem>
                     </SelectContent>
                   </Select>

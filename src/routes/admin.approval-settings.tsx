@@ -2,18 +2,12 @@ import { createFileRoute } from "@tanstack/react-router";
 import { useState, useMemo, useEffect } from "react";
 import { useStore, getBackendUrl, getUpwardHierarchyChain, type Employee, type PredefinedRole } from "@/lib/store";
 import {
-  DEFAULT_DOCUMENT_TEMPLATES,
-  PLACEHOLDER_VARIABLES,
-  substitutePlaceholders,
-  type PlaceholderVariable,
-} from "@/lib/document-templates";
-import {
-  CalendarCheck, MessageSquareHeart, FileText, Banknote, Coffee,
+  CalendarCheck, MessageSquareHeart, Banknote, Coffee,
   Plus, Check, ChevronRight, ChevronDown, SlidersHorizontal, Trash2, ArrowDown,
   Sparkles, Save, UserCheck, ShieldCheck, Mail, Send, Eye, Download,
   RefreshCw, CheckCircle2, XCircle, Zap, Clock, Info, GripVertical,
   HelpCircle, UserPlus, FileSignature, AlertCircle, Search, Edit3,
-  Users as UsersIcon, MoreVertical, Folder, Copy,
+  Users as UsersIcon, MoreVertical, Folder, Copy, FileText,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -36,7 +30,7 @@ export const Route = createFileRoute("/admin/approval-settings")({
   component: CentralizedApprovalSettingsPage,
 });
 
-export type MainCategoryTab = "attendance" | "grievance" | "documents" | "loan" | "compoff";
+export type MainCategoryTab = "attendance" | "grievance" | "loan" | "compoff";
 
 export type ApprovalTypeMode = "sequential" | "all" | "any";
 
@@ -80,303 +74,6 @@ export type WorkflowTypeItem = {
 
 // Initial default workflows for each category
 const INITIAL_WORKFLOWS: Record<MainCategoryTab, WorkflowTypeItem[]> = {
-  documents: [
-    // I. Onboarding (6)
-    {
-      id: "doc-joining",
-      name: "Joining Form",
-      group: "I. Onboarding",
-      category: "Documents",
-      description: "Employee initial candidate registration and onboarding details form.",
-      active: true,
-      approvalType: "sequential",
-      escalationDays: 2,
-      escalationAction: "Move to next approver",
-      workflowMode: "manual",
-      finalLevelAction: "approve_send",
-      emailDelivery: true,
-      manualSteps: [
-        { id: "join-1", name: "HR Manager", role: "HR Head", department: "Human Resources", permission: "approve_edit", embedSignature: true },
-        { id: "join-2", name: "Reporting Manager", role: "Direct Manager", department: "Operations", permission: "approve_only", embedSignature: false },
-      ],
-    },
-    {
-      id: "doc-offer",
-      name: "Offer Letter",
-      group: "I. Onboarding",
-      category: "Documents",
-      description: "Sent to employee mail after final approval & all signatures.",
-      active: true,
-      approvalType: "sequential",
-      escalationDays: 2,
-      escalationAction: "Move to next approver",
-      workflowMode: "manual",
-      finalLevelAction: "approve_send",
-      emailDelivery: true,
-      manualSteps: [
-        { id: "step-1", name: "HR Manager", role: "HR Manager", department: "Human Resources", permission: "approve_edit", embedSignature: true },
-        { id: "step-2", name: "Reporting Manager", role: "Reporting Manager", department: "Manager", permission: "approve_only", embedSignature: true },
-        { id: "step-3", name: "Department Head", role: "Head of Department", department: "Operations", permission: "approve_only", embedSignature: true },
-        { id: "step-4", name: "Finance Manager", role: "Finance Manager", department: "Finance Department", permission: "approve_only", embedSignature: true },
-        { id: "step-5", name: "MD / CEO (Final Level)", role: "Top Level Authority", department: "Executive", permission: "final_approve", embedSignature: true },
-      ],
-    },
-    {
-      id: "doc-appointment",
-      name: "Appointment Letter",
-      group: "I. Onboarding",
-      category: "Documents",
-      description: "Official contract of employment with full employment terms and conditions.",
-      active: true,
-      approvalType: "sequential",
-      escalationDays: 2,
-      escalationAction: "Move to next approver",
-      workflowMode: "manual",
-      finalLevelAction: "approve_send",
-      emailDelivery: true,
-      manualSteps: [
-        { id: "appt-1", name: "HR Manager", role: "HR Head", department: "Human Resources", permission: "approve_edit", embedSignature: true },
-        { id: "appt-2", name: "MD / CEO", role: "Director", department: "Executive", permission: "final_approve", embedSignature: true },
-      ],
-    },
-    {
-      id: "doc-nda",
-      name: "NDA",
-      group: "I. Onboarding",
-      category: "Documents",
-      description: "Non-disclosure agreement for intellectual property and confidentiality protection.",
-      active: true,
-      approvalType: "sequential",
-      escalationDays: 2,
-      escalationAction: "Move to next approver",
-      workflowMode: "auto",
-      finalLevelAction: "approve_send",
-      emailDelivery: true,
-      manualSteps: [],
-    },
-    {
-      id: "doc-code-conduct",
-      name: "Employee Code of Conduct & Workplace Ethics",
-      group: "I. Onboarding",
-      category: "Documents",
-      description: "Company policy compliance, ethical conduct, and workplace guidelines acknowledgment.",
-      active: true,
-      approvalType: "sequential",
-      escalationDays: 2,
-      escalationAction: "Move to next approver",
-      workflowMode: "auto",
-      finalLevelAction: "approve_send",
-      emailDelivery: true,
-      manualSteps: [],
-    },
-    {
-      id: "doc-asset-handover",
-      name: "Asset Handover Forms",
-      group: "I. Onboarding",
-      category: "Documents",
-      description: "Asset and hardware handover acknowledgment form.",
-      active: true,
-      approvalType: "sequential",
-      escalationDays: 2,
-      escalationAction: "Move to next approver",
-      workflowMode: "manual",
-      finalLevelAction: "approve_send",
-      emailDelivery: true,
-      manualSteps: [
-        { id: "asset-1", name: "IT / Admin Manager", role: "Asset Custodian", department: "IT Admin", permission: "approve_edit", embedSignature: true },
-        { id: "asset-2", name: "Reporting Manager", role: "Manager", department: "Operations", permission: "approve_only", embedSignature: false },
-      ],
-    },
-
-    // II. After Completion of Probation (2)
-    {
-      id: "doc-prob-confirm",
-      name: "Probation Confirmation Letter",
-      group: "II. After Completion of Probation",
-      category: "Documents",
-      description: "Formal letter confirming successful completion of employee probation period.",
-      active: true,
-      approvalType: "sequential",
-      escalationDays: 2,
-      escalationAction: "Move to next approver",
-      workflowMode: "auto",
-      finalLevelAction: "approve_send",
-      emailDelivery: true,
-      manualSteps: [],
-    },
-    {
-      id: "doc-prob-ext",
-      name: "Probation Extension Letter",
-      group: "II. After Completion of Probation",
-      category: "Documents",
-      description: "Notice informing extension of probation period with specific performance milestones.",
-      active: true,
-      approvalType: "sequential",
-      escalationDays: 2,
-      escalationAction: "Move to next approver",
-      workflowMode: "manual",
-      finalLevelAction: "approve_send",
-      emailDelivery: true,
-      manualSteps: [
-        { id: "ext-1", name: "Reporting Manager", role: "Manager", department: "Operations", permission: "approve_edit", embedSignature: true },
-        { id: "ext-2", name: "HR Manager", role: "HR Head", department: "Human Resources", permission: "final_approve", embedSignature: true },
-      ],
-    },
-
-    // III. Movement (3)
-    {
-      id: "doc-transfer",
-      name: "Transfer Letter",
-      group: "III. Movement",
-      category: "Documents",
-      description: "Official relocation or inter-department branch transfer letter.",
-      active: true,
-      approvalType: "sequential",
-      escalationDays: 2,
-      escalationAction: "Move to next approver",
-      workflowMode: "auto",
-      finalLevelAction: "approve_send",
-      emailDelivery: true,
-      manualSteps: [],
-    },
-    {
-      id: "doc-promotion",
-      name: "Promotion Letter",
-      group: "III. Movement",
-      category: "Documents",
-      description: "Role elevation, designation advancement, and revised responsibility letter.",
-      active: true,
-      approvalType: "sequential",
-      escalationDays: 2,
-      escalationAction: "Move to next approver",
-      workflowMode: "manual",
-      finalLevelAction: "approve_send",
-      emailDelivery: true,
-      manualSteps: [
-        { id: "prom-1", name: "Department Head", role: "Head of Department", department: "Operations", permission: "approve_edit", embedSignature: true },
-        { id: "prom-2", name: "HR Manager", role: "HR Head", department: "Human Resources", permission: "approve_only", embedSignature: true },
-        { id: "prom-3", name: "MD / CEO", role: "Executive", department: "Executive", permission: "final_approve", embedSignature: true },
-      ],
-    },
-    {
-      id: "doc-increment",
-      name: "Increment / Compensation Revision Letter",
-      group: "III. Movement",
-      category: "Documents",
-      description: "Annual salary revision and appraisal increment confirmation letter.",
-      active: true,
-      approvalType: "sequential",
-      escalationDays: 2,
-      escalationAction: "Move to next approver",
-      workflowMode: "auto",
-      finalLevelAction: "approve_send",
-      emailDelivery: true,
-      manualSteps: [],
-    },
-
-    // IV. Discipline (2)
-    {
-      id: "doc-show-cause",
-      name: "Show Cause Notice",
-      group: "IV. Discipline",
-      category: "Documents",
-      description: "Formal notice demanding explanation for policy or attendance violations.",
-      active: true,
-      approvalType: "all",
-      escalationDays: 1,
-      escalationAction: "Send to HR Manager",
-      workflowMode: "manual",
-      finalLevelAction: "approve_only",
-      emailDelivery: true,
-      manualSteps: [
-        { id: "sc-1", name: "HR Manager", role: "HR Head", department: "Human Resources", permission: "approve_edit", embedSignature: true },
-        { id: "sc-2", name: "Compliance / Legal Head", role: "Legal Manager", department: "Legal", permission: "final_approve", embedSignature: true },
-      ],
-    },
-    {
-      id: "doc-warning",
-      name: "Warning Letter",
-      group: "IV. Discipline",
-      category: "Documents",
-      description: "Official reprimand letter documented in employee personnel file.",
-      active: true,
-      approvalType: "sequential",
-      escalationDays: 2,
-      escalationAction: "Move to next approver",
-      workflowMode: "auto",
-      finalLevelAction: "approve_send",
-      emailDelivery: true,
-      manualSteps: [],
-    },
-
-    // V. Exit (2)
-    {
-      id: "doc-relieve",
-      name: "Relieving Letter",
-      group: "V. Exit",
-      category: "Documents",
-      description: "Exit relieving letter upon clearance of handovers and dues.",
-      active: true,
-      approvalType: "sequential",
-      escalationDays: 2,
-      escalationAction: "Move to next approver",
-      workflowMode: "manual",
-      finalLevelAction: "approve_send",
-      emailDelivery: true,
-      manualSteps: [
-        { id: "rel-1", name: "HR Manager", role: "HR Head", department: "Human Resources", permission: "approve_edit", embedSignature: true },
-        { id: "rel-2", name: "Department Head", role: "Head of Department", department: "Operations", permission: "approve_only", embedSignature: true },
-        { id: "rel-3", name: "MD / CEO", role: "Director", department: "Executive", permission: "final_approve", embedSignature: true },
-      ],
-    },
-    {
-      id: "doc-exp",
-      name: "Experience Letter / Certificate",
-      group: "V. Exit",
-      category: "Documents",
-      description: "Formal service experience certificate with designation and tenure.",
-      active: true,
-      approvalType: "sequential",
-      escalationDays: 2,
-      escalationAction: "Move to next approver",
-      workflowMode: "auto",
-      finalLevelAction: "approve_send",
-      emailDelivery: true,
-      manualSteps: [],
-    },
-
-    // VI. Verification (2)
-    {
-      id: "doc-emp-verif",
-      name: "Employment Verification Letter",
-      group: "VI. Verification",
-      category: "Documents",
-      description: "Background verification request response letter.",
-      active: true,
-      approvalType: "sequential",
-      escalationDays: 2,
-      escalationAction: "Move to next approver",
-      workflowMode: "auto",
-      finalLevelAction: "approve_send",
-      emailDelivery: true,
-      manualSteps: [],
-    },
-    {
-      id: "doc-salary-cert",
-      name: "Salary Certificate / NOC",
-      group: "VI. Verification",
-      category: "Documents",
-      description: "Income verification certificate for banking or visa requests.",
-      active: true,
-      approvalType: "any",
-      escalationDays: 1,
-      escalationAction: "Move to next approver",
-      workflowMode: "auto",
-      finalLevelAction: "approve_only",
-      emailDelivery: true,
-      manualSteps: [],
-    },
-  ],
   grievance: [
     {
       id: "grv-missing-punch",
@@ -687,13 +384,12 @@ function CentralizedApprovalSettingsPage() {
   const { company, setCompany, employees, roles } = useStore();
 
   // Active top Category Tab
-  const [activeTab, setActiveTab] = useState<MainCategoryTab>("documents");
+  const [activeTab, setActiveTab] = useState<MainCategoryTab>("attendance");
 
   // Workflows state by category
   const [workflows, setWorkflows] = useState<Record<MainCategoryTab, WorkflowTypeItem[]>>(() => {
     const stored = (company as any)?.approvalWorkflows;
     return {
-      documents: (stored?.documents && stored.documents.length > 0) ? stored.documents : INITIAL_WORKFLOWS.documents,
       attendance: (stored?.attendance && stored.attendance.length > 0) ? stored.attendance : INITIAL_WORKFLOWS.attendance,
       grievance: (stored?.grievance && stored.grievance.length > 0) ? stored.grievance : INITIAL_WORKFLOWS.grievance,
       loan: (stored?.loan && stored.loan.length > 0) ? stored.loan : INITIAL_WORKFLOWS.loan,
@@ -703,7 +399,7 @@ function CentralizedApprovalSettingsPage() {
 
   // Selected Type inside active Category
   const [selectedTypeId, setSelectedTypeId] = useState<string>(() => {
-    const list = workflows.documents || INITIAL_WORKFLOWS.documents;
+    const list = workflows.attendance || INITIAL_WORKFLOWS.attendance;
     return list[0]?.id || "";
   });
 
@@ -738,25 +434,10 @@ function CentralizedApprovalSettingsPage() {
   const [approverSearch, setApproverSearch] = useState("");
 
   // Accordion state for Documents groups
-  const [openGroups, setOpenGroups] = useState<Record<string, boolean>>({
-    "I. Onboarding": true,
-    "II. After Completion of Probation": false,
-    "III. Movement": false,
-    "IV. Discipline": false,
-    "V. Exit": false,
-    "VI. Verification": false,
-  });
-
-  const toggleGroup = (groupName: string) => {
-    setOpenGroups((prev) => ({ ...prev, [groupName]: !prev[groupName] }));
-  };
-
   // Modals state
   const [addTypeModalOpen, setAddTypeModalOpen] = useState(false);
   const [newTypeName, setNewTypeName] = useState("");
   const [newTypeDesc, setNewTypeDesc] = useState("");
-  const [newTypeGroup, setNewTypeGroup] = useState("I. Onboarding");
-
   const [howItWorksOpen, setHowItWorksOpen] = useState(false);
   const [emailTemplateOpen, setEmailTemplateOpen] = useState(false);
   const [emailSubject, setEmailSubject] = useState("");
@@ -820,14 +501,7 @@ function CentralizedApprovalSettingsPage() {
           description: g.description,
           active: g.active,
         })),
-        documentTypes: nextWorkflows.documents.map((d) => ({
-          id: d.id,
-          name: d.name,
-          description: d.description,
-          workflow: d.workflowMode === "auto" ? "Hierarchical (Auto)" : "Custom Manual",
-          active: d.active,
-        })),
-      });
+        });
 
       return nextWorkflows;
     });
@@ -835,45 +509,10 @@ function CentralizedApprovalSettingsPage() {
     const isNowActive = forceActive !== undefined ? forceActive : true;
     toast.success(
       isNowActive
-        ? "Document set to Active (Visible in Employee App)!"
-        : "Document set to Hidden (Hidden from Employee App)!"
+        ? "Workflow set to Active (Visible in Employee App)!"
+        : "Workflow set to Hidden (Hidden from Employee App)!"
     );
   };
-
-  // Document Groups memo for Documents Accordion
-  const documentGroups = useMemo(() => {
-    if (activeTab !== "documents") return [];
-    const standardOrder = [
-      "I. Onboarding",
-      "II. After Completion of Probation",
-      "III. Movement",
-      "IV. Discipline",
-      "V. Exit",
-      "VI. Verification",
-    ];
-    const docs = workflows.documents || [];
-    const map = new Map<string, WorkflowTypeItem[]>();
-    standardOrder.forEach((grp) => map.set(grp, []));
-
-    docs.forEach((doc) => {
-      const g = doc.group || "I. Onboarding";
-      if (!map.has(g)) map.set(g, []);
-      map.get(g)!.push(doc);
-    });
-
-    return Array.from(map.entries()).map(([groupName, items]) => {
-      const filtered = items.filter((item) => {
-        if (!typeSearch.trim()) return true;
-        const q = typeSearch.toLowerCase().trim();
-        return item.name.toLowerCase().includes(q) || item.description.toLowerCase().includes(q);
-      });
-      return {
-        groupName,
-        totalCount: items.length,
-        items: filtered,
-      };
-    });
-  }, [workflows.documents, activeTab, typeSearch]);
 
   // Add new Type Modal action
   const handleCreateNewType = () => {
@@ -883,7 +522,7 @@ function CentralizedApprovalSettingsPage() {
     const newItem: WorkflowTypeItem = {
       id: `${activeTab}-${Date.now()}`,
       name: newTypeName.trim(),
-      group: activeTab === "documents" ? newTypeGroup : undefined,
+      
       category: activeTab.toUpperCase(),
       description: newTypeDesc.trim() || `Custom ${activeTab} request type`,
       active: true,
@@ -904,13 +543,10 @@ function CentralizedApprovalSettingsPage() {
       [activeTab]: [...prev[activeTab], newItem],
     }));
     setSelectedTypeId(newItem.id);
-    if (activeTab === "documents" && newTypeGroup) {
-      setOpenGroups((prev) => ({ ...prev, [newTypeGroup]: true }));
-    }
+    setAddTypeModalOpen(false);
     setNewTypeName("");
     setNewTypeDesc("");
-    setAddTypeModalOpen(false);
-    toast.success(`Added "${newItem.name}" to ${activeTab} approval settings!`);
+    toast.success(`New ${activeTab} type created successfully!`);
   };
 
   // Add an Approver from Right Panel to Manual Flow
@@ -983,22 +619,22 @@ function CentralizedApprovalSettingsPage() {
 
   // Save Settings Globally to Company & DynamoDB
   const handleSaveAllSettings = async () => {
+    const existingWorkflows = (company as any)?.approvalWorkflows || {};
+    const mergedWorkflows = {
+      ...existingWorkflows,
+      ...workflows,
+    };
+
     const updatedCompany = {
       ...company,
-      approvalWorkflows: workflows as any,
+      approvalWorkflows: mergedWorkflows as any,
       grievanceTypes: workflows.grievance.map((g) => ({
         id: g.id,
         name: g.name,
         description: g.description,
         active: g.active,
       })),
-      documentTypes: workflows.documents.map((d) => ({
-        id: d.id,
-        name: d.name,
-        description: d.description,
-        workflow: d.workflowMode === "auto" ? "Hierarchical (Auto)" : "Custom Manual",
-        active: d.active,
-      })),
+      documentTypes: (company as any)?.documentTypes || [],
     };
 
     setCompany(updatedCompany);
@@ -1008,152 +644,11 @@ function CentralizedApprovalSettingsPage() {
       await fetch(`${getBackendUrl()}/api/companies/approval-settings`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ tenantId, workflows }),
+        body: JSON.stringify({ tenantId, workflows: mergedWorkflows }),
       });
     } catch (_err) {}
 
     toast.success("✨ Centralized Approval & Request Workflows saved successfully!");
-  };
-
-  // State for Document Template Editor Modal & AI Assistant
-  const [docTemplateModalOpen, setDocTemplateModalOpen] = useState(false);
-  const [editingDocSubject, setEditingDocSubject] = useState("");
-  const [editingDocContent, setEditingDocContent] = useState("");
-  const [editingDocSignatoryName, setEditingDocSignatoryName] = useState("Dr. K. Anand");
-  const [editingDocSignatoryRole, setEditingDocSignatoryRole] = useState("Head of Human Resources & Operations");
-  const [previewEmployeeId, setPreviewEmployeeId] = useState<string>("");
-  const [placeholderCategory, setPlaceholderCategory] = useState<string>("all");
-  const [isDownloadingPdf, setIsDownloadingPdf] = useState(false);
-  const [aiInstruction, setAiInstruction] = useState("");
-  const [isAiProcessing, setIsAiProcessing] = useState(false);
-  const [aiSummary, setAiSummary] = useState<string | null>(null);
-
-  const previewEmployee = useMemo(() => {
-    if (previewEmployeeId) {
-      return employees.find((e) => e.id === previewEmployeeId) || employees[0] || null;
-    }
-    return employees[0] || null;
-  }, [employees, previewEmployeeId]);
-
-  const handleOpenDocTemplateModal = (item: WorkflowTypeItem) => {
-    const defaultTemplate = DEFAULT_DOCUMENT_TEMPLATES[item.id] || {
-      subject: `${item.name} — {{employee_name}}`,
-      content: `Date: {{current_date}}\n\nTo,\n{{employee_name}} ({{employee_code}})\n{{designation}} - {{department}}\n\nSubject: ${item.name}\n\nThis is an official document letter issued to {{employee_name}} from {{company_name}}.\n\nFor {{company_name}}\n\n{{authorized_signatory_name}}\n{{authorized_signatory_designation}}`,
-    };
-
-    setEditingDocSubject(item.documentSubject || defaultTemplate.subject);
-    setEditingDocContent(item.documentTemplate || defaultTemplate.content);
-    setEditingDocSignatoryName(item.signatoryName || "Dr. K. Anand");
-    setEditingDocSignatoryRole(item.signatoryRole || "Head of Human Resources & Operations");
-    setAiInstruction("");
-    setAiSummary(null);
-    setDocTemplateModalOpen(true);
-  };
-
-  const handleAiAutoTagDocument = async (customInstruction?: string) => {
-    if (!editingDocContent && !customInstruction) {
-      toast.error("Please enter or paste some letter content for AI to analyze.");
-      return;
-    }
-
-    setIsAiProcessing(true);
-    setAiSummary(null);
-    try {
-      const res = await fetch(`${getBackendUrl()}/api/ai/auto-tag-document`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          documentName: activeItem?.name || "Official Document",
-          documentSubject: editingDocSubject,
-          rawContent: editingDocContent,
-          instruction: customInstruction || aiInstruction || "Analyze the text format and automatically place all appropriate SwiftHR dynamic placeholders in their exact locations.",
-        }),
-      });
-
-      const data = await res.json();
-      if (!res.ok || !data.success) {
-        throw new Error(data.error || "AI failed to process document template");
-      }
-
-      if (data.subject) setEditingDocSubject(data.subject);
-      if (data.content) setEditingDocContent(data.content);
-      if (data.signatoryName) setEditingDocSignatoryName(data.signatoryName);
-      if (data.signatoryRole) setEditingDocSignatoryRole(data.signatoryRole);
-
-      const count = data.detectedPlaceholders?.length || 0;
-      setAiSummary(data.summaryOfChanges || `Successfully analyzed format and injected ${count} dynamic placeholders.`);
-      toast.success(`✨ Swift AI auto-injected placeholders and polished the document!`);
-    } catch (err: any) {
-      toast.error(err.message || "Failed to process with AI");
-    } finally {
-      setIsAiProcessing(false);
-    }
-  };
-
-  const handleInsertPlaceholder = (placeholderKey: string) => {
-    setEditingDocContent((prev) => prev + " " + placeholderKey);
-    toast.success(`Inserted ${placeholderKey}`);
-  };
-
-  const handleResetToDefaultTemplate = () => {
-    if (!activeItem) return;
-    const defaultTemplate = DEFAULT_DOCUMENT_TEMPLATES[activeItem.id];
-    if (defaultTemplate) {
-      setEditingDocSubject(defaultTemplate.subject);
-      setEditingDocContent(defaultTemplate.content);
-      toast.info("Reset to default standard template.");
-    }
-  };
-
-  const handleSaveDocTemplate = () => {
-    if (!activeItem) return;
-    updateActiveItem({
-      documentSubject: editingDocSubject,
-      documentTemplate: editingDocContent,
-      signatoryName: editingDocSignatoryName,
-      signatoryRole: editingDocSignatoryRole,
-    });
-    setDocTemplateModalOpen(false);
-    toast.success("✨ Document Template saved! Click 'Save Settings' to sync globally.");
-  };
-
-  const handleDownloadTestPDF = async () => {
-    if (!activeItem) return;
-    setIsDownloadingPdf(true);
-    try {
-      const tenantId = (company as any)?.tenantId || "superadmin";
-      const targetEmp = previewEmployee || employees[0];
-      const res = await fetch(`${getBackendUrl()}/api/documents/generate-pdf`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json", "x-tenant-id": tenantId },
-        body: JSON.stringify({
-          tenantId,
-          employeeId: targetEmp?.id || targetEmp?.empCode,
-          docId: activeItem.id,
-          subject: editingDocSubject,
-          content: editingDocContent,
-          signatoryName: editingDocSignatoryName,
-          signatoryRole: editingDocSignatoryRole,
-        }),
-      });
-
-      if (!res.ok) throw new Error("Failed to generate PDF");
-
-      const blob = await res.blob();
-      const url = window.URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = `${activeItem.name.replace(/\s+/g, "_")}_${targetEmp?.name?.replace(/\s+/g, "_") || "Sample"}.pdf`;
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-      window.URL.revokeObjectURL(url);
-      toast.success("✨ Official PDF downloaded successfully with real employee data!");
-    } catch (err: any) {
-      toast.error(err.message || "Failed to download PDF");
-    } finally {
-      setIsDownloadingPdf(false);
-    }
   };
 
   // Selected sample employee for live hierarchy simulation in Auto Flow
@@ -1213,7 +708,7 @@ function CentralizedApprovalSettingsPage() {
             <span className="text-foreground capitalize">{activeTab === "loan" ? "Advance Loan Request" : activeTab}</span>
           </div>
           <p className="text-xs sm:text-sm text-muted-foreground mt-1">
-            Configure approval workflow, escalation and final level action for {activeTab === "documents" ? "documents" : activeTab === "grievance" ? "grievance requests" : activeTab === "attendance" ? "attendance related requests" : activeTab === "loan" ? "employee advance loan requests" : "compensatory off leave credit requests"}.
+            Configure approval workflow, escalation and final level action for {activeTab === "grievance" ? "grievance requests" : activeTab === "attendance" ? "attendance related requests" : activeTab === "loan" ? "employee advance loan requests" : "compensatory off leave credit requests"}.
           </p>
         </div>
 
@@ -1259,16 +754,6 @@ function CentralizedApprovalSettingsPage() {
           <MessageSquareHeart className="h-4 w-4 shrink-0" /> Grievance
         </button>
         <button
-          onClick={() => handleTabChange("documents")}
-          className={`flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs sm:text-sm font-semibold transition-all whitespace-nowrap shrink-0 ${
-            activeTab === "documents"
-              ? "bg-primary/10 text-primary border border-primary/30 shadow-xs"
-              : "text-muted-foreground hover:bg-muted hover:text-foreground"
-          }`}
-        >
-          <FileText className="h-4 w-4 shrink-0" /> Documents
-        </button>
-        <button
           onClick={() => handleTabChange("loan")}
           className={`flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs sm:text-sm font-semibold transition-all whitespace-nowrap shrink-0 ${
             activeTab === "loan"
@@ -1296,14 +781,14 @@ function CentralizedApprovalSettingsPage() {
         <div className="lg:col-span-3 min-w-0 rounded-2xl border border-border bg-card p-4 space-y-4 shadow-soft">
           <div className="flex items-center justify-between gap-2">
             <span className="text-sm font-bold text-foreground truncate">
-              Select {activeTab === "documents" ? "Document" : activeTab === "grievance" ? "Grievance" : activeTab === "attendance" ? "Attendance" : activeTab === "loan" ? "Loan" : "Comp-Off"}
+              Select {activeTab === "grievance" ? "Grievance" : activeTab === "attendance" ? "Attendance" : activeTab === "loan" ? "Loan" : "Comp-Off"}
             </span>
             <Button
               size="sm"
               className="h-8 px-2.5 text-xs font-bold bg-primary hover:bg-primary/90 text-primary-foreground rounded-xl shadow-xs shrink-0"
               onClick={() => setAddTypeModalOpen(true)}
             >
-              <Plus className="h-3.5 w-3.5 mr-1" /> Add {activeTab === "documents" ? "Doc" : "Type"}
+              <Plus className="h-3.5 w-3.5 mr-1" /> Add Type
             </Button>
           </div>
 
@@ -1312,89 +797,12 @@ function CentralizedApprovalSettingsPage() {
             <Input
               value={typeSearch}
               onChange={(e) => setTypeSearch(e.target.value)}
-              placeholder={activeTab === "documents" ? "Search documents..." : "Search..."}
+              placeholder="Search..."
               className="h-8 pl-8 text-xs bg-muted/30"
             />
           </div>
 
-          {/* DOCUMENTS TAB: Grouped Accordion Categories */}
-          {activeTab === "documents" ? (
-            <div className="space-y-2 max-h-[640px] overflow-y-auto pr-1">
-              <TooltipProvider delayDuration={150}>
-                {documentGroups.map(({ groupName, totalCount, items }) => {
-                  const isOpen = openGroups[groupName] ?? false;
-                  const hasMatch = items.length > 0;
-                  if (!hasMatch && typeSearch.trim()) return null;
-
-                  return (
-                    <div key={groupName} className="rounded-xl border border-border/80 bg-muted/10 overflow-hidden shadow-2xs">
-                      <button
-                        onClick={() => toggleGroup(groupName)}
-                        className="w-full px-3 py-2.5 flex items-center justify-between text-left text-xs font-bold text-foreground hover:bg-muted/40 transition-colors"
-                        title={groupName}
-                      >
-                        <div className="flex items-center gap-2 min-w-0">
-                          {isOpen ? (
-                            <ChevronDown className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
-                          ) : (
-                            <ChevronRight className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
-                          )}
-                          <span className="truncate">{groupName}</span>
-                        </div>
-                        <Badge variant="secondary" className="text-[10px] h-4 px-1.5 font-bold rounded-full bg-primary/10 text-primary border-primary/20 shrink-0">
-                          {totalCount}
-                        </Badge>
-                      </button>
-
-                      {isOpen && (
-                        <div className="p-1 space-y-1 bg-card border-t border-border/50">
-                          {items.map((typeItem) => {
-                            const isSelected = typeItem.id === activeItem?.id;
-                            return (
-                              <div
-                                key={typeItem.id}
-                                onClick={() => setSelectedTypeId(typeItem.id)}
-                                className={`flex items-center justify-between p-2 rounded-lg cursor-pointer transition-all border ${
-                                  isSelected
-                                    ? "bg-primary/10 border-primary/40 text-foreground font-semibold shadow-xs"
-                                    : "bg-card hover:bg-muted/50 border-transparent text-muted-foreground hover:text-foreground"
-                                }`}
-                              >
-                                <Tooltip>
-                                  <TooltipTrigger asChild>
-                                    <div className="flex items-center gap-2 min-w-0 flex-1">
-                                      <FileText className={`h-3.5 w-3.5 shrink-0 ${isSelected ? "text-primary" : "text-muted-foreground"}`} />
-                                      <span className="text-[11.5px] truncate">{typeItem.name}</span>
-                                    </div>
-                                  </TooltipTrigger>
-                                  <TooltipContent side="top" align="start" className="bg-foreground text-background text-xs font-semibold px-2.5 py-1.5 shadow-xl max-w-xs break-words z-50">
-                                    {typeItem.name}
-                                  </TooltipContent>
-                                </Tooltip>
-
-                                <div className="flex items-center gap-1.5 shrink-0 ml-1.5" onClick={(e) => e.stopPropagation()}>
-                                  <span className={`text-[10px] font-bold ${typeItem.active !== false ? "text-primary" : "text-muted-foreground"}`}>
-                                    {typeItem.active !== false ? "Shown" : "Hidden"}
-                                  </span>
-                                  <Switch
-                                    checked={typeItem.active !== false}
-                                    onCheckedChange={(checked) => toggleItemActive(typeItem.id, checked)}
-                                    className="scale-75 origin-right data-[state=checked]:bg-primary"
-                                    title={typeItem.active !== false ? "Visible in Employee App (Click to hide)" : "Hidden in Employee App (Click to show)"}
-                                  />
-                                </div>
-                              </div>
-                            );
-                          })}
-                        </div>
-                      )}
-                    </div>
-                  );
-                })}
-              </TooltipProvider>
-            </div>
-          ) : (
-            /* NON-DOCUMENTS TABS: Standard List */
+          
             <div className="space-y-1.5 max-h-[640px] overflow-y-auto pr-1">
               <div className="flex items-center justify-between text-[11px] font-semibold text-muted-foreground px-1 pb-1">
                 <span className="truncate">All {activeTab === "grievance" ? "Grievances" : activeTab === "attendance" ? "Attendance" : activeTab === "compoff" ? "Comp-Off" : "Loans"}</span>
@@ -1444,7 +852,6 @@ function CentralizedApprovalSettingsPage() {
                 })}
               </TooltipProvider>
             </div>
-          )}
         </div>
 
         {/* Right Area: Selected Type Configuration Studio (9 cols) */}
@@ -1477,17 +884,6 @@ function CentralizedApprovalSettingsPage() {
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2 shrink-0">
-                  {activeTab === "documents" && (
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      className="h-8.5 px-3.5 rounded-xl text-xs font-bold bg-primary/10 text-primary border-primary/30 hover:bg-primary/20 shadow-2xs"
-                      onClick={() => handleOpenDocTemplateModal(activeItem)}
-                    >
-                      <Edit3 className="h-3.5 w-3.5 mr-1.5" /> Edit Template 📝
-                    </Button>
-                  )}
-
                   <Button
                     variant="outline"
                     size="sm"
@@ -1502,55 +898,6 @@ function CentralizedApprovalSettingsPage() {
                   </Button>
                 </div>
               </div>
-
-              {/* Row 2 (if Documents): Document Specific Toggles in a clean sub-strip */}
-              {activeTab === "documents" && (
-                <div className="flex flex-wrap items-center gap-3 pt-3 border-t border-border/60">
-                  <span className="text-[11.5px] font-bold text-muted-foreground uppercase tracking-wider">Document Options:</span>
-                  
-                  {/* Can be downloaded? Toggle */}
-                  <div className="flex items-center gap-2.5 px-3.5 py-1.5 rounded-xl border border-border bg-muted/20 hover:bg-muted/30 transition-all shadow-2xs">
-                    <span className="text-xs font-medium text-foreground whitespace-nowrap">Can download?</span>
-                    <Switch
-                      checked={activeItem.allowDownload !== false}
-                      onCheckedChange={(checked) => {
-                        updateActiveItem({ allowDownload: checked });
-                        const updatedDocs = ((company as any)?.approvalWorkflows?.documents || []).map((d: any) =>
-                          d.id === activeItem.id ? { ...d, allowDownload: checked } : d
-                        );
-                        setCompany({
-                          ...company,
-                          approvalWorkflows: { ...((company as any)?.approvalWorkflows || {}), documents: updatedDocs } as any,
-                        });
-                        toast.success(checked ? "Document download enabled for employees" : "Document download disabled");
-                      }}
-                      className="data-[state=checked]:bg-primary scale-90"
-                      title="Allow employee to download this document/letter directly in the app"
-                    />
-                  </div>
-
-                  {/* Request by employee Toggle */}
-                  <div className="flex items-center gap-2.5 px-3.5 py-1.5 rounded-xl border border-border bg-muted/20 hover:bg-muted/30 transition-all shadow-2xs">
-                    <span className="text-xs font-medium text-foreground whitespace-nowrap">Employee request</span>
-                    <Switch
-                      checked={activeItem.allowEmployeeRequest !== false}
-                      onCheckedChange={(checked) => {
-                        updateActiveItem({ allowEmployeeRequest: checked });
-                        const updatedDocs = ((company as any)?.approvalWorkflows?.documents || []).map((d: any) =>
-                          d.id === activeItem.id ? { ...d, allowEmployeeRequest: checked } : d
-                        );
-                        setCompany({
-                          ...company,
-                          approvalWorkflows: { ...((company as any)?.approvalWorkflows || {}), documents: updatedDocs } as any,
-                        });
-                        toast.success(checked ? "Employee requesting enabled for this document" : "Employee requesting disabled");
-                      }}
-                      className="data-[state=checked]:bg-primary scale-90"
-                      title="Allow employee to submit a formal request for this document in the app"
-                    />
-                  </div>
-                </div>
-              )}
             </div>
 
             {/* Top Settings Row: Approval Type & Escalation Settings */}
@@ -2243,36 +1590,19 @@ function CentralizedApprovalSettingsPage() {
       <Dialog open={addTypeModalOpen} onOpenChange={setAddTypeModalOpen}>
         <DialogContent className="max-w-md">
           <DialogHeader>
-            <DialogTitle>Add {activeTab === "documents" ? "Document" : activeTab === "grievance" ? "Grievance" : activeTab === "attendance" ? "Attendance" : "Loan"} Type</DialogTitle>
+            <DialogTitle>Add {activeTab === "grievance" ? "Grievance" : activeTab === "attendance" ? "Attendance" : activeTab === "loan" ? "Loan" : "Comp-Off"} Type</DialogTitle>
             <DialogDescription>
               Define a new request category to configure its dedicated multi-stage approval workflow.
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-4 py-2">
-            {activeTab === "documents" && (
-              <div className="space-y-1.5">
-                <Label className="text-xs">Document Category Group *</Label>
-                <Select value={newTypeGroup} onValueChange={setNewTypeGroup}>
-                  <SelectTrigger className="h-9 text-xs font-semibold">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="I. Onboarding">I. Onboarding</SelectItem>
-                    <SelectItem value="II. After Completion of Probation">II. After Completion of Probation</SelectItem>
-                    <SelectItem value="III. Movement">III. Movement</SelectItem>
-                    <SelectItem value="IV. Discipline">IV. Discipline</SelectItem>
-                    <SelectItem value="V. Exit">V. Exit</SelectItem>
-                    <SelectItem value="VI. Verification">VI. Verification</SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
-            )}
+            
             <div className="space-y-1.5">
               <Label className="text-xs">Document / Type Name *</Label>
               <Input
                 value={newTypeName}
                 onChange={(e) => setNewTypeName(e.target.value)}
-                placeholder={activeTab === "documents" ? "e.g. Internship Completion Certificate" : "e.g. Custom Request Type"}
+                placeholder="e.g. Custom Request Type"
               />
             </div>
             <div className="space-y-1.5">
@@ -2287,7 +1617,7 @@ function CentralizedApprovalSettingsPage() {
           <DialogFooter>
             <Button variant="outline" onClick={() => setAddTypeModalOpen(false)}>Cancel</Button>
             <Button onClick={handleCreateNewType} className="bg-primary hover:bg-primary/90 text-primary-foreground font-bold">
-              Add {activeTab === "documents" ? "Document" : "Type"}
+              Add Type
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -2303,7 +1633,7 @@ function CentralizedApprovalSettingsPage() {
           </DialogHeader>
           <div className="space-y-3 py-2 text-xs leading-relaxed text-muted-foreground">
             <p>
-              The <strong>Centralized Approval Settings</strong> module allows company administrators to configure standard multi-level workflows across 4 critical pillars: <strong>Attendance</strong>, <strong>Grievances</strong>, <strong>Company Documents</strong>, and <strong>Advance Loan Requests</strong>.
+              The <strong>Centralized Approval Settings</strong> module allows company administrators to configure standard multi-level workflows across 4 critical operational workflows: <strong>Attendance</strong>, <strong>Grievances</strong>, <strong>Advance Loan Requests</strong>, and <strong>Comp-Off Credits</strong>.
             </p>
             <div className="space-y-2 rounded-xl bg-muted/40 p-3">
               <div className="font-bold text-foreground">1. Auto Approval Flow (Hierarchical)</div>
@@ -2400,294 +1730,7 @@ function CentralizedApprovalSettingsPage() {
         </DialogContent>
       </Dialog>
 
-      {/* MODAL 5: EDIT DOCUMENT TEMPLATE & DYNAMIC PLACEHOLDERS */}
-      <Dialog open={docTemplateModalOpen} onOpenChange={setDocTemplateModalOpen}>
-        <DialogContent className="max-w-5xl max-h-[92vh] overflow-y-auto p-6 space-y-5">
-          <DialogHeader className="border-b border-border pb-3">
-            <div className="flex items-center justify-between">
-              <div className="space-y-0.5">
-                <DialogTitle className="text-xl font-bold flex items-center gap-2">
-                  <FileText className="h-5 w-5 text-primary" />
-                  <span>Edit Document Template: {activeItem?.name}</span>
-                </DialogTitle>
-                <DialogDescription className="text-xs">
-                  Customize the official letter format and use dynamic placeholders to auto-populate employee information upon download.
-                </DialogDescription>
-              </div>
-              <Badge variant="outline" className="bg-primary/10 text-primary border-primary/30 text-xs font-bold">
-                {activeItem?.group || "Official Document"}
-              </Badge>
-            </div>
-          </DialogHeader>
-
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-            {/* LEFT COLUMN: Template Editor & Placeholder Chips (7 cols) */}
-            <div className="lg:col-span-7 space-y-4">
-              <div className="space-y-1.5">
-                <Label className="text-xs font-bold">Official Document Title / Subject *</Label>
-                <Input
-                  value={editingDocSubject}
-                  onChange={(e) => setEditingDocSubject(e.target.value)}
-                  placeholder="e.g. Offer of Employment — {{employee_name}}"
-                  className="text-xs font-semibold bg-muted/20"
-                />
-              </div>
-
-              {/* AI Auto-Inject & Refine Banner */}
-              <div className="rounded-2xl border border-primary/30 bg-primary/5 p-3.5 space-y-2.5 shadow-2xs">
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
-                    <div className="h-6 w-6 rounded-lg bg-primary text-primary-foreground grid place-items-center shrink-0">
-                      <Sparkles className="h-3.5 w-3.5" />
-                    </div>
-                    <div>
-                      <div className="text-xs font-bold text-foreground">Swift AI Auto-Placeholder Inserter</div>
-                      <div className="text-[10.5px] text-muted-foreground">Analyzes pasted or existing text to inject placeholders in their exact locations.</div>
-                    </div>
-                  </div>
-
-                  <Button
-                    type="button"
-                    size="sm"
-                    className="h-8 px-3 rounded-xl text-xs font-bold bg-primary hover:bg-primary/90 text-primary-foreground shadow-soft shrink-0"
-                    onClick={() => handleAiAutoTagDocument()}
-                    disabled={isAiProcessing}
-                  >
-                    {isAiProcessing ? (
-                      <>
-                        <RefreshCw className="h-3 w-3 mr-1.5 animate-spin" /> Analyzing...
-                      </>
-                    ) : (
-                      <>
-                        <Sparkles className="h-3 w-3 mr-1.5" /> Auto-Inject Placeholders
-                      </>
-                    )}
-                  </Button>
-                </div>
-
-                <div className="flex items-center gap-2 pt-1 border-t border-primary/20">
-                  <Input
-                    value={aiInstruction}
-                    onChange={(e) => setAiInstruction(e.target.value)}
-                    placeholder="Optional: e.g. 'Add 30-day notice period clause' or 'Make tone strictly legal'"
-                    className="h-8 text-xs bg-card border-border placeholder:text-muted-foreground/70"
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter") {
-                        e.preventDefault();
-                        handleAiAutoTagDocument(aiInstruction);
-                      }
-                    }}
-                  />
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    className="h-8 px-3 text-xs font-semibold bg-card shrink-0"
-                    onClick={() => handleAiAutoTagDocument(aiInstruction)}
-                    disabled={isAiProcessing || !aiInstruction.trim()}
-                  >
-                    Refine with AI
-                  </Button>
-                </div>
-
-                {aiSummary && (
-                  <div className="text-[11px] text-primary bg-primary/10 p-2 rounded-xl border border-primary/30 flex items-center gap-1.5">
-                    <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-primary" />
-                    <span>{aiSummary}</span>
-                  </div>
-                )}
-              </div>
-
-              {/* Placeholder Variables Clickable Bar (Manual Option) */}
-              <div className="space-y-2 rounded-2xl border border-border bg-muted/20 p-3.5 shadow-2xs">
-                <div className="flex items-center justify-between">
-                  <div className="text-xs font-bold text-foreground flex items-center gap-1.5">
-                    <Sparkles className="h-3.5 w-3.5 text-primary" />
-                    <span>Dynamic Placeholders (Click to insert)</span>
-                  </div>
-                  <div className="flex items-center gap-1">
-                    {["all", "employee", "compensation", "dates", "company"].map((cat) => (
-                      <button
-                        key={cat}
-                        type="button"
-                        onClick={() => setPlaceholderCategory(cat)}
-                        className={`text-[10.5px] px-2 py-0.5 rounded-lg font-semibold capitalize transition-all ${
-                          placeholderCategory === cat
-                            ? "bg-primary text-primary-foreground shadow-2xs"
-                            : "text-muted-foreground hover:text-foreground"
-                        }`}
-                      >
-                        {cat}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                <div className="flex flex-wrap gap-1.5 max-h-28 overflow-y-auto pt-1">
-                  {PLACEHOLDER_VARIABLES
-                    .filter((p) => placeholderCategory === "all" || p.category === placeholderCategory)
-                    .map((variable) => (
-                      <button
-                        key={variable.key}
-                        type="button"
-                        onClick={() => handleInsertPlaceholder(variable.key)}
-                        title={`Sample: ${variable.sample}`}
-                        className="flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-mono bg-card hover:bg-primary/10 hover:border-primary/40 border border-border text-foreground transition-all shadow-2xs cursor-pointer group"
-                      >
-                        <Plus className="h-2.5 w-2.5 text-muted-foreground group-hover:text-primary" />
-                        <span className="font-semibold text-primary">{variable.key}</span>
-                        <span className="text-[10px] text-muted-foreground">({variable.label})</span>
-                      </button>
-                    ))}
-                </div>
-              </div>
-
-              {/* Body Content Textarea */}
-              <div className="space-y-1.5">
-                <div className="flex items-center justify-between">
-                  <Label className="text-xs font-bold">Document Body Content & Letter Paragraphs *</Label>
-                  <span className="text-[11px] text-muted-foreground">Monospace Editor</span>
-                </div>
-                <textarea
-                  rows={14}
-                  value={editingDocContent}
-                  onChange={(e) => setEditingDocContent(e.target.value)}
-                  placeholder="Enter official letter text with {{placeholders}}..."
-                  className="w-full p-3.5 text-xs rounded-xl border border-border bg-card font-mono leading-relaxed focus:outline-none focus:ring-1 focus:ring-primary shadow-2xs"
-                />
-              </div>
-
-              {/* Signatory Settings Row */}
-              <div className="grid grid-cols-2 gap-3 p-3.5 rounded-2xl border border-border bg-muted/20">
-                <div className="space-y-1">
-                  <Label className="text-[11px] font-bold">Authorized Signatory Name</Label>
-                  <Input
-                    value={editingDocSignatoryName}
-                    onChange={(e) => setEditingDocSignatoryName(e.target.value)}
-                    className="h-8 text-xs bg-card"
-                    placeholder="e.g. Dr. K. Anand"
-                  />
-                </div>
-                <div className="space-y-1">
-                  <Label className="text-[11px] font-bold">Signatory Role / Designation</Label>
-                  <Input
-                    value={editingDocSignatoryRole}
-                    onChange={(e) => setEditingDocSignatoryRole(e.target.value)}
-                    className="h-8 text-xs bg-card"
-                    placeholder="e.g. Head of HR & Operations"
-                  />
-                </div>
-              </div>
-            </div>
-
-            {/* RIGHT COLUMN: Live Personalized Preview & Test PDF (5 cols) */}
-            <div className="lg:col-span-5 space-y-4">
-              {/* Employee Preview Selector */}
-              <div className="p-3.5 rounded-2xl bg-muted/30 border border-border space-y-2">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-bold text-foreground">Live Personalized Preview</span>
-                  <Badge variant="outline" className="text-[10px] bg-blue-500/10 text-blue-600 border-blue-500/20 font-bold">
-                    Real-time Data
-                  </Badge>
-                </div>
-                <Select value={previewEmployee?.id || ""} onValueChange={(val) => setPreviewEmployeeId(val)}>
-                  <SelectTrigger className="h-8 text-xs font-semibold bg-card">
-                    <SelectValue placeholder="Select employee to test..." />
-                  </SelectTrigger>
-                  <SelectContent className="max-h-60">
-                    {employees.map((e) => (
-                      <SelectItem key={e.id} value={e.id}>
-                        {e.name} ({e.empCode || "EMP"} · {e.designation})
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-
-              {/* Rendered Letter Box */}
-              <div className="rounded-2xl border-2 border-border/80 bg-card p-5 shadow-soft space-y-3 min-h-[460px] max-h-[520px] overflow-y-auto font-serif text-foreground/90">
-                {/* Simulated Letterhead */}
-                <div className="border-b-2 border-primary pb-2 flex items-center justify-between">
-                  <div>
-                    <div className="font-sans font-bold text-sm text-foreground">
-                      {(company as any)?.legalName || company?.name || "CREATONSHR ENTERPRISE"}
-                    </div>
-                    <div className="font-sans text-[10px] text-muted-foreground">
-                      {company?.address || "Technology Hub, Tamil Nadu, India"}
-                    </div>
-                  </div>
-                  <Badge variant="outline" className="text-[9px] font-mono text-primary border-primary/40">
-                    OFFICIAL
-                  </Badge>
-                </div>
-
-                {/* Rendered Subject */}
-                <div className="text-center font-sans font-bold text-xs pt-2 text-foreground border-b border-border/40 pb-2">
-                  {substitutePlaceholders(editingDocSubject, previewEmployee, company, {
-                    "{{authorized_signatory_name}}": editingDocSignatoryName,
-                    "{{authorized_signatory_designation}}": editingDocSignatoryRole,
-                  })}
-                </div>
-
-                {/* Rendered Letter Body */}
-                <div className="text-xs leading-relaxed whitespace-pre-wrap font-sans text-muted-foreground pt-1 space-y-2">
-                  {substitutePlaceholders(editingDocContent, previewEmployee, company, {
-                    "{{authorized_signatory_name}}": editingDocSignatoryName,
-                    "{{authorized_signatory_designation}}": editingDocSignatoryRole,
-                  })}
-                </div>
-
-                {/* Rendered Digital Signature Box */}
-                <div className="pt-4 border-t border-dashed border-border/60 flex items-center justify-between font-sans text-[10.5px]">
-                  <div>
-                    <div className="font-bold text-foreground">{editingDocSignatoryName}</div>
-                    <div className="text-muted-foreground text-[10px]">{editingDocSignatoryRole}</div>
-                  </div>
-                  <div className="text-right">
-                    <Badge variant="outline" className="bg-primary/10 text-primary border-primary/30 text-[9px] font-bold">
-                      ✓ DIGITALLY VERIFIED
-                    </Badge>
-                  </div>
-                </div>
-              </div>
-
-              {/* Download Test PDF Action */}
-              <Button
-                variant="outline"
-                className="w-full h-9 rounded-xl text-xs font-bold bg-primary hover:bg-primary/90 text-primary-foreground shadow-soft"
-                onClick={handleDownloadTestPDF}
-                disabled={isDownloadingPdf}
-              >
-                <Download className="h-3.5 w-3.5 mr-1.5" />
-                {isDownloadingPdf ? "Generating Official PDF..." : "Download Sample PDF with Real Data"}
-              </Button>
-            </div>
-          </div>
-
-          <DialogFooter className="border-t border-border pt-3 flex items-center justify-between">
-            <Button
-              variant="ghost"
-              size="sm"
-              className="text-xs text-muted-foreground hover:text-foreground"
-              onClick={handleResetToDefaultTemplate}
-            >
-              Reset to Standard Template
-            </Button>
-            <div className="flex items-center gap-2">
-              <Button variant="outline" size="sm" onClick={() => setDocTemplateModalOpen(false)}>
-                Cancel
-              </Button>
-              <Button
-                size="sm"
-                onClick={handleSaveDocTemplate}
-                className="bg-primary hover:bg-primary/90 text-primary-foreground font-bold shadow-soft"
-              >
-                <Save className="h-3.5 w-3.5 mr-1.5" /> Save Document Template
-              </Button>
-            </div>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      
     </div>
   );
 }

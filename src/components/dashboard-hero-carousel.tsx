@@ -1,6 +1,7 @@
 import { useState, useEffect, useMemo, useRef } from "react";
 import { Link } from "@tanstack/react-router";
 import { useStore, type DashboardBannerItem } from "@/lib/store";
+import { useActiveRolePermissions } from "@/lib/roles-permissions";
 import { motion, AnimatePresence } from "framer-motion";
 import {
   ChevronLeft,
@@ -16,6 +17,7 @@ import {
 
 export function DashboardHeroCarousel() {
   const { company } = useStore();
+  const { canViewOrg, canViewApprovalSettings, canViewShiftRoster, canViewPayroll } = useActiveRolePermissions();
   const [currentIndex, setCurrentIndex] = useState(0);
   const [isPaused, setIsPaused] = useState(false);
 
@@ -54,14 +56,16 @@ export function DashboardHeroCarousel() {
         id: "default-slide-3",
         imageUrl: "",
         title: "INTELLIGENT WORKFORCE OPERATIONS",
-        subtitle: "Streamlined Payroll, Realtime Shifts & Zero Compliance Gaps.",
+        subtitle: canViewPayroll
+          ? "Streamlined Payroll, Realtime Shifts & Zero Compliance Gaps."
+          : "Realtime Shifts, Smart Attendance & Zero Compliance Gaps.",
         tagline: "Engage | Enable | Excel | Together",
         ctaText: "View Shift Roster",
         ctaLink: "/admin/shift-roster",
         active: true,
       },
     ];
-  }, [bannerConfig]);
+  }, [bannerConfig, canViewPayroll]);
 
   // Auto-scroll loop
   useEffect(() => {
@@ -90,7 +94,14 @@ export function DashboardHeroCarousel() {
     setCurrentIndex((prev) => (prev + 1) % slides.length);
   };
 
-  const showActionButton = (bannerConfig?.showActionButton ?? true) && !currentSlide.hideActionButton;
+  const isCtaRouteAllowed =
+    (!currentSlide.ctaLink ||
+      currentSlide.ctaLink === "/admin/org" ? canViewOrg : true) &&
+    (currentSlide.ctaLink === "/admin/approval-settings" ? canViewApprovalSettings : true) &&
+    (currentSlide.ctaLink === "/admin/shift-roster" ? canViewShiftRoster : true);
+
+  const showActionButton =
+    (bannerConfig?.showActionButton ?? true) && !currentSlide.hideActionButton && isCtaRouteAllowed;
 
   return (
     <div

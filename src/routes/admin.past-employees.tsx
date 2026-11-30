@@ -1,6 +1,7 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useMemo, useState } from "react";
 import { useStore, type Employee } from "@/lib/store";
+import { useActiveRolePermissions } from "@/lib/roles-permissions";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -61,6 +62,7 @@ export const Route = createFileRoute("/admin/past-employees")({
 export function PastEmployeesPage() {
   const navigate = useNavigate();
   const { employees, company, updateEmployee, deleteEmployee } = useStore();
+  const { canViewEmployees } = useActiveRolePermissions();
 
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedStatus, setSelectedStatus] = useState<"all" | "freezed" | "suspended" | "relieved" | "terminated">("all");
@@ -223,15 +225,17 @@ export function PastEmployeesPage() {
         </div>
 
         <div className="flex items-center gap-2.5">
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => navigate({ to: "/admin/employees" })}
-            className="text-xs gap-1.5"
-          >
-            <Users className="h-3.5 w-3.5 text-primary" />
-            <span>Active Employees</span>
-          </Button>
+          {canViewEmployees && (
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => navigate({ to: "/admin/employees" })}
+              className="text-xs gap-1.5"
+            >
+              <Users className="h-3.5 w-3.5 text-primary" />
+              <span>Active Employees</span>
+            </Button>
+          )}
 
           <Button
             variant="outline"
