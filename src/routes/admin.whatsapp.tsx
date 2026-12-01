@@ -62,6 +62,19 @@ interface WhatsAppLog {
 
 const DEFAULT_TEMPLATES: WhatsAppTemplate[] = [
   {
+    template_id: "55",
+    name: "attendance_success",
+    title: "Attendance Marked Successfully",
+    category: "Utility",
+    language: "English (US)",
+    meta_status: "Approved",
+    body: "Dear {{1}}, Your attendance has been successfully recorded. Date: {{2}} Punch Time: {{3}} Status: {{4}} Thank you, HR Department",
+    params_json: "[\"Employee Name\",\"01 Dec 2026\",\"09:15 AM\",\"Check-In (Present)\"]",
+    params_count: 4,
+    sample_params: ["Employee Name", "01 Dec 2026", "09:15 AM", "Check-In (Present)"],
+    description: "Automatically notifies employees on WhatsApp whenever their attendance is registered in the database.",
+  },
+  {
     template_id: "45",
     name: "testing",
     title: "Testing Template",
