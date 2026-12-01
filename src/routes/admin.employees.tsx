@@ -89,30 +89,54 @@ export const EMERGENCY_RELATIONS = [
   "Other",
 ] as const;
 
-function computeCalculatedCtc(company: any, employeeForm: any, fixedSalaryValue: number): number {
-  if (!fixedSalaryValue || fixedSalaryValue <= 0) return 0;
-  try {
-    const dummyEmp: Employee = {
-      ...employeeForm,
-      fixedSalary: fixedSalaryValue,
-      basic: fixedSalaryValue,
-      salary: fixedSalaryValue,
-    };
-    const p = computePayroll({
-      company,
-      employee: dummyEmp,
-      daysWorked: company?.workingDaysPerMonth || 26,
-      otHours: 0,
-      incentive: 0,
-      shiftDays: 0,
-      loan: 0,
-      advance: 0,
-      bonus: 0,
-    });
-    return Math.round(p.monthlyCTC || fixedSalaryValue);
-  } catch (err) {
-    return fixedSalaryValue;
+function computeCalculatedCtcBreakdown(company: any, employeeForm: any, fixedSalaryValue: number): {
+  ctc: number;
+  baseSalary: number;
+  employerPf: number;
+  employerEsi: number;
+  pfOpted: boolean;
+  esiOpted: boolean;
+} {
+  const baseSalary = Math.round(Number(fixedSalaryValue) || 0);
+  const pfOpted = employeeForm?.pfEligible !== false;
+  const esiOpted = employeeForm?.esiEligible === true;
+
+  if (baseSalary <= 0) {
+    return { ctc: 0, baseSalary: 0, employerPf: 0, employerEsi: 0, pfOpted, esiOpted };
   }
+
+  if (!pfOpted && !esiOpted) {
+    return { ctc: baseSalary, baseSalary, employerPf: 0, employerEsi: 0, pfOpted, esiOpted };
+  }
+
+  let employerPf = 0;
+  if (pfOpted) {
+    const basicPct = company?.basicPct ?? (company?.daPct ? (company?.basicPct ?? 20) + company.daPct : 33.33);
+    const basicPlusDA = Math.round(baseSalary * (basicPct / 100));
+    const pfCeiling = company?.pfRules?.ceiling ?? 15000;
+    const pfBase = Math.min(basicPlusDA, pfCeiling);
+    const employerPfPct = company?.pfRules?.employerPct ?? company?.employerPfPct ?? 13;
+    employerPf = Math.round(pfBase * (employerPfPct / 100));
+  }
+
+  let employerEsi = 0;
+  if (esiOpted) {
+    const employerEsiPct = company?.esiRules?.employerPct ?? company?.employerEsiPct ?? 3.25;
+    employerEsi = Math.round(baseSalary * (employerEsiPct / 100));
+  }
+
+  return {
+    ctc: Math.round(baseSalary + employerPf + employerEsi),
+    baseSalary,
+    employerPf,
+    employerEsi,
+    pfOpted,
+    esiOpted,
+  };
+}
+
+function computeCalculatedCtc(company: any, employeeForm: any, fixedSalaryValue: number): number {
+  return computeCalculatedCtcBreakdown(company, employeeForm, fixedSalaryValue).ctc;
 }
 
 const empty: Omit<Employee, "id"> = {
@@ -126,7 +150,7 @@ const empty: Omit<Employee, "id"> = {
   doj: new Date().toISOString().slice(0, 10),
   basic: 25000,
   fixedSalary: 25000,
-  ctc: 27800,
+  ctc: undefined,
   insuranceForNonEsi: true,
   pfEligible: true,
   esiEligible: false,
@@ -932,7 +956,7 @@ function EmployeesPage() {
                       </div>
                     </td>
                     {canViewPayroll && <td className="p-3 text-right whitespace-nowrap font-mono">{inr(e.basic)}</td>}
-                    {canViewPayroll && <td className="p-3 text-right text-primary font-medium whitespace-nowrap font-mono">{inr(p.monthlyCTC)}</td>}
+                    {canViewPayroll && <td className="p-3 text-right text-primary font-medium whitespace-nowrap font-mono">{inr(computeCalculatedCtc(company, e, e.fixedSalary ?? e.basic ?? e.salary ?? 0))}</td>}
                     <td className="p-3 text-right pr-4 whitespace-nowrap">
                       <div className="flex items-center justify-end gap-1.5">
                         {(e.status === "notice_period" || e.status === "notice") && (
@@ -1605,7 +1629,14 @@ function RegistrationWizard({ onDone, draftId }: { onDone: () => void; draftId?:
   // autosave re-renders the parent and the wizard flickers/appears to reload.
   const [initialDraft] = useState(() => (draftId ? useStore.getState().registrationDrafts.find((d) => d.id === draftId) : undefined));
   const [step, setStep] = useState(initialDraft?.currentStep ?? 0);
-  const [form, setForm] = useState<Omit<Employee, "id">>({ ...empty, ...(initialDraft?.data ?? {}) } as Omit<Employee, "id">);
+  const [form, setForm] = useState<Omit<Employee, "id">>(() => {
+    const merged = { ...empty, ...(initialDraft?.data ?? {}) } as Omit<Employee, "id">;
+    const baseSalary = merged.fixedSalary ?? merged.basic ?? merged.salary ?? 0;
+    return {
+      ...merged,
+      ctc: computeCalculatedCtc(company, merged, baseSalary),
+    };
+  });
   const draftIdRef = useRef<string>(initialDraft?.id ?? crypto.randomUUID());
   const [savedAt, setSavedAt] = useState<string | null>(initialDraft?.updatedAt ?? null);
   const [pincodeLoading, setPincodeLoading] = useState(false);
@@ -2514,135 +2545,100 @@ function RegistrationWizard({ onDone, draftId }: { onDone: () => void; draftId?:
 
 
 
-              {current?.key === "employment" && (
+              {current?.key === "employment" && (() => {
+                const ctcInfo = computeCalculatedCtcBreakdown(company, form, form.fixedSalary ?? form.basic ?? 0);
+                const displayedCtc = form.ctc ?? ctcInfo.ctc;
+                return (
                 <div className="space-y-4">
                   <StepHead
                     icon={Briefcase}
                     title={canViewPayroll ? "Employment, Fixed Salary & Compliance" : "Employment & Work Assignment"}
                     subtitle={
                       canViewPayroll
-                        ? "Fixed salary, statutory deductions, eligibility dates, and role assignment."
+                        ? "Role assignment, statutory deductions, eligibility settings, and salary compensation."
                         : "Department, designation, eligibility dates, and shift assignment."
                     }
                   />
-                  <div className="grid grid-cols-2 gap-4">
-                    <DepartmentSelect
-                      label="Department *"
-                      value={form.department}
-                      onChange={(v) => setForm({ ...form, department: v })}
-                      triggerClassName="h-9"
-                    />
-                    <DesignationSelect
-                      label="Designation *"
-                      value={form.designation}
-                      onChange={(v) => setForm({ ...form, designation: v })}
-                      triggerClassName="h-9"
-                    />
-                    <EmploymentTypeSelect
-                      label="Employment Type"
-                      value={form.employmentType || "Regular"}
-                      onChange={(v) => setForm({ ...form, employmentType: v })}
-                      triggerClassName="h-9"
-                    />
-                    <Field label="Date of Joining *" type="date" value={form.doj} onChange={(v) => setForm({ ...form, doj: v })} />
-                    {canViewPayroll && (
-                      <>
-                        <Field
-                          label="Fixed Salary (Monthly ₹) *"
-                          type="number"
-                          value={String(form.fixedSalary ?? form.basic ?? 0)}
-                          onChange={(v) => {
-                            const salaryVal = +v || 0;
-                            const ctcVal = computeCalculatedCtc(company, form, salaryVal);
-                            setForm({ ...form, fixedSalary: salaryVal, basic: salaryVal, salary: salaryVal, ctc: ctcVal });
-                          }}
-                        />
+
+                  {/* Work Assignment & Role */}
+                  <div className="rounded-2xl border border-border bg-card p-4 space-y-4">
+                    <div className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">Work Assignment &amp; Role</div>
+                    <div className="grid grid-cols-2 gap-4">
+                      <DepartmentSelect
+                        label="Department *"
+                        value={form.department}
+                        onChange={(v) => setForm({ ...form, department: v })}
+                        triggerClassName="h-9"
+                      />
+                      <DesignationSelect
+                        label="Designation *"
+                        value={form.designation}
+                        onChange={(v) => setForm({ ...form, designation: v })}
+                        triggerClassName="h-9"
+                      />
+                      <EmploymentTypeSelect
+                        label="Employment Type"
+                        value={form.employmentType || "Regular"}
+                        onChange={(v) => setForm({ ...form, employmentType: v })}
+                        triggerClassName="h-9"
+                      />
+                      <Field label="Date of Joining *" type="date" value={form.doj} onChange={(v) => setForm({ ...form, doj: v })} />
+                      {canViewRoles && (
                         <div>
-                          <div className="flex items-center justify-between">
-                            <Label className="text-xs font-semibold text-primary">CTC (Monthly ₹) *</Label>
-                            {(form.ctc || computeCalculatedCtc(company, form, form.fixedSalary ?? form.basic ?? 0)) > 0 && (
-                              <span className="text-[10px] text-muted-foreground font-mono">
-                                ₹{((form.ctc || computeCalculatedCtc(company, form, form.fixedSalary ?? form.basic ?? 0)) * 12).toLocaleString("en-IN")}/yr
-                              </span>
-                            )}
-                          </div>
-                          <Input
-                            type="number"
-                            className="font-bold text-xs h-9 mt-1 font-mono"
-                            value={String(form.ctc ?? computeCalculatedCtc(company, form, form.fixedSalary ?? form.basic ?? 0))}
-                            onChange={(e) => setForm({ ...form, ctc: +e.target.value || 0 })}
-                          />
+                          <Label>Assigned Role</Label>
+                          <Select
+                            value={form.roleId || "__none"}
+                            onValueChange={(v) => {
+                              const selected = (roles || []).find((r: PredefinedRole) => r.id === v);
+                              setForm({
+                                ...form,
+                                roleId: v === "__none" ? undefined : v,
+                                roleName: selected ? selected.name : undefined,
+                              });
+                            }}
+                          >
+                            <SelectTrigger><SelectValue placeholder="Select Predefined Role" /></SelectTrigger>
+                            <SelectContent>
+                              <SelectItem value="__none">— Standard / Default —</SelectItem>
+                              {(roles || []).map((r: PredefinedRole) => (
+                                <SelectItem key={r.id} value={r.id}>
+                                  {r.name} {r.isSystemDefault ? "(Default)" : "(Custom)"}
+                                </SelectItem>
+                              ))}
+                            </SelectContent>
+                          </Select>
                         </div>
-                        <Field
-                          label="PF Number"
-                          value={form.pfNumber || ""}
-                          onChange={(v) => setForm({ ...form, pfNumber: v })}
-                        />
-                        <Field
-                          label="UAN Number"
-                          value={form.uan || ""}
-                          onChange={(v) => setForm({ ...form, uan: v.replace(/\D/g, "").slice(0, 12) })}
-                          error={duplicatesResult.byField.uan?.message}
-                        />
-                        <Field label="Bank Account" value={form.bankAcc || ""} onChange={(v) => setForm({ ...form, bankAcc: v })} />
-                        <Field label="IFSC" value={form.bankIfsc || ""} onChange={(v) => setForm({ ...form, bankIfsc: v.toUpperCase() })} />
-                      </>
-                    )}
-                    {canViewRoles && (
+                      )}
                       <div>
-                        <Label>Assigned Role</Label>
-                        <Select
-                          value={form.roleId || "__none"}
-                          onValueChange={(v) => {
-                            const selected = (roles || []).find((r: PredefinedRole) => r.id === v);
-                            setForm({
-                              ...form,
-                              roleId: v === "__none" ? undefined : v,
-                              roleName: selected ? selected.name : undefined,
-                            });
-                          }}
-                        >
-                          <SelectTrigger><SelectValue placeholder="Select Predefined Role" /></SelectTrigger>
+                        <Label>Shift</Label>
+                        <Select value={form.shiftId} onValueChange={(v) => setForm({ ...form, shiftId: v })}>
+                          <SelectTrigger><SelectValue /></SelectTrigger>
                           <SelectContent>
-                            <SelectItem value="__none">— Standard / Default —</SelectItem>
-                            {(roles || []).map((r: PredefinedRole) => (
-                              <SelectItem key={r.id} value={r.id}>
-                                {r.name} {r.isSystemDefault ? "(Default)" : "(Custom)"}
-                              </SelectItem>
+                            {company.shifts.map((s) => (
+                              <SelectItem key={s.id} value={s.id}>{s.name} ({s.start}–{s.end})</SelectItem>
                             ))}
                           </SelectContent>
                         </Select>
                       </div>
-                    )}
-                    <div>
-                      <Label>Shift</Label>
-                      <Select value={form.shiftId} onValueChange={(v) => setForm({ ...form, shiftId: v })}>
-                        <SelectTrigger><SelectValue /></SelectTrigger>
-                        <SelectContent>
-                          {company.shifts.map((s) => (
-                            <SelectItem key={s.id} value={s.id}>{s.name} ({s.start}–{s.end})</SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
+                      <Field
+                        label="Benefits Eligible Date"
+                        type="date"
+                        value={form.eligibleDate || form.doj}
+                        onChange={(v) => setForm({ ...form, eligibleDate: v })}
+                      />
+                      <Field
+                        label="Probation End Date"
+                        type="date"
+                        value={form.probationDate || ""}
+                        onChange={(v) => setForm({ ...form, probationDate: v })}
+                      />
                     </div>
-                    <Field
-                      label="Benefits Eligible Date"
-                      type="date"
-                      value={form.eligibleDate || form.doj}
-                      onChange={(v) => setForm({ ...form, eligibleDate: v })}
-                    />
-                    <Field
-                      label="Probation End Date"
-                      type="date"
-                      value={form.probationDate || ""}
-                      onChange={(v) => setForm({ ...form, probationDate: v })}
-                    />
                   </div>
 
-                  {/* Statutory & Tax Deduction Checkboxes */}
-                  <div className="rounded-xl border border-border bg-card p-4 space-y-3">
+                  {/* Statutory Deductions & Employee App Eligibility (Placed before Salary & Compensation) */}
+                  <div className="rounded-2xl border border-border bg-card p-4 space-y-3">
                     <div className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">
-                      Statutory Deductions & Tax Eligibility
+                      Statutory Deductions &amp; Employee App Eligibility
                     </div>
                     <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                       <label className="flex items-center gap-2.5 text-xs font-medium cursor-pointer p-2.5 rounded-lg bg-muted/40 hover:bg-muted border border-border">
@@ -2693,7 +2689,7 @@ function RegistrationWizard({ onDone, draftId }: { onDone: () => void; draftId?:
                     </div>
 
                     {/* Insurance for Non-ESI Toggle */}
-                    <div className="flex items-center justify-between p-3 rounded-xl border border-border bg-muted/30 mt-3">
+                    <div className="flex items-center justify-between p-3 rounded-xl border border-border bg-muted/30 mt-2">
                       <div className="space-y-0.5">
                         <div className="text-xs font-semibold flex items-center gap-2">
                           <ShieldCheck className="h-4 w-4 text-primary" />
@@ -2705,7 +2701,7 @@ function RegistrationWizard({ onDone, draftId }: { onDone: () => void; draftId?:
                           )}
                         </div>
                         <p className="text-[11px] text-muted-foreground">
-                          Commercial medical & accident insurance coverage for employees not covered under statutory ESI scheme.
+                          Commercial medical &amp; accident insurance coverage for employees not covered under statutory ESI scheme.
                         </p>
                       </div>
                       <Switch
@@ -2714,49 +2710,106 @@ function RegistrationWizard({ onDone, draftId }: { onDone: () => void; draftId?:
                         onCheckedChange={(c) => setForm({ ...form, insuranceForNonEsi: c })}
                       />
                     </div>
+
+                    {/* Leave Apply Eligibility Checkbox */}
+                    <div className="rounded-xl border border-border bg-card p-3 flex items-center justify-between gap-4">
+                      <div>
+                        <div className="text-xs font-semibold flex items-center gap-2">
+                          <span>Leave Apply Eligibility in Mobile App</span>
+                          <Badge variant="outline" className="text-[9px] bg-primary/10 text-primary">
+                            Mobile App Control
+                          </Badge>
+                        </div>
+                        <p className="text-[11px] text-muted-foreground mt-0.5">
+                          When disabled, the Leave &amp; Permission application action will be locked in the employee mobile app.
+                        </p>
+                      </div>
+                      <Checkbox
+                        checked={form.leaveApplyEligible ?? true}
+                        onCheckedChange={(c) => setForm({ ...form, leaveApplyEligible: !!c })}
+                        className="h-5 w-5"
+                      />
+                    </div>
+
+                    {/* Overtime (OT) Calculation Option */}
+                    <div className="rounded-xl border border-border bg-card p-3 flex items-center justify-between gap-4">
+                      <div>
+                        <div className="text-xs font-semibold flex items-center gap-2">
+                          <Clock className="h-4 w-4 text-primary" />
+                          <span>Overtime (OT) Eligible</span>
+                          <Badge variant="outline" className="text-[9px] bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/20">
+                            Payroll &amp; Attendance
+                          </Badge>
+                        </div>
+                        <p className="text-[11px] text-muted-foreground mt-0.5">
+                          Enable or disable overtime calculation for this employee. When disabled, overtime hours and OT salary/bonus will not be calculated.
+                        </p>
+                      </div>
+                      <Switch
+                        checked={form.otEnabled ?? true}
+                        onCheckedChange={(c) => setForm({ ...form, otEnabled: c })}
+                      />
+                    </div>
                   </div>
 
-                  {/* Leave Apply Eligibility Checkbox */}
-                  <div className="rounded-xl border border-border bg-card p-4 flex items-center justify-between gap-4">
-                    <div>
-                      <div className="text-sm font-semibold flex items-center gap-2">
-                        <span>Leave Apply Eligible</span>
-                        <Badge variant="outline" className="text-[10px] bg-primary/10 text-primary">
-                          Employee App Feature Gate
-                        </Badge>
+                  {/* Salary & Compensation */}
+                  {canViewPayroll && (
+                    <div className="rounded-2xl border border-border bg-card p-4 space-y-4">
+                      <div className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">Salary &amp; Compensation</div>
+                      <div className="grid grid-cols-2 gap-4">
+                        <Field
+                          label="Fixed Salary (Monthly ₹) *"
+                          type="number"
+                          value={String(form.fixedSalary ?? form.basic ?? 0)}
+                          onChange={(v) => {
+                            const salaryVal = +v || 0;
+                            const ctcVal = computeCalculatedCtc(company, form, salaryVal);
+                            setForm({ ...form, fixedSalary: salaryVal, basic: salaryVal, salary: salaryVal, ctc: ctcVal });
+                          }}
+                        />
+                        <div>
+                          <div className="flex items-center justify-between">
+                            <Label className="text-xs font-semibold text-primary">CTC (Monthly ₹) *</Label>
+                            {displayedCtc > 0 && (
+                              <span className="text-[10px] text-muted-foreground font-mono">
+                                ₹{(displayedCtc * 12).toLocaleString("en-IN")}/yr
+                              </span>
+                            )}
+                          </div>
+                          <Input
+                            type="number"
+                            className="font-bold text-xs h-9 mt-1 font-mono"
+                            value={String(displayedCtc)}
+                            onChange={(e) => setForm({ ...form, ctc: +e.target.value || 0 })}
+                          />
+                          <p className="text-[10px] text-muted-foreground mt-1">
+                            {ctcInfo.pfOpted || ctcInfo.esiOpted
+                              ? `Includes ${[
+                                  ctcInfo.pfOpted ? `Employer PF (+₹${ctcInfo.employerPf.toLocaleString("en-IN")})` : null,
+                                  ctcInfo.esiOpted ? `Employer ESI (+₹${ctcInfo.employerEsi.toLocaleString("en-IN")})` : null,
+                                ].filter(Boolean).join(" & ")}`
+                              : "Fixed Salary only (PF & ESI disabled)"}
+                          </p>
+                        </div>
+                        <Field
+                          label="PF Number"
+                          value={form.pfNumber || ""}
+                          onChange={(v) => setForm({ ...form, pfNumber: v })}
+                        />
+                        <Field
+                          label="UAN Number"
+                          value={form.uan || ""}
+                          onChange={(v) => setForm({ ...form, uan: v.replace(/\D/g, "").slice(0, 12) })}
+                          error={duplicatesResult.byField.uan?.message}
+                        />
+                        <Field label="Bank Account" value={form.bankAcc || ""} onChange={(v) => setForm({ ...form, bankAcc: v })} />
+                        <Field label="IFSC" value={form.bankIfsc || ""} onChange={(v) => setForm({ ...form, bankIfsc: v.toUpperCase() })} />
                       </div>
-                      <p className="text-xs text-muted-foreground mt-0.5">
-                        When disabled, the Leave & Permission application action will be locked in the employee mobile app.
-                      </p>
                     </div>
-                    <Checkbox
-                      checked={form.leaveApplyEligible ?? true}
-                      onCheckedChange={(c) => setForm({ ...form, leaveApplyEligible: !!c })}
-                      className="h-5 w-5"
-                    />
-                  </div>
-
-                  {/* Overtime (OT) Calculation Option */}
-                  <div className="rounded-xl border border-border bg-card p-4 flex items-center justify-between gap-4">
-                    <div>
-                      <div className="text-sm font-semibold flex items-center gap-2">
-                        <Clock className="h-4 w-4 text-primary" />
-                        <span>Overtime (OT) Eligible</span>
-                        <Badge variant="outline" className="text-[10px] bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/20">
-                          Payroll & Attendance
-                        </Badge>
-                      </div>
-                      <p className="text-xs text-muted-foreground mt-0.5">
-                        Enable or disable overtime calculation for this employee. When disabled, overtime hours and OT salary/bonus will not be calculated.
-                      </p>
-                    </div>
-                    <Switch
-                      checked={form.otEnabled ?? true}
-                      onCheckedChange={(c) => setForm({ ...form, otEnabled: c })}
-                    />
-                  </div>
+                  )}
                 </div>
-              )}
+                );
+              })()}
 
               {current?.key === "branch" && (
                 <div className="space-y-4">
@@ -5729,9 +5782,13 @@ function EditEmployeeDialog({ employee, open, onClose }: { employee: Employee | 
 
   useEffect(() => {
     if (employee) {
-      setForm({ ...employee });
+      const baseSalary = employee.fixedSalary ?? employee.basic ?? employee.salary ?? 0;
+      setForm({
+        ...employee,
+        ctc: computeCalculatedCtc(company, employee, baseSalary),
+      });
     }
-  }, [employee]);
+  }, [employee, company]);
 
   const editDupCheck = useMemo(() => {
     if (!employee) return { hasDuplicate: false, conflicts: [], byField: {} };
@@ -6284,9 +6341,118 @@ function EditEmployeeDialog({ employee, open, onClose }: { employee: Employee | 
                 </div>
               </div>
 
-              {canViewPayroll && (
+              {/* Statutory Deductions & Employee App Eligibility (Moved before Salary & Compensation) */}
+              <div className="rounded-2xl border border-border bg-card p-4 space-y-3">
+                <div className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">Statutory Deductions &amp; Employee App Eligibility</div>
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                  <label className="flex items-center gap-2 text-xs font-medium cursor-pointer p-2 rounded-lg bg-muted/40 hover:bg-muted border border-border">
+                    <Checkbox
+                      checked={form.pfEligible ?? true}
+                      onCheckedChange={(c) => {
+                        const pfEligible = !!c;
+                        const nextForm = { ...form, pfEligible };
+                        const ctcVal = computeCalculatedCtc(company, nextForm, form.fixedSalary ?? form.basic ?? 0);
+                        setForm({ ...nextForm, ctc: ctcVal });
+                      }}
+                    />
+                    <span>PF (Provident Fund)</span>
+                  </label>
+                  <label className="flex items-center gap-2 text-xs font-medium cursor-pointer p-2 rounded-lg bg-muted/40 hover:bg-muted border border-border">
+                    <Checkbox
+                      checked={form.esiEligible ?? false}
+                      onCheckedChange={(c) => {
+                        const esiEligible = !!c;
+                        const nextForm = {
+                          ...form,
+                          esiEligible,
+                          insuranceForNonEsi: !esiEligible ? form.insuranceForNonEsi : false,
+                        };
+                        const ctcVal = computeCalculatedCtc(company, nextForm, form.fixedSalary ?? form.basic ?? 0);
+                        setForm({ ...nextForm, ctc: ctcVal });
+                      }}
+                    />
+                    <span>ESI (Medical)</span>
+                  </label>
+                  <label className="flex items-center gap-2 text-xs font-medium cursor-pointer p-2 rounded-lg bg-muted/40 hover:bg-muted border border-border">
+                    <Checkbox
+                      checked={form.ptEligible ?? true}
+                      onCheckedChange={(c) => setForm({ ...form, ptEligible: !!c })}
+                    />
+                    <span>Prof. Tax (PT)</span>
+                  </label>
+                  <label className="flex items-center gap-2 text-xs font-medium cursor-pointer p-2 rounded-lg bg-muted/40 hover:bg-muted border border-border">
+                    <Checkbox
+                      checked={form.tdsEligible ?? false}
+                      onCheckedChange={(c) => setForm({ ...form, tdsEligible: !!c })}
+                    />
+                    <span>TDS (Tax)</span>
+                  </label>
+                </div>
+
+                {/* Insurance for Non-ESI Toggle */}
+                <div className="flex items-center justify-between p-3 rounded-lg border border-border bg-muted/30 mt-2">
+                  <div className="space-y-0.5">
+                    <div className="text-xs font-semibold flex items-center gap-2">
+                      <ShieldCheck className="h-4 w-4 text-primary" />
+                      <span>Insurance for Non-ESI</span>
+                      {form.esiEligible && (
+                        <Badge variant="outline" className="text-[9px] text-muted-foreground">
+                          Covered under ESI
+                        </Badge>
+                      )}
+                    </div>
+                    <p className="text-[11px] text-muted-foreground">
+                      Commercial medical &amp; accident insurance coverage for employees exempt from statutory ESI scheme.
+                    </p>
+                  </div>
+                  <Switch
+                    checked={Boolean(form.insuranceForNonEsi ?? (!form.esiEligible && (form.fixedSalary ?? 0) > 21000))}
+                    disabled={form.esiEligible}
+                    onCheckedChange={(c) => setForm({ ...form, insuranceForNonEsi: c })}
+                  />
+                </div>
+
+                <div className="rounded-xl border border-border bg-card p-3 flex items-center justify-between gap-4 mt-2">
+                  <div>
+                    <div className="text-xs font-semibold flex items-center gap-2">
+                      <span>Leave Apply Eligibility in Mobile App</span>
+                      <Badge variant="outline" className="text-[9px] bg-primary/10 text-primary">Mobile App Control</Badge>
+                    </div>
+                    <p className="text-[11px] text-muted-foreground mt-0.5">
+                      When unchecked, leave application submission is disabled on the employee's mobile device.
+                    </p>
+                  </div>
+                  <Checkbox
+                    checked={form.leaveApplyEligible ?? true}
+                    onCheckedChange={(c) => setForm({ ...form, leaveApplyEligible: !!c })}
+                    className="h-5 w-5"
+                  />
+                </div>
+
+                <div className="rounded-xl border border-border bg-card p-3 flex items-center justify-between gap-4 mt-2">
+                  <div>
+                    <div className="text-xs font-semibold flex items-center gap-2">
+                      <Clock className="h-4 w-4 text-primary" />
+                      <span>Overtime (OT) Eligible</span>
+                      <Badge variant="outline" className="text-[9px] bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/20">Payroll &amp; Attendance</Badge>
+                    </div>
+                    <p className="text-[11px] text-muted-foreground mt-0.5">
+                      Enable or disable overtime calculation. When disabled, overtime hours and OT salary/bonus will not be calculated.
+                    </p>
+                  </div>
+                  <Switch
+                    checked={form.otEnabled ?? true}
+                    onCheckedChange={(c) => setForm({ ...form, otEnabled: c })}
+                  />
+                </div>
+              </div>
+
+              {canViewPayroll && (() => {
+                const editCtcInfo = computeCalculatedCtcBreakdown(company, form, form.fixedSalary ?? form.basic ?? 0);
+                const displayedEditCtc = form.ctc ?? editCtcInfo.ctc;
+                return (
                 <div className="rounded-2xl border border-border bg-card p-4 space-y-4">
-                  <div className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">Salary & Compensation</div>
+                  <div className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">Salary &amp; Compensation</div>
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                     <div>
                       <Label className="text-xs font-semibold text-primary">Fixed Salary (Monthly ₹) *</Label>
@@ -6310,18 +6476,26 @@ function EditEmployeeDialog({ employee, open, onClose }: { employee: Employee | 
                     <div>
                       <div className="flex items-center justify-between">
                         <Label className="text-xs font-semibold text-primary">CTC (Monthly ₹) *</Label>
-                        {((form.ctc || computeCalculatedCtc(company, form, form.fixedSalary ?? form.basic ?? 0)) > 0) && (
+                        {displayedEditCtc > 0 && (
                           <span className="text-[10px] text-muted-foreground font-mono">
-                            ₹{(((form.ctc || computeCalculatedCtc(company, form, form.fixedSalary ?? form.basic ?? 0))) * 12).toLocaleString("en-IN")}/yr
+                            ₹{(displayedEditCtc * 12).toLocaleString("en-IN")}/yr
                           </span>
                         )}
                       </div>
                       <Input
                         type="number"
-                        value={form.ctc ?? computeCalculatedCtc(company, form, form.fixedSalary ?? form.basic ?? 0)}
+                        value={displayedEditCtc}
                         onChange={(e) => setForm({ ...form, ctc: +e.target.value || 0 })}
                         className="font-bold text-xs h-9 mt-1 font-mono"
                       />
+                      <p className="text-[10px] text-muted-foreground mt-1">
+                        {editCtcInfo.pfOpted || editCtcInfo.esiOpted
+                          ? `Includes ${[
+                              editCtcInfo.pfOpted ? `Employer PF (+₹${editCtcInfo.employerPf.toLocaleString("en-IN")})` : null,
+                              editCtcInfo.esiOpted ? `Employer ESI (+₹${editCtcInfo.employerEsi.toLocaleString("en-IN")})` : null,
+                            ].filter(Boolean).join(" & ")}`
+                          : "Fixed Salary only (PF & ESI disabled)"}
+                      </p>
                     </div>
                     <div>
                       <Label className="text-xs">PF Number</Label>
@@ -6354,31 +6528,9 @@ function EditEmployeeDialog({ employee, open, onClose }: { employee: Employee | 
                       <Input value={form.ptNumber || ""} onChange={(e) => setForm({ ...form, ptNumber: e.target.value })} className="text-xs h-9 mt-1" />
                     </div>
                   </div>
-
-                  {/* Insurance for Non-ESI Toggle */}
-                  <div className="flex items-center justify-between p-3 rounded-xl border border-border bg-muted/30">
-                    <div className="space-y-0.5">
-                      <div className="text-xs font-semibold flex items-center gap-2">
-                        <ShieldCheck className="h-4 w-4 text-primary" />
-                        <span>Insurance for Non-ESI</span>
-                        {form.esiEligible && (
-                          <Badge variant="outline" className="text-[9px] text-muted-foreground">
-                            Covered under ESI
-                          </Badge>
-                        )}
-                      </div>
-                      <p className="text-[11px] text-muted-foreground">
-                        Commercial medical & accident insurance coverage for employees exempt from statutory ESI scheme.
-                      </p>
-                    </div>
-                    <Switch
-                      checked={Boolean(form.insuranceForNonEsi ?? (!form.esiEligible && (form.fixedSalary ?? 0) > 21000))}
-                      disabled={form.esiEligible}
-                      onCheckedChange={(c) => setForm({ ...form, insuranceForNonEsi: c })}
-                    />
-                  </div>
                 </div>
-              )}
+                );
+              })()}
             </div>
           )}
 
@@ -6948,106 +7100,6 @@ function EditEmployeeDialog({ employee, open, onClose }: { employee: Employee | 
                     )}
                   </div>
                 )}
-              </div>
-
-              <div className="rounded-2xl border border-border bg-card p-4 space-y-3">
-                <div className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">Statutory Deductions & Employee App Eligibility</div>
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-                  <label className="flex items-center gap-2 text-xs font-medium cursor-pointer p-2 rounded-lg bg-muted/40 hover:bg-muted border border-border">
-                    <Checkbox
-                      checked={form.pfEligible ?? true}
-                      onCheckedChange={(c) => setForm({ ...form, pfEligible: !!c })}
-                    />
-                    <span>PF (Provident Fund)</span>
-                  </label>
-                  <label className="flex items-center gap-2 text-xs font-medium cursor-pointer p-2 rounded-lg bg-muted/40 hover:bg-muted border border-border">
-                    <Checkbox
-                      checked={form.esiEligible ?? false}
-                      onCheckedChange={(c) => {
-                        const esiEligible = !!c;
-                        const nextForm = {
-                          ...form,
-                          esiEligible,
-                          insuranceForNonEsi: !esiEligible ? form.insuranceForNonEsi : false,
-                        };
-                        const ctcVal = computeCalculatedCtc(company, nextForm, form.fixedSalary ?? form.basic ?? 0);
-                        setForm({ ...nextForm, ctc: ctcVal });
-                      }}
-                    />
-                    <span>ESI (Medical)</span>
-                  </label>
-                  <label className="flex items-center gap-2 text-xs font-medium cursor-pointer p-2 rounded-lg bg-muted/40 hover:bg-muted border border-border">
-                    <Checkbox
-                      checked={form.ptEligible ?? true}
-                      onCheckedChange={(c) => setForm({ ...form, ptEligible: !!c })}
-                    />
-                    <span>Prof. Tax (PT)</span>
-                  </label>
-                  <label className="flex items-center gap-2 text-xs font-medium cursor-pointer p-2 rounded-lg bg-muted/40 hover:bg-muted border border-border">
-                    <Checkbox
-                      checked={form.tdsEligible ?? false}
-                      onCheckedChange={(c) => setForm({ ...form, tdsEligible: !!c })}
-                    />
-                    <span>TDS (Tax)</span>
-                  </label>
-                </div>
-
-                {/* Insurance for Non-ESI Toggle */}
-                <div className="flex items-center justify-between p-3 rounded-lg border border-border bg-muted/30 mt-2">
-                  <div className="space-y-0.5">
-                    <div className="text-xs font-semibold flex items-center gap-2">
-                      <ShieldCheck className="h-4 w-4 text-primary" />
-                      <span>Insurance for Non-ESI</span>
-                      {form.esiEligible && (
-                        <Badge variant="outline" className="text-[9px] text-muted-foreground">
-                          Covered under ESI
-                        </Badge>
-                      )}
-                    </div>
-                    <p className="text-[11px] text-muted-foreground">
-                      Commercial medical & accident insurance coverage for employees exempt from statutory ESI scheme.
-                    </p>
-                  </div>
-                  <Switch
-                    checked={Boolean(form.insuranceForNonEsi ?? (!form.esiEligible && (form.fixedSalary ?? 0) > 21000))}
-                    disabled={form.esiEligible}
-                    onCheckedChange={(c) => setForm({ ...form, insuranceForNonEsi: c })}
-                  />
-                </div>
-
-                <div className="rounded-xl border border-border bg-card p-3 flex items-center justify-between gap-4 mt-2">
-                  <div>
-                    <div className="text-xs font-semibold flex items-center gap-2">
-                      <span>Leave Apply Eligibility in Mobile App</span>
-                      <Badge variant="outline" className="text-[9px] bg-primary/10 text-primary">Mobile App Control</Badge>
-                    </div>
-                    <p className="text-[11px] text-muted-foreground mt-0.5">
-                      When unchecked, leave application submission is disabled on the employee's mobile device.
-                    </p>
-                  </div>
-                  <Checkbox
-                    checked={form.leaveApplyEligible ?? true}
-                    onCheckedChange={(c) => setForm({ ...form, leaveApplyEligible: !!c })}
-                    className="h-5 w-5"
-                  />
-                </div>
-
-                <div className="rounded-xl border border-border bg-card p-3 flex items-center justify-between gap-4 mt-2">
-                  <div>
-                    <div className="text-xs font-semibold flex items-center gap-2">
-                      <Clock className="h-4 w-4 text-primary" />
-                      <span>Overtime (OT) Eligible</span>
-                      <Badge variant="outline" className="text-[9px] bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/20">Payroll & Attendance</Badge>
-                    </div>
-                    <p className="text-[11px] text-muted-foreground mt-0.5">
-                      Enable or disable overtime calculation. When disabled, overtime hours and OT salary/bonus will not be calculated.
-                    </p>
-                  </div>
-                  <Switch
-                    checked={form.otEnabled ?? true}
-                    onCheckedChange={(c) => setForm({ ...form, otEnabled: c })}
-                  />
-                </div>
               </div>
             </div>
           )}
