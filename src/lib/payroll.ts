@@ -458,7 +458,13 @@ export function computePayroll(opts: {
 
   if (esiEnabled && gross > 0) {
     const esiThreshold = esiRules?.threshold ?? c.esiThreshold ?? 21000;
-    esiEligible = fixedGross <= esiThreshold || (esiRules as any)?.applyToAll;
+    if (e.esiEligible === false) {
+      esiEligible = false;
+    } else if (e.esiEligible === true) {
+      esiEligible = true;
+    } else {
+      esiEligible = fixedGross <= esiThreshold || Boolean((esiRules as any)?.applyToAll);
+    }
 
 
     if (esiEligible) {
@@ -476,7 +482,7 @@ export function computePayroll(opts: {
 
   // 3. Professional Tax (PT)
   let professionalTax = 0;
-  if (c.ptEnabled !== false && gross > 0) {
+  if (c.ptEnabled !== false && e.ptEligible !== false && gross > 0) {
     if (typeof c.ptAmount === "number" && !isNaN(c.ptAmount)) {
       professionalTax = c.ptAmount;
     } else if (c.ptSlabs && c.ptSlabs.length > 0) {
