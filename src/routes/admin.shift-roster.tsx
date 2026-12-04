@@ -2,7 +2,19 @@ import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useState, useMemo, useRef, useEffect } from "react";
 import { motion } from "framer-motion";
 import { cn } from "@/lib/utils";
-import { useStore, ShiftType, ShiftAssignment, Employee, isMockEmployee, isFrozenEmployee, isActiveEmployee } from "@/lib/store";
+import {
+  useStore,
+  ShiftType,
+  ShiftAssignment,
+  Employee,
+  isMockEmployee,
+  isFrozenEmployee,
+  isActiveEmployee,
+  SHIFT_WEEKDAYS,
+  getShiftWorkingDays,
+  isShiftWorkingDay,
+  estimateMonthlyWorkingDays,
+} from "@/lib/store";
 import {
   Clock, Calendar as CalendarIcon, ChevronLeft, ChevronRight, Plus,
   Search, Building2, CheckCircle2, Users, CalendarDays,
@@ -343,6 +355,7 @@ export function ShiftRosterPage({ isEmbedded = false }: { isEmbedded?: boolean }
     const defaultStart = "09:00 AM";
     const defaultEnd = "06:00 PM";
     const span = getClockSpanHours(defaultStart, defaultEnd);
+    const defaultWorkingDays = [1, 2, 3, 4, 5, 6];
     setEditingShiftId(null);
     setShiftForm({
       name: "",
@@ -350,7 +363,8 @@ export function ShiftRosterPage({ isEmbedded = false }: { isEmbedded?: boolean }
       start: defaultStart,
       end: defaultEnd,
       workingHours: Math.min(company.workingHoursPerDay ?? 8, span),
-      workingDaysPerMonth: company.workingDaysPerMonth ?? 26,
+      workingDaysPerMonth: company.workingDaysPerMonth ?? estimateMonthlyWorkingDays(defaultWorkingDays),
+      workingDays: defaultWorkingDays,
       isSaturdayWorking: true,
       isSundayWorking: false,
       allowancePerDay: 0,
@@ -368,6 +382,7 @@ export function ShiftRosterPage({ isEmbedded = false }: { isEmbedded?: boolean }
     const formattedStart = formatTo12Hour(s.start);
     const formattedEnd = formatTo12Hour(s.end);
     const span = getClockSpanHours(formattedStart, formattedEnd);
+    const resolvedWorkingDays = getShiftWorkingDays(s);
     setEditingShiftId(s.id);
     setShiftForm({
       name: s.name,
@@ -375,9 +390,10 @@ export function ShiftRosterPage({ isEmbedded = false }: { isEmbedded?: boolean }
       start: formattedStart,
       end: formattedEnd,
       workingHours: Math.min(s.workingHours ?? company.workingHoursPerDay ?? 8, span),
-      workingDaysPerMonth: s.workingDaysPerMonth ?? company.workingDaysPerMonth ?? 26,
-      isSaturdayWorking: s.isSaturdayWorking !== undefined ? s.isSaturdayWorking : true,
-      isSundayWorking: s.isSundayWorking !== undefined ? s.isSundayWorking : false,
+      workingDaysPerMonth: s.workingDaysPerMonth ?? estimateMonthlyWorkingDays(resolvedWorkingDays),
+      workingDays: resolvedWorkingDays,
+      isSaturdayWorking: resolvedWorkingDays.includes(6),
+      isSundayWorking: resolvedWorkingDays.includes(0),
       allowancePerDay: s.allowancePerDay || 0,
       graceTime: s.graceTime || "15",
       afternoonGraceTime: s.afternoonGraceTime || "15",
@@ -409,43 +425,31 @@ export function ShiftRosterPage({ isEmbedded = false }: { isEmbedded?: boolean }
       return;
     }
 
+    const resolvedWorkingDays = getShiftWorkingDays(shiftForm);
+    const payload = {
+      name: shiftForm.name.trim(),
+      code: shiftForm.code?.trim().toUpperCase() || shiftForm.name.slice(0, 3).toUpperCase(),
+      start: shiftForm.start,
+      end: shiftForm.end,
+      workingHours: shiftForm.workingHours ? +shiftForm.workingHours : (company.workingHoursPerDay ?? 8),
+      workingDaysPerMonth: shiftForm.workingDaysPerMonth ? +shiftForm.workingDaysPerMonth : estimateMonthlyWorkingDays(resolvedWorkingDays),
+      workingDays: resolvedWorkingDays,
+      isSaturdayWorking: resolvedWorkingDays.includes(6),
+      isSundayWorking: resolvedWorkingDays.includes(0),
+      allowancePerDay: +(shiftForm.allowancePerDay || 0),
+      graceTime: shiftForm.graceTime,
+      afternoonGraceTime: shiftForm.afternoonGraceTime,
+      allowHalfDayLogin: shiftForm.allowHalfDayLogin,
+      halfDayLoginTime: shiftForm.halfDayLoginTime,
+      color: shiftForm.color || "indigo",
+      description: shiftForm.description?.trim(),
+    };
+
     if (editingShiftId) {
-      updateShift(editingShiftId, {
-        name: shiftForm.name.trim(),
-        code: shiftForm.code?.trim().toUpperCase() || shiftForm.name.slice(0, 3).toUpperCase(),
-        start: shiftForm.start,
-        end: shiftForm.end,
-        workingHours: shiftForm.workingHours ? +shiftForm.workingHours : (company.workingHoursPerDay ?? 8),
-        workingDaysPerMonth: shiftForm.workingDaysPerMonth ? +shiftForm.workingDaysPerMonth : (company.workingDaysPerMonth ?? 26),
-        isSaturdayWorking: shiftForm.isSaturdayWorking !== false,
-        isSundayWorking: Boolean(shiftForm.isSundayWorking),
-        allowancePerDay: +(shiftForm.allowancePerDay || 0),
-        graceTime: shiftForm.graceTime,
-        afternoonGraceTime: shiftForm.afternoonGraceTime,
-        allowHalfDayLogin: shiftForm.allowHalfDayLogin,
-        halfDayLoginTime: shiftForm.halfDayLoginTime,
-        color: shiftForm.color || "indigo",
-        description: shiftForm.description?.trim(),
-      });
+      updateShift(editingShiftId, payload);
       toast.success(`Shift "${shiftForm.name}" updated successfully!`);
     } else {
-      addShift({
-        name: shiftForm.name.trim(),
-        code: shiftForm.code?.trim().toUpperCase() || shiftForm.name.slice(0, 3).toUpperCase(),
-        start: shiftForm.start,
-        end: shiftForm.end,
-        workingHours: shiftForm.workingHours ? +shiftForm.workingHours : (company.workingHoursPerDay ?? 8),
-        workingDaysPerMonth: shiftForm.workingDaysPerMonth ? +shiftForm.workingDaysPerMonth : (company.workingDaysPerMonth ?? 26),
-        isSaturdayWorking: shiftForm.isSaturdayWorking !== false,
-        isSundayWorking: Boolean(shiftForm.isSundayWorking),
-        allowancePerDay: +(shiftForm.allowancePerDay || 0),
-        graceTime: shiftForm.graceTime,
-        afternoonGraceTime: shiftForm.afternoonGraceTime,
-        allowHalfDayLogin: shiftForm.allowHalfDayLogin,
-        halfDayLoginTime: shiftForm.halfDayLoginTime,
-        color: shiftForm.color || "indigo",
-        description: shiftForm.description?.trim(),
-      });
+      addShift(payload);
       toast.success(`New Shift "${shiftForm.name}" created and synced to employee register!`);
     }
     setShiftDialogOpen(false);
@@ -540,14 +544,10 @@ export function ShiftRosterPage({ isEmbedded = false }: { isEmbedded?: boolean }
 
       while (curr <= end) {
         const dateStr = curr.toISOString().slice(0, 10);
-        const dayOfWeek = curr.getDay(); // 0 is Sunday, 6 is Saturday
-        const isSunday = dayOfWeek === 0;
-        const isSaturday = dayOfWeek === 6;
-        const isSatWorking = selectedShift?.isSaturdayWorking !== false;
-        const isSunWorking = Boolean(selectedShift?.isSundayWorking);
+        const dayOfWeek = curr.getDay(); // 0=Sun..6=Sat
 
-        // Only skip weekend days that are configured as off for the shift
-        const isOffDay = (isSunday && !isSunWorking) || (isSaturday && !isSatWorking);
+        // Any day unselected in the shift's 7-day working schedule is treated as a Weekly Off
+        const isOffDay = !isShiftWorkingDay(selectedShift, dayOfWeek);
         const appliedShiftId = skipWeekends && isOffDay ? "off" : shiftId;
 
         assignmentsToSave.push({
@@ -876,13 +876,18 @@ export function ShiftRosterPage({ isEmbedded = false }: { isEmbedded?: boolean }
                             const monthStr = String(month + 1).padStart(2, "0");
                             const dateStr = `${year}-${monthStr}-${dayStr}`;
                             const dateObj = new Date(year, month, day);
-                            const isSaturday = dateObj.getDay() === 6;
+                            const dayOfWeek = dateObj.getDay();
                             const assignment = rosterMap.get(`${emp.id}_${dateStr}`);
                             const baseShift = shifts.find((s) => s.id === (emp.shiftId || "gen")) || shifts[0];
+                            const isBaseWorkingDay = isShiftWorkingDay(baseShift, dayOfWeek);
 
-                            let effectiveShiftId = assignment ? assignment.shiftId : baseShift?.id || "gen";
+                            let effectiveShiftId = assignment
+                              ? assignment.shiftId
+                              : isBaseWorkingDay
+                              ? baseShift?.id || "gen"
+                              : "off";
                             // If auto-marked as Weekly Off on Saturday, but the shift specifies Saturday as working day, treat as working shift
-                            if (isSaturday && baseShift?.isSaturdayWorking !== false && effectiveShiftId === "off" && (!assignment?.shiftName || assignment.shiftName === "Weekly Off")) {
+                            if (dayOfWeek === 6 && isBaseWorkingDay && effectiveShiftId === "off" && (!assignment?.shiftName || assignment.shiftName === "Weekly Off")) {
                               effectiveShiftId = baseShift?.id || "gen";
                             }
                             const isOff = effectiveShiftId === "off";
@@ -979,12 +984,17 @@ export function ShiftRosterPage({ isEmbedded = false }: { isEmbedded?: boolean }
                         const monthStr = String(month + 1).padStart(2, "0");
                         const dateStr = `${year}-${monthStr}-${dayStr}`;
                         const dateObj = new Date(year, month, day);
-                        const isSaturday = dateObj.getDay() === 6;
+                        const dayOfWeek = dateObj.getDay();
                         const assignment = rosterMap.get(`${targetEmp.id}_${dateStr}`);
                         const baseShift = shifts.find((s) => s.id === (targetEmp.shiftId || "gen")) || shifts[0];
+                        const isBaseWorkingDay = isShiftWorkingDay(baseShift, dayOfWeek);
 
-                        let effectiveShiftId = assignment ? assignment.shiftId : baseShift?.id || "gen";
-                        if (isSaturday && baseShift?.isSaturdayWorking !== false && effectiveShiftId === "off" && (!assignment?.shiftName || assignment.shiftName === "Weekly Off")) {
+                        let effectiveShiftId = assignment
+                          ? assignment.shiftId
+                          : isBaseWorkingDay
+                          ? baseShift?.id || "gen"
+                          : "off";
+                        if (dayOfWeek === 6 && isBaseWorkingDay && effectiveShiftId === "off" && (!assignment?.shiftName || assignment.shiftName === "Weekly Off")) {
                           effectiveShiftId = baseShift?.id || "gen";
                         }
                         const isOff = effectiveShiftId === "off";
@@ -1128,16 +1138,41 @@ export function ShiftRosterPage({ isEmbedded = false }: { isEmbedded?: boolean }
                         </div>
                       </div>
 
-                      <div className="space-y-0.5 col-span-2">
-                        <span className="text-[10px] text-muted-foreground uppercase font-semibold">Weekend Schedule</span>
-                        <div className="font-medium text-foreground flex items-center gap-2">
-                          <Badge variant="outline" className={`text-[10px] px-1.5 py-0 ${s.isSaturdayWorking !== false ? "bg-emerald-500/10 text-emerald-600 border-emerald-500/30" : "bg-slate-500/10 text-slate-500"}`}>
-                            Sat: {s.isSaturdayWorking !== false ? "Working" : "Off"}
-                          </Badge>
-                          <Badge variant="outline" className={`text-[10px] px-1.5 py-0 ${s.isSundayWorking ? "bg-emerald-500/10 text-emerald-600 border-emerald-500/30" : "bg-slate-500/10 text-slate-500"}`}>
-                            Sun: {s.isSundayWorking ? "Working" : "Off"}
-                          </Badge>
-                        </div>
+                      <div className="space-y-1 col-span-2">
+                        {(() => {
+                          const workDays = getShiftWorkingDays(s);
+                          const offDays = SHIFT_WEEKDAYS.filter((d) => !workDays.includes(d.day));
+                          return (
+                            <>
+                              <div className="flex items-center justify-between">
+                                <span className="text-[10px] text-muted-foreground uppercase font-semibold">Weekly Schedule</span>
+                                <span className="text-[10px] font-medium text-muted-foreground">
+                                  {offDays.length === 0
+                                    ? "All 7 Days Working"
+                                    : `Off: ${offDays.map((d) => d.short).join(", ")}`}
+                                </span>
+                              </div>
+                              <div className="flex items-center gap-1 flex-wrap">
+                                {SHIFT_WEEKDAYS.map((wd) => {
+                                  const isWork = workDays.includes(wd.day);
+                                  return (
+                                    <span
+                                      key={wd.day}
+                                      title={`${wd.label}: ${isWork ? "Working Day" : "Week Off"}`}
+                                      className={`inline-flex items-center justify-center rounded-md border px-1.5 py-0.5 text-[10px] font-semibold ${
+                                        isWork
+                                          ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/30"
+                                          : "bg-slate-500/10 text-slate-500 dark:text-slate-400 border-border line-through opacity-75"
+                                      }`}
+                                    >
+                                      {wd.short}
+                                    </span>
+                                  );
+                                })}
+                              </div>
+                            </>
+                          );
+                        })()}
                       </div>
 
                       <div className="space-y-0.5 col-span-2">
@@ -1613,51 +1648,75 @@ export function ShiftRosterPage({ isEmbedded = false }: { isEmbedded?: boolean }
               );
             })()}
 
-            {/* Saturday & Sunday Working Day Toggles */}
-            <div className="grid grid-cols-2 gap-3 p-3 rounded-xl border border-border/70 bg-muted/20">
-              <div className="flex items-center justify-between gap-3">
-                <div className="space-y-0.5">
-                  <Label htmlFor="toggle-sat-work" className="text-xs font-semibold cursor-pointer">
-                    Saturday Working Day
-                  </Label>
-                  <p className="text-[10px] text-muted-foreground">
-                    {shiftForm.isSaturdayWorking !== false ? "Working Day" : "Weekly Off"}
-                  </p>
-                </div>
-                <Switch
-                  id="toggle-sat-work"
-                  checked={shiftForm.isSaturdayWorking !== false}
-                  onCheckedChange={(checked) =>
-                    setShiftForm((prev) => ({
-                      ...prev,
-                      isSaturdayWorking: checked,
-                      workingDaysPerMonth: checked ? 26 : 22,
-                    }))
-                  }
-                />
-              </div>
+            {/* 7-Day Working Schedule Selector (Unselected days = Week Off) */}
+            {(() => {
+              const selectedWorkingDays = getShiftWorkingDays(shiftForm);
+              const offDays = SHIFT_WEEKDAYS.filter((d) => !selectedWorkingDays.includes(d.day));
+              const toggleWorkingDay = (dayIndex: number) => {
+                setShiftForm((prev) => {
+                  const current = getShiftWorkingDays(prev);
+                  const next = current.includes(dayIndex)
+                    ? current.filter((d) => d !== dayIndex)
+                    : [...current, dayIndex].sort((a, b) => a - b);
+                  return {
+                    ...prev,
+                    workingDays: next,
+                    isSaturdayWorking: next.includes(6),
+                    isSundayWorking: next.includes(0),
+                    workingDaysPerMonth: estimateMonthlyWorkingDays(next),
+                  };
+                });
+              };
 
-              <div className="flex items-center justify-between gap-3">
-                <div className="space-y-0.5">
-                  <Label htmlFor="toggle-sun-work" className="text-xs font-semibold cursor-pointer">
-                    Sunday Working Day
-                  </Label>
-                  <p className="text-[10px] text-muted-foreground">
-                    {Boolean(shiftForm.isSundayWorking) ? "Working Day" : "Weekly Off"}
-                  </p>
+              return (
+                <div className="space-y-2.5 p-3.5 rounded-xl border border-border/70 bg-muted/20">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <Label className="text-xs font-semibold">Working Days &amp; Week Offs</Label>
+                      <p className="text-[10px] text-muted-foreground">
+                        Select working days for this shift. Unselected days are automatically treated as Week Off.
+                      </p>
+                    </div>
+                    <Badge variant="outline" className="text-[10px] font-medium bg-background">
+                      {selectedWorkingDays.length} Working ·{" "}
+                      {offDays.length === 0
+                        ? "No Week Off"
+                        : `${offDays.length} Off (${offDays.map((d) => d.short).join(", ")})`}
+                    </Badge>
+                  </div>
+
+                  <div className="grid grid-cols-7 gap-1.5">
+                    {SHIFT_WEEKDAYS.map((wd) => {
+                      const isSelected = selectedWorkingDays.includes(wd.day);
+                      return (
+                        <button
+                          key={wd.day}
+                          type="button"
+                          onClick={() => toggleWorkingDay(wd.day)}
+                          aria-pressed={isSelected}
+                          className={cn(
+                            "flex flex-col items-center justify-center rounded-xl border py-2 px-1 transition-all cursor-pointer select-none",
+                            isSelected
+                              ? "bg-emerald-500/15 border-emerald-500/50 text-emerald-700 dark:text-emerald-300 shadow-2xs ring-1 ring-emerald-500/20"
+                              : "bg-card border-border/70 text-muted-foreground hover:bg-muted/60 hover:text-foreground"
+                          )}
+                        >
+                          <span className="text-[11px] font-bold">{wd.short}</span>
+                          <span
+                            className={cn(
+                              "text-[9px] font-semibold mt-0.5 uppercase tracking-tight",
+                              isSelected ? "text-emerald-600 dark:text-emerald-400" : "text-amber-600/80 dark:text-amber-400/80"
+                            )}
+                          >
+                            {isSelected ? "Work" : "Off"}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
-                <Switch
-                  id="toggle-sun-work"
-                  checked={Boolean(shiftForm.isSundayWorking)}
-                  onCheckedChange={(checked) =>
-                    setShiftForm((prev) => ({
-                      ...prev,
-                      isSundayWorking: checked,
-                    }))
-                  }
-                />
-              </div>
-            </div>
+              );
+            })()}
 
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <div className="space-y-1">

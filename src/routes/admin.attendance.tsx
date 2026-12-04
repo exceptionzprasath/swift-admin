@@ -6,7 +6,7 @@ import { ShiftRosterPage } from "./admin.shift-roster";
 import { CommonAttendancePage } from "./admin.common-attendance";
 import { EmployeeLeaveEncashmentView } from "@/components/payroll/EmployeeLeaveEncashmentView";
 import { cn } from "@/lib/utils";
-import { useStore, isMockEmployee, isFrozenEmployee, isActiveEmployee, getEmployeeBranchIds, type AttendanceRecord, type Employee, type ShiftType, type Device } from "@/lib/store";
+import { useStore, isMockEmployee, isFrozenEmployee, isActiveEmployee, getEmployeeBranchIds, isShiftWorkingDay, type AttendanceRecord, type Employee, type ShiftType, type Device } from "@/lib/store";
 import { useAuth } from "@/lib/auth";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -731,9 +731,9 @@ function AttendancePage() {
       if (rosterItem) {
         if (rosterItem.shiftId === "off") {
           const baseShift = shifts.find((s) => s.id === emp.shiftId) || shifts[0];
-          const dayOfWeek = new Date(dateStr).getDay();
+          const dayOfWeek = new Date(dateStr + "T12:00:00Z").getUTCDay();
           // If auto-marked as Weekly Off on Saturday, but the shift specifies Saturday as working day, treat as working day
-          if (dayOfWeek === 6 && baseShift?.isSaturdayWorking !== false && (!rosterItem.shiftName || rosterItem.shiftName === "Weekly Off")) {
+          if (dayOfWeek === 6 && isShiftWorkingDay(baseShift, 6) && (!rosterItem.shiftName || rosterItem.shiftName === "Weekly Off")) {
             return { shift: baseShift, isWeeklyOff: false, isHoliday: false };
           }
           return { shift: { name: "Weekly Off", start: "-", end: "-" }, isWeeklyOff: true, isHoliday: false };
@@ -762,11 +762,9 @@ function AttendancePage() {
         graceTime: "15",
       };
 
-      // Check weekly off from shift's weekend policy (Saturday/Sunday)
-      const dayOfWeek = new Date(dateStr).getDay(); // 0 is Sunday, 6 is Saturday
-      const isShiftSunOff = defaultShift.isSundayWorking === false || defaultShift.isSundayWorking === undefined;
-      const isShiftSatOff = defaultShift.isSaturdayWorking === false;
-      if ((dayOfWeek === 0 && isShiftSunOff) || (dayOfWeek === 6 && isShiftSatOff)) {
+      // Check weekly off from shift's 7-day working schedule
+      const dayOfWeek = new Date(dateStr + "T12:00:00Z").getUTCDay(); // 0=Sun..6=Sat
+      if (!isShiftWorkingDay(defaultShift, dayOfWeek)) {
         return { shift: defaultShift, isWeeklyOff: true, isHoliday: false };
       }
 

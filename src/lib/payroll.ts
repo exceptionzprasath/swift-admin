@@ -1,4 +1,4 @@
-import type { Company, Employee, EarningComponent, DeductionComponent, SalaryStructure } from "./store";
+import { isShiftWorkingDay, type Company, type Employee, type EarningComponent, type DeductionComponent, type SalaryStructure } from "./store";
 import { evaluateMonthlyLatePunches } from "./late-punch";
 
 export type DeductionCalculationMode = "flat" | "pctOfGross" | "pctOfBasic";
@@ -831,9 +831,31 @@ export function computeMonthlyAttendanceSummary(
     return false;
   };
 
+  const empShiftForAtt = (company?.shifts || []).find((s) => s.id === emp.shiftId) || company?.shifts?.[0];
+  const isDateShiftOrRosterWeekOff = (dateStr?: string) => {
+    if (!dateStr) return false;
+    const matchedRoster = (roster || []).find(
+      (r: any) =>
+        (r.employeeId === emp.id ||
+          (emp.empCode && (r.empCode === emp.empCode || r.employeeId === emp.empCode)) ||
+          (emp.name && r.employeeName === emp.name)) &&
+        r.date === dateStr
+    );
+    const dow = new Date(dateStr + "T12:00:00Z").getUTCDay();
+    if (matchedRoster) {
+      const isOff = matchedRoster.shiftId === "off" || matchedRoster.shiftName?.toLowerCase().includes("off");
+      if (isOff && dow === 6 && isShiftWorkingDay(empShiftForAtt, 6) && (!matchedRoster.shiftName || matchedRoster.shiftName === "Weekly Off")) {
+        return false;
+      }
+      return isOff;
+    }
+    return !isShiftWorkingDay(empShiftForAtt, dow);
+  };
+
   const isRestDayPendingOrRejected = (a: any) => {
-    const isSun = a.date && new Date(a.date + "T12:00:00Z").getUTCDay() === 0;
-    const isRest = Boolean(isSun || a.isRestDayWork);
+    const isWeekOff = isDateShiftOrRosterWeekOff(a.date);
+    const isHoliday = (holidays || []).some((h: any) => h.date === a.date && h.status !== "inactive");
+    const isRest = Boolean(isWeekOff || isHoliday || a.isRestDayWork);
     return isRest && a.restDayWorkStatus !== "approved";
   };
 
@@ -929,11 +951,11 @@ export function computeMonthlyAttendanceSummary(
   const rawPresentDays = daysPresent + daysHalf * 0.5;
   const basePresentDays = rawPresentDays + daysLeave;
 
-  // Rest day / Sunday / Holiday working days (approved rest day work where employee was present)
+  // Rest day / Week Off / Holiday working days (approved rest day work where employee was present)
   const restDayWorkDays = monthAtt.filter((a) => {
-    const isSun = a.date && new Date(a.date + "T12:00:00Z").getUTCDay() === 0;
-    const isHoliday = (holidays || []).some((h: any) => h.date === a.date);
-    const isRest = Boolean(isSun || isHoliday || a.isRestDayWork);
+    const isWeekOff = isDateShiftOrRosterWeekOff(a.date);
+    const isHoliday = (holidays || []).some((h: any) => h.date === a.date && h.status !== "inactive");
+    const isRest = Boolean(isWeekOff || isHoliday || a.isRestDayWork);
     const eff = resolveEffectiveStatus(a);
     return isRest && (eff === "present" || eff === "half-day") && a.restDayWorkStatus === "approved";
   }).reduce((sum, a) => {
@@ -956,5 +978,241 @@ export function computeMonthlyAttendanceSummary(
     permissionMinutesUsedForLate: lateSummary.permissionMinutesUsedForLate,
     lateConvertedHalfDays: lateSummary.lateConvertedHalfDays,
     restDayWorkDays,
+  };
+}
+
+/**
+ * Generates all YYYY-MM-DD calendar date strings for a payroll month (YYYY-MM) or custom date range.
+ */
+export function getPayrollPeriodDates(
+  monthStr: string,
+  customRange?: { start?: string; end?: string }
+): string[] {
+  const dates: string[] = [];
+  if (customRange?.start && customRange?.end) {
+    const cur = new Date(customRange.start + "T12:00:00Z");
+    const end = new Date(customRange.end + "T12:00:00Z");
+    if (!isNaN(cur.getTime()) && !isNaN(end.getTime()) && cur <= end) {
+      while (cur <= end) {
+        dates.push(cur.toISOString().slice(0, 10));
+        cur.setUTCDate(cur.getUTCDate() + 1);
+      }
+      return dates;
+    }
+  }
+  const [yStr, mStr] = (monthStr || "").split("-");
+  const y = parseInt(yStr || "2026", 10);
+  const m = parseInt(mStr || "1", 10);
+  const daysInMonth = new Date(Date.UTC(y, m, 0)).getUTCDate();
+  const mm = String(m).padStart(2, "0");
+  for (let d = 1; d <= daysInMonth; d++) {
+    dates.push(`${y}-${mm}-${String(d).padStart(2, "0")}`);
+  }
+  return dates;
+}
+
+/**
+ * Resolves all Weekly Off dates (YYYY-MM-DD) for an employee in a payroll period
+ * from explicit Swift Roster assignments first, falling back to the employee's assigned shift 7-day working schedule.
+ */
+export function getEmployeeWeekOffDates(
+  emp: { id: string; name?: string; empCode?: string; shiftId?: string },
+  company: Company | undefined,
+  roster: any[] | undefined,
+  monthStr: string,
+  customRange?: { start?: string; end?: string }
+): Set<string> {
+  const periodDates = getPayrollPeriodDates(monthStr, customRange);
+  const shifts = company?.shifts || [];
+  const empShift = shifts.find((s) => s.id === emp?.shiftId) || shifts[0];
+  const empRosterByDate = new Map<string, any>();
+
+  (roster || []).forEach((r) => {
+    if (!r || !r.date) return;
+    const matches =
+      r.employeeId === emp.id ||
+      (emp.empCode && (r.empCode === emp.empCode || r.employeeId === emp.empCode)) ||
+      (emp.name && r.employeeName === emp.name);
+    if (!matches) return;
+    const prev = empRosterByDate.get(r.date);
+    if (!prev || (r.updatedAt && (!prev.updatedAt || r.updatedAt >= prev.updatedAt))) {
+      empRosterByDate.set(r.date, r);
+    }
+  });
+
+  const offDates = new Set<string>();
+  for (const dateStr of periodDates) {
+    const dow = new Date(dateStr + "T12:00:00Z").getUTCDay();
+    const entry = empRosterByDate.get(dateStr);
+    if (entry) {
+      const isOff =
+        entry.shiftId === "off" ||
+        entry.shiftId === "OFF" ||
+        entry.shiftId === "WEEKOFF" ||
+        Boolean(entry.shiftName?.toLowerCase().includes("off"));
+      if (isOff) {
+        if (dow === 6 && isShiftWorkingDay(empShift, 6) && (!entry.shiftName || entry.shiftName === "Weekly Off")) {
+          continue;
+        }
+        offDates.add(dateStr);
+      }
+    } else if (!isShiftWorkingDay(empShift, dow)) {
+      offDates.add(dateStr);
+    }
+  }
+  return offDates;
+}
+
+/**
+ * Resolves all active Company/Branch Holidays (YYYY-MM-DD) applicable to an employee in a payroll period.
+ */
+export function getApplicableHolidayDates(
+  emp: { branchId?: string; branchIds?: string[] } | undefined,
+  holidays: any[] | undefined,
+  monthStr: string,
+  customRange?: { start?: string; end?: string }
+): Set<string> {
+  const periodSet = new Set(getPayrollPeriodDates(monthStr, customRange));
+  const empBranches = new Set<string>();
+  if (emp?.branchId) empBranches.add(emp.branchId);
+  if (Array.isArray(emp?.branchIds)) emp.branchIds.forEach((b) => b && empBranches.add(b));
+
+  const applicable = new Set<string>();
+  (holidays || []).forEach((h) => {
+    if (!h?.date || !periodSet.has(h.date)) return;
+    if ((h as any).status === "inactive") return;
+    const hBranches: string[] = Array.isArray(h.branchIds) ? h.branchIds : [];
+    const branchApplies =
+      hBranches.length === 0 ||
+      hBranches.includes("all") ||
+      (empBranches.size > 0 && hBranches.some((b) => empBranches.has(b)));
+    if (branchApplies) {
+      applicable.add(h.date);
+    }
+  });
+  return applicable;
+}
+
+export interface PeriodPayDaysBreakdown {
+  totalPeriodDays: number;
+  rosterWeekOffDays: number;
+  totalHolidayDays: number;
+  nonOverlapHolidayDays: number;
+  includeWeekOffSalary: boolean;
+  includeHolidaySalary: boolean;
+  weekOffDays: number;
+  holidayDays: number;
+  effectiveWeekOffCredit: number;
+  effectiveHolidayCredit: number;
+  baseDaysWorked: number;
+  paidDays: number;
+  defaultWorkingDays: number;
+  expectedWorkingDays: number;
+}
+
+/**
+ * Single source of truth for computing Paid Days, Week Off salary credits,
+ * Holiday pay-day credits, and Expected Working Days denominator across
+ * Monthly Payroll Register, Edit Payroll Modal, Payslips, and Excel Wage Register.
+ */
+export function computePeriodPayDaysBreakdown(opts: {
+  emp: { id: string; name?: string; empCode?: string; shiftId?: string; branchId?: string; branchIds?: string[] };
+  company: Company;
+  roster?: any[];
+  holidays?: any[];
+  monthStr: string;
+  customRange?: { start?: string; end?: string };
+  rawPresentDays: number;
+  daysLeave: number;
+  hasApprovedPaidLeave: boolean;
+  ov?: {
+    daysWorked?: number;
+    daysWorkedCustom?: boolean;
+    weekOffDays?: number;
+    includeWeekOffSalary?: boolean;
+    includeSundaySalary?: boolean;
+    sundayDays?: number;
+    includeHolidaySalary?: boolean;
+    holidayDays?: number;
+  };
+}): PeriodPayDaysBreakdown {
+  const { emp, company, roster, holidays, monthStr, customRange, rawPresentDays, daysLeave, hasApprovedPaidLeave, ov = {} } = opts;
+  const periodDates = getPayrollPeriodDates(monthStr, customRange);
+  const totalPeriodDays = Math.max(1, periodDates.length);
+
+  const weekOffDateSet = getEmployeeWeekOffDates(emp, company, roster, monthStr, customRange);
+  const holidayDateSet = getApplicableHolidayDates(emp, holidays, monthStr, customRange);
+
+  const rosterWeekOffDays = weekOffDateSet.size;
+  const totalHolidayDays = holidayDateSet.size;
+
+  const includeWeekOffSalary =
+    ov.includeWeekOffSalary !== undefined
+      ? Boolean(ov.includeWeekOffSalary)
+      : ov.includeSundaySalary !== undefined
+      ? Boolean(ov.includeSundaySalary)
+      : Boolean(company.includeWeekOffSalary ?? company.includeSundaySalary);
+
+  const includeHolidaySalary =
+    ov.includeHolidaySalary !== undefined
+      ? Boolean(ov.includeHolidaySalary)
+      : Boolean(company.includeHolidaySalary);
+
+  // Deduplicate holidays that fall on a Week Off when Week Offs are ALSO paid (prevents double-counting same date)
+  const nonOverlapHolidayDays = includeWeekOffSalary
+    ? Array.from(holidayDateSet).filter((d) => !weekOffDateSet.has(d)).length
+    : totalHolidayDays;
+
+  const weekOffDays =
+    ov.weekOffDays !== undefined
+      ? ov.weekOffDays
+      : ov.sundayDays !== undefined
+      ? ov.sundayDays
+      : rosterWeekOffDays;
+
+  const holidayDays =
+    ov.holidayDays !== undefined
+      ? ov.holidayDays
+      : nonOverlapHolidayDays;
+
+  const isWorkingOrOnLeave =
+    rawPresentDays > 0 ||
+    daysLeave > 0 ||
+    (Boolean(ov.daysWorkedCustom) && (ov.daysWorked || 0) > 0);
+
+  const effectiveWeekOffCredit = includeWeekOffSalary && isWorkingOrOnLeave ? weekOffDays : 0;
+  const effectiveHolidayCredit = includeHolidaySalary && isWorkingOrOnLeave ? holidayDays : 0;
+
+  const baseDaysWorked =
+    ov.daysWorkedCustom && ov.daysWorked !== undefined
+      ? ov.daysWorked
+      : rawPresentDays + (hasApprovedPaidLeave ? daysLeave : 0);
+
+  const paidDays = baseDaysWorked + effectiveWeekOffCredit + effectiveHolidayCredit;
+
+  const empShift = (company.shifts || []).find((s) => s.id === emp.shiftId);
+  const scheduledWorkingDays = Math.max(1, totalPeriodDays - rosterWeekOffDays);
+  const isCustomRange = Boolean(customRange?.start && customRange?.end);
+  const defaultWorkingDays = isCustomRange
+    ? scheduledWorkingDays
+    : (empShift?.workingDaysPerMonth ?? company.workingDaysPerMonth ?? scheduledWorkingDays);
+
+  const expectedWorkingDays = includeWeekOffSalary ? totalPeriodDays : defaultWorkingDays;
+
+  return {
+    totalPeriodDays,
+    rosterWeekOffDays,
+    totalHolidayDays,
+    nonOverlapHolidayDays,
+    includeWeekOffSalary,
+    includeHolidaySalary,
+    weekOffDays,
+    holidayDays,
+    effectiveWeekOffCredit,
+    effectiveHolidayCredit,
+    baseDaysWorked,
+    paidDays,
+    defaultWorkingDays,
+    expectedWorkingDays,
   };
 }

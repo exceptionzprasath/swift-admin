@@ -150,7 +150,10 @@ export async function generateSalarySlipPDF(
   paidDays?: number,
   weekOffDaysCount?: number,
   assetsOrLogo?: CompanyDocumentAssets | string,
-  restDayWorkDaysCount?: number
+  restDayWorkDaysCount?: number,
+  holidayDaysCount?: number,
+  rawPresentDaysCount?: number,
+  leaveDaysCount?: number
 ) {
   const company = c || ({} as Company);
   const employee = e || ({} as Employee);
@@ -242,9 +245,13 @@ export async function generateSalarySlipPDF(
   }
 
   const workingDays = company.workingDaysPerMonth || 26;
-  const actualPresent = comp.daysWorked !== undefined ? comp.daysWorked : (paidDays !== undefined ? paidDays : workingDays);
+  const actualPresent = rawPresentDaysCount !== undefined
+    ? rawPresentDaysCount
+    : (comp.daysWorked !== undefined ? comp.daysWorked : (paidDays !== undefined ? paidDays : workingDays));
   const weekOffs = weekOffDaysCount !== undefined ? weekOffDaysCount : 4;
   const effectivePaidDays = paidDays !== undefined ? paidDays : actualPresent + weekOffs;
+  const holidaysVal = holidayDaysCount !== undefined ? holidayDaysCount : 0;
+  const leavesVal = leaveDaysCount !== undefined ? leaveDaysCount : 0;
 
   let totalMonthDays = 30;
   try {
@@ -595,11 +602,11 @@ export async function generateSalarySlipPDF(
         { content: "Present", styles: { fontStyle: "bold", fillColor: [240, 253, 244], textColor: [21, 128, 61] } },
         { content: `: ${actualPresent}`, styles: { fontStyle: "bold", textColor: [21, 128, 61] } },
         { content: "Leave", styles: { fontStyle: "bold", fillColor: [254, 242, 242], textColor: [185, 28, 28] } },
-        { content: `: 0`, styles: { textColor: [185, 28, 28] } },
+        { content: `: ${leavesVal}`, styles: { textColor: [185, 28, 28] } },
         { content: "Week Off", styles: { fontStyle: "bold", fillColor: [238, 242, 255], textColor: [67, 56, 202] } },
         { content: `: ${weekOffs}`, styles: { fontStyle: "bold", textColor: [67, 56, 202] } },
         { content: "Holidays", styles: { fontStyle: "bold", fillColor: [254, 243, 199], textColor: [180, 83, 9] } },
-        { content: `: 0`, styles: { fontStyle: "bold", textColor: [180, 83, 9] } },
+        { content: `: ${holidaysVal}`, styles: { fontStyle: "bold", textColor: [180, 83, 9] } },
       ],
     ],
     margin: { left: 14, right: 14 },

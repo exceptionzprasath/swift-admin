@@ -366,9 +366,50 @@ export type ShiftType = {
   description?: string;
   workingHours?: number;
   workingDaysPerMonth?: number;
+  /** Working days of the week as JS day indices: 0=Sun, 1=Mon, 2=Tue, 3=Wed, 4=Thu, 5=Fri, 6=Sat. Unselected days are Week Offs. */
+  workingDays?: number[];
   isSaturdayWorking?: boolean;
   isSundayWorking?: boolean;
 };
+
+export const SHIFT_WEEKDAYS = [
+  { day: 1, short: "Mon", letter: "M", label: "Monday" },
+  { day: 2, short: "Tue", letter: "T", label: "Tuesday" },
+  { day: 3, short: "Wed", letter: "W", label: "Wednesday" },
+  { day: 4, short: "Thu", letter: "T", label: "Thursday" },
+  { day: 5, short: "Fri", letter: "F", label: "Friday" },
+  { day: 6, short: "Sat", letter: "S", label: "Saturday" },
+  { day: 0, short: "Sun", letter: "S", label: "Sunday" },
+] as const;
+
+/**
+ * Resolves the active working days (0=Sun..6=Sat) for a shift.
+ * Uses `shift.workingDays` if defined; falls back to legacy `isSaturdayWorking`/`isSundayWorking` flags.
+ */
+export function getShiftWorkingDays(shift?: Partial<ShiftType> | null): number[] {
+  if (Array.isArray(shift?.workingDays)) {
+    return Array.from(new Set(shift.workingDays.filter((d) => Number.isInteger(d) && d >= 0 && d <= 6))).sort((a, b) => a - b);
+  }
+  const days = [1, 2, 3, 4, 5];
+  if (shift?.isSaturdayWorking !== false) days.push(6);
+  if (Boolean(shift?.isSundayWorking)) days.push(0);
+  return days.sort((a, b) => a - b);
+}
+
+/** Returns true if the given JS day-of-week (0=Sun..6=Sat) is a scheduled working day for the shift. */
+export function isShiftWorkingDay(shift: Partial<ShiftType> | null | undefined, dayOfWeek: number): boolean {
+  return getShiftWorkingDays(shift).includes(dayOfWeek);
+}
+
+/** Estimates typical monthly working days from selected working days per week (e.g. 6->26, 5->22, 7->30). */
+export function estimateMonthlyWorkingDays(workingDays: number[]): number {
+  const count = workingDays.length;
+  if (count >= 7) return 30;
+  if (count === 6) return 26;
+  if (count === 5) return 22;
+  if (count <= 0) return 0;
+  return Math.round((count / 7) * 30);
+}
 
 export type ShiftAssignment = {
   id: string;
@@ -388,6 +429,7 @@ export type ShiftAssignment = {
   halfDayLoginTime?: string;
   workingHours?: number;
   workingDaysPerMonth?: number;
+  workingDays?: number[];
   isSaturdayWorking?: boolean;
   isSundayWorking?: boolean;
   note?: string;
@@ -611,8 +653,12 @@ export type Company = {
   minimumWageMonthly?: number;
   /** Whether to include and credit weekly offs from Swift Roster into attendance and salary computation */
   includeWeekOff?: boolean;
-  /** Whether to include and calculate Sundays into monthly paid days and salary calculation */
+  /** Whether to include and calculate employee Week Offs as paid days in monthly salary calculation */
+  includeWeekOffSalary?: boolean;
+  /** Legacy alias for includeWeekOffSalary (kept for backward compatibility with existing saved records) */
   includeSundaySalary?: boolean;
+  /** Whether to include declared company/branch Holidays as paid days in monthly salary calculation */
+  includeHolidaySalary?: boolean;
   /** Custom company designations configured for this tenant */
   designations?: string[];
   /** Custom company departments configured for this tenant */
@@ -1688,8 +1734,8 @@ const defaultCompany: Company = {
     { id: "perm-gen", name: "Standard Permission", maxHours: 2, period: "month", maxRequestsPerMonth: 2, paid: true },
   ],
   shifts: [
-    { id: "gen", name: "General", start: "09:00", end: "18:00", allowancePerDay: 0, workingHours: 8, workingDaysPerMonth: 26, isSaturdayWorking: true, isSundayWorking: false },
-    { id: "night", name: "Night", start: "22:00", end: "06:00", allowancePerDay: 250, workingHours: 8, workingDaysPerMonth: 26, isSaturdayWorking: true, isSundayWorking: false },
+    { id: "gen", name: "General", start: "09:00", end: "18:00", allowancePerDay: 0, workingHours: 8, workingDaysPerMonth: 26, workingDays: [1, 2, 3, 4, 5, 6], isSaturdayWorking: true, isSundayWorking: false },
+    { id: "night", name: "Night", start: "22:00", end: "06:00", allowancePerDay: 250, workingHours: 8, workingDaysPerMonth: 26, workingDays: [1, 2, 3, 4, 5, 6], isSaturdayWorking: true, isSundayWorking: false },
   ],
   branches: [
     { id: "br-hq", name: "Head Office", code: "HQ", address: "123 Business Ave", city: "Erode", state: "Tamil Nadu", isHead: true, lat: 11.30564, lng: 77.70347, radiusMeters: 50, shiftStart: "09:00", shiftEnd: "18:00", weeklyOff: ["Sun"], allowedBSSIDs: [] },

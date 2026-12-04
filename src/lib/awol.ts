@@ -1,10 +1,11 @@
-import type {
-  AttendanceRecord,
-  Company,
-  CompanyHoliday,
-  Employee,
-  LeaveRequest,
-  ShiftAssignment,
+import {
+  isShiftWorkingDay,
+  type AttendanceRecord,
+  type Company,
+  type CompanyHoliday,
+  type Employee,
+  type LeaveRequest,
+  type ShiftAssignment,
 } from "./store";
 
 export interface EmployeeAwolEvaluation {
@@ -121,9 +122,10 @@ export function evaluateEmployeeAwol(
         (r.employeeName && emp.name && r.employeeName.trim().toLowerCase() === emp.name.trim().toLowerCase()))
   );
 
+  const empShift = (company.shifts || []).find((s) => s.id === emp.shiftId) || company.shifts?.[0];
   const weeklyOffDays = emp.attendanceProfile?.weeklyOff?.length
     ? emp.attendanceProfile.weeklyOff
-    : ["Sun"];
+    : [];
 
   let consecutiveAwolDays = 0;
   let awolDates: string[] = [];
@@ -131,22 +133,25 @@ export function evaluateEmployeeAwol(
   const cur = new Date(scanStartStr + "T12:00:00Z");
   while (cur <= endObj) {
     const dateStr = cur.toISOString().slice(0, 10);
-    const dayShort = DAY_NAMES_SHORT[cur.getUTCDay()];
+    const dayOfWeek = cur.getUTCDay();
+    const dayShort = DAY_NAMES_SHORT[dayOfWeek];
     cur.setUTCDate(cur.getUTCDate() + 1);
 
     // 1. Check Public Holiday (A/H)
     const isHoliday = (holidays || []).some((h) => h.date === dateStr);
     if (isHoliday) continue;
 
-    // 2. Check Weekly Off (W/O) via Roster or Shift/Profile
+    // 2. Check Weekly Off (W/O) via Roster or Shift 7-day working schedule / Profile
     const rosterEntry = empRoster.find((r) => r.date === dateStr);
     const isRosterWeekOff =
       rosterEntry &&
       (rosterEntry.shiftId === "WEEKOFF" ||
         rosterEntry.shiftId === "OFF" ||
+        rosterEntry.shiftId === "off" ||
         rosterEntry.shiftName?.toLowerCase().includes("off"));
-    const isProfileWeekOff = !rosterEntry && (weeklyOffDays.includes(dayShort) || dayShort === "Sun");
-    if (isRosterWeekOff || isProfileWeekOff) continue;
+    const isShiftWeekOff = !rosterEntry && !isShiftWorkingDay(empShift, dayOfWeek);
+    const isProfileWeekOff = !rosterEntry && weeklyOffDays.includes(dayShort);
+    if (isRosterWeekOff || isShiftWeekOff || isProfileWeekOff) continue;
 
     // 3. Check Approved Leave (LV Paid Leave or IL Informed Leave)
     const hasApprovedLeave = empLeaves.some((l) => isLeaveOnDate(l, dateStr));

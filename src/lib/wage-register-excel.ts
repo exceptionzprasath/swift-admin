@@ -1,6 +1,6 @@
 import * as XLSX from "xlsx";
 import type { Company, Employee, AttendanceRecord } from "./store";
-import { computePayroll, computeMonthlyAttendanceSummary } from "./payroll";
+import { computePayroll, computeMonthlyAttendanceSummary, computePeriodPayDaysBreakdown } from "./payroll";
 
 function autoFitColumns(rows: any[][]): { wch: number }[] {
   if (!rows || rows.length === 0) return [];
@@ -53,6 +53,7 @@ export interface WageRegisterExportParams {
   employees: Employee[];
   attendance: AttendanceRecord[];
   roster?: any[];
+  holidays?: any[];
   requests?: any[];
   monthlyOverrides?: Record<string, any>;
   selectedMonth: string; // e.g. "2026-09"
@@ -66,6 +67,7 @@ export function downloadWageRegisterExcel({
   employees,
   attendance,
   roster = [],
+  holidays = [],
   requests = [],
   monthlyOverrides = {},
   selectedMonth,
@@ -209,28 +211,38 @@ export function downloadWageRegisterExcel({
     const overrideKey = `${selectedMonth}_${emp.id}`;
     const ov = monthlyOverrides[overrideKey] || {};
 
-    const rosterWeekOffDays = getRosterWeekOffDays(emp.id, emp.name, selectedMonth, roster);
+    const payDaysBreakdown = computePeriodPayDaysBreakdown({
+      emp,
+      company,
+      roster,
+      holidays,
+      monthStr: selectedMonth,
+      rawPresentDays: workedDays,
+      daysLeave,
+      hasApprovedPaidLeave: daysLeave > 0,
+      ov,
+    });
+
+    const rosterWeekOffDays = payDaysBreakdown.rosterWeekOffDays;
     const weekOffEnabled = ov.weekOffEnabled !== undefined ? ov.weekOffEnabled : company.includeWeekOff !== false;
-    const weekOffDays = ov.weekOffDays !== undefined ? ov.weekOffDays : rosterWeekOffDays;
+    const weekOffDays = payDaysBreakdown.weekOffDays;
+    const calculatedPaidDays = payDaysBreakdown.paidDays;
+    const empWorkingDaysBase = payDaysBreakdown.expectedWorkingDays;
 
-    // Calculate Paid Days (prorated on present days, with Sunday salary option when enabled)
-    const includeSundaySalary = ov.includeSundaySalary !== undefined ? ov.includeSundaySalary : Boolean(company.includeSundaySalary);
-    const sundayDaysCredit = (includeSundaySalary && (workedDays > 0 || daysLeave > 0)) ? (ov.sundayDays !== undefined ? ov.sundayDays : sundaysInMonth) : 0;
-    const basePresentDays = workedDays + daysLeave;
-    const calculatedPaidDays = ov.daysWorked !== undefined ? (ov.daysWorked + (ov.daysWorkedCustom ? 0 : sundayDaysCredit)) : (basePresentDays + sundayDaysCredit);
-
-    const absentDays = Math.max(0, workingDaysBase - calculatedPaidDays);
+    const absentDays = Math.max(0, empWorkingDaysBase - calculatedPaidDays);
     const ncpDays = absentDays;
 
     // Salary & Pay Slab
     const fixedSalary = ov.customBasic !== undefined ? ov.customBasic : (emp.fixedSalary ?? emp.basic ?? 0);
-    const paySlab = workingDaysBase > 0 ? Math.round(fixedSalary / workingDaysBase) : 0;
+    const paySlab = empWorkingDaysBase > 0 ? Math.round(fixedSalary / empWorkingDaysBase) : 0;
     const perHrAmt = stdWorkingHours > 0 ? Math.round(paySlab / stdWorkingHours) : 0;
     const latePunchingAmt = Math.round(latePunchHours * perHrAmt);
 
     // Compute Payroll using company rules and overrides
     const effectiveCompany: Company = {
       ...company,
+      workingDaysPerMonth: empWorkingDaysBase,
+      shifts: (company.shifts || []).map((s) => ({ ...s, workingDaysPerMonth: empWorkingDaysBase })),
       basicPct: ov.basicPct !== undefined ? ov.basicPct : company.basicPct,
       daEnabled: ov.daEnabled !== undefined ? ov.daEnabled : company.daEnabled,
       daPct: ov.daPct !== undefined ? ov.daPct : company.daPct,
