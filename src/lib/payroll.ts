@@ -782,7 +782,7 @@ export interface MonthlyAttendanceSummary {
  */
 export function computeMonthlyAttendanceSummary(
   attendance: any[],
-  emp: { id: string; name?: string; empCode?: string; shiftId?: string; graceTime?: string },
+  emp: { id: string; name?: string; empCode?: string; shiftId?: string; graceTime?: string; halfDayLoginTime?: string },
   selectedMonth: string,
   customRange?: { start?: string; end?: string },
   company?: Company,
@@ -859,13 +859,29 @@ export function computeMonthlyAttendanceSummary(
     return isRest && a.restDayWorkStatus !== "approved";
   };
 
+  const parseTimeMins = (raw?: string): number => {
+    if (!raw) return -1;
+    let cleaned = String(raw).trim().replace(/[\u202F\u00A0]/g, " ").toLowerCase();
+    if (cleaned.includes("t")) {
+      const part = cleaned.split("t")[1];
+      if (part) cleaned = part.split(".")[0].replace("z", "").trim();
+    }
+    const m = cleaned.match(/^(\d{1,2}):(\d{2})(?::\d{2})?\s*(am|pm)?$/i);
+    if (!m) return -1;
+    let h = parseInt(m[1], 10);
+    const min = parseInt(m[2], 10);
+    const mer = m[3]?.toLowerCase();
+    if (mer === "pm" && h < 12) h += 12;
+    if (mer === "am" && h === 12) h = 0;
+    return h * 60 + min;
+  };
+
   // Resolve effective attendance status matching Attendance Hub's evaluatePunctuality rules
   const resolveEffectiveStatus = (a: any): "present" | "half-day" | "leave" | "informed_leave" | "absent" | "ignore" => {
     if (isRestDayPendingOrRejected(a)) return "ignore";
     if (isInformedLeave(a)) return "informed_leave";
     const s = (a.status || "").toLowerCase().trim();
     if (s === "leave") return "leave";
-    if (s === "absent") return "absent";
 
     const hasIn = Boolean(a.checkIn || a.clockIn || a.inTime);
     const outVal = a.checkOut || a.clockOut || a.outTime;
@@ -877,9 +893,30 @@ export function computeMonthlyAttendanceSummary(
       (hasIn && !hasOut && isPastDate && !a.regularized)
     );
 
+    const punchInMins = parseTimeMins(a.checkIn || a.clockIn || a.inTime);
+    const shiftStartMins = parseTimeMins(empShiftForAtt?.start || "09:00");
+    const shiftEndMins = parseTimeMins(empShiftForAtt?.end || "18:00");
+    const effectiveShiftEnd = shiftEndMins >= 0 && shiftStartMins >= 0 && shiftEndMins <= shiftStartMins ? shiftEndMins + 1440 : shiftEndMins;
+    const isFalseInvalidPunch =
+      (a.punctuality || "").toLowerCase() === "invalid_punch" &&
+      punchInMins >= 0 &&
+      effectiveShiftEnd > 0 &&
+      punchInMins < effectiveShiftEnd;
+
+    if (s === "absent" && !isFalseInvalidPunch) return "absent";
+
     if (isMissedOut) {
-      const isLate = s === "late" || (a.punctuality || "").toLowerCase() === "late" || (Number(a.lateBy) || 0) > 0;
+      const graceMins = parseInt(emp.graceTime || empShiftForAtt?.graceTime || "15", 10) || 0;
+      const isLate = isFalseInvalidPunch
+        ? (shiftStartMins >= 0 ? punchInMins > shiftStartMins + graceMins : false)
+        : (s === "late" || (a.punctuality || "").toLowerCase() === "late" || (Number(a.lateBy) || 0) > 0);
       return isLate ? "absent" : "half-day";
+    }
+
+    if (isFalseInvalidPunch) {
+      const halfMins = parseTimeMins(emp.halfDayLoginTime || empShiftForAtt?.halfDayLoginTime || "12:00");
+      if (halfMins > shiftStartMins && punchInMins >= halfMins) return "half-day";
+      return "present";
     }
 
     if (

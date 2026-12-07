@@ -225,15 +225,15 @@ function computePunctualityAndStatus(
   let earlyOutBy: number | undefined = undefined;
 
   if (!isCheckIn && todayAttendance?.clockIn) {
-    const [inH, inM] = todayAttendance.clockIn.split(":").map((x: string) => parseInt(x, 10) || 0);
-    const clockInMins = inH * 60 + inM;
+    const parsedInMins = parseTimeMinutes(todayAttendance.clockIn);
+    const clockInMins = parsedInMins >= 0 ? parsedInMins : 540;
     let diffMins = currentMins - clockInMins;
     if (diffMins < 0) diffMins += 1440;
     const stdHours = shift?.workingHours || 8;
     hoursWorked = Number((diffMins / 60).toFixed(1));
     otHours = hoursWorked > stdHours ? Number((hoursWorked - stdHours).toFixed(1)) : 0;
-    isEarlyOut = currentMins < shiftEndMins;
-    earlyOutBy = isEarlyOut ? shiftEndMins - currentMins : undefined;
+    isEarlyOut = effectivePunchMins < effectiveShiftEndMins;
+    earlyOutBy = isEarlyOut ? effectiveShiftEndMins - effectivePunchMins : undefined;
     statusBadge = isEarlyOut
       ? `Early Out (${earlyOutBy}m)`
       : otHours > 0

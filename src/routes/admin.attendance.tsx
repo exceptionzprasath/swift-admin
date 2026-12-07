@@ -994,8 +994,10 @@ function AttendancePage() {
         };
       }
 
-      // If record is marked absent or (checked in late + missed checkout)
-      if (rec.status === "absent" || (isLateCheckIn && isMissedOut)) {
+      const isFalseInvalidPunch = String(rec.punctuality || "").toLowerCase() === "invalid_punch" && effectivePunch < effectiveShiftEnd;
+
+      // If record is marked absent (not a false stale-APK invalid_punch) or (checked in late + missed checkout)
+      if ((rec.status === "absent" && !isFalseInvalidPunch) || (isLateCheckIn && isMissedOut)) {
         return {
           status: "absent",
           label: isMissedOut ? "Absent (Late + Missed Out)" : "Absent",
