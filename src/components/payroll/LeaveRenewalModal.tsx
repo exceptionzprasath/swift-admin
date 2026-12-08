@@ -1,5 +1,5 @@
 import { useState, useMemo, useEffect } from "react";
-import { useStore } from "@/lib/store";
+import { isLeavePolicyEnabled, useStore } from "@/lib/store";
 import {
   Dialog,
   DialogContent,
@@ -72,8 +72,9 @@ export function LeaveRenewalModal({
     const month = targetDate.getMonth() + 1;
     const year = targetDate.getFullYear();
 
-    const typesToEval: string[] =
-      targetType === "ALL" ? Object.keys(policies) : [targetType];
+    const typesToEval: string[] = (
+      targetType === "ALL" ? Object.keys(policies) : [targetType]
+    ).filter((lt) => isLeavePolicyEnabled(company, lt));
 
     let totalCredited = 0;
     let totalRolledOver = 0;
@@ -208,8 +209,12 @@ export function LeaveRenewalModal({
                 </SelectTrigger>
                 <SelectContent>
                   <SelectItem value="ALL">All Periodic Policies</SelectItem>
-                  <SelectItem value="CL">Casual Leave (CL)</SelectItem>
-                  <SelectItem value="SL">Sick Leave (SL)</SelectItem>
+                  {isLeavePolicyEnabled(company, "CL") && (
+                    <SelectItem value="CL">Casual Leave (CL)</SelectItem>
+                  )}
+                  {isLeavePolicyEnabled(company, "SL") && (
+                    <SelectItem value="SL">Sick Leave (SL)</SelectItem>
+                  )}
                   {Object.keys(company.leavePolicies || {})
                     .filter((k) => k !== "CL" && k !== "SL")
                     .map((k) => {

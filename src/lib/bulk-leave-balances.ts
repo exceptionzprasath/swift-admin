@@ -1,4 +1,4 @@
-import type { Company, Employee, PeriodicLeavePolicy } from "./store";
+import { isLeavePolicyEnabled, type Company, type Employee, type PeriodicLeavePolicy } from "./store";
 
 export interface LeaveKeyMeta {
   code: string;
@@ -38,11 +38,17 @@ export interface ParseBulkLeaveBalancesResult {
  * Plus any custom leaves registered under company.leavePolicies
  */
 export function getAvailableLeaveKeys(company?: Company): LeaveKeyMeta[] {
-  const keys: LeaveKeyMeta[] = [
-    { code: "EL", label: "Earned Leave (EL)" },
-    { code: "CL", label: "Casual Leave (CL)" },
-    { code: "SL", label: "Sick Leave (SL)" },
-  ];
+  const keys: LeaveKeyMeta[] = [];
+
+  if (isLeavePolicyEnabled(company, "EL")) {
+    keys.push({ code: "EL", label: "Earned Leave (EL)" });
+  }
+  if (isLeavePolicyEnabled(company, "CL")) {
+    keys.push({ code: "CL", label: "Casual Leave (CL)" });
+  }
+  if (isLeavePolicyEnabled(company, "SL")) {
+    keys.push({ code: "SL", label: "Sick Leave (SL)" });
+  }
 
   if (company?.leaveTypes) {
     company.leaveTypes.forEach((lt) => {
@@ -94,12 +100,13 @@ export function generateBulkLeaveBalancesTemplateCSV(
   };
 
   const leaveKeys = getAvailableLeaveKeys(company);
+  const elEnabled = isLeavePolicyEnabled(company, "EL");
 
   const headers = [
     "Employee Code",
     "Employee Name",
     "Department",
-    "Qualifying Working Days Counter",
+    ...(elEnabled ? ["Qualifying Working Days Counter"] : []),
     ...leaveKeys.map((k) => k.label),
   ];
 
@@ -122,7 +129,7 @@ export function generateBulkLeaveBalancesTemplateCSV(
       return emp.leaveBalances?.[k.code] ?? customDefault;
     });
 
-    return [empCode, empName, dept, workingDays, ...leaveVals].map(escapeCell).join(",");
+    return [empCode, empName, dept, ...(elEnabled ? [workingDays] : []), ...leaveVals].map(escapeCell).join(",");
   });
 
   return "\uFEFF" + [headerLine, ...rows].join("\r\n");

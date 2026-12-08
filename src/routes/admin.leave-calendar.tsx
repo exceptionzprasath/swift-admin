@@ -54,7 +54,11 @@ import {
 import { PeriodicLeavePolicyCard } from "@/components/payroll/PeriodicLeavePolicyCard";
 import { PolicyInfoTip } from "@/components/payroll/PolicyInfoTip";
 import { LeaveRenewalModal } from "@/components/payroll/LeaveRenewalModal";
-import { DEFAULT_LEAVE_POLICIES } from "@/lib/store";
+import {
+  DEFAULT_LEAVE_POLICIES,
+  isLeavePolicyEnabled,
+  syncStandardLeaveTypeEnabled,
+} from "@/lib/store";
 
 export const Route = createFileRoute("/admin/leave-calendar")({
   head: () => ({ meta: [{ title: "Leave Management · CreatonsHR" }] }),
@@ -201,6 +205,34 @@ export function LeaveCalendarPage({ isEmbedded = false }: { isEmbedded?: boolean
     code: string;
     name: string;
   } | null>(null);
+
+  const elEnabled = isLeavePolicyEnabled(company, "EL");
+  const clEnabled = isLeavePolicyEnabled(company, "CL");
+  const slEnabled = isLeavePolicyEnabled(company, "SL");
+  const activeStandardCount = [elEnabled, clEnabled, slEnabled].filter(Boolean).length;
+
+  const handleToggleStandardLeave = (code: "EL" | "CL" | "SL", checked: boolean) => {
+    const nextLeaveTypes = syncStandardLeaveTypeEnabled(company.leaveTypes, code, checked);
+    if (code === "EL") {
+      setCompany({
+        elEnabled: checked,
+        elAccrualEnabled: checked,
+        leaveTypes: nextLeaveTypes,
+      });
+      return;
+    }
+    const currentPolicies = company.leavePolicies || DEFAULT_LEAVE_POLICIES;
+    setCompany({
+      leavePolicies: {
+        ...currentPolicies,
+        [code]: {
+          ...(currentPolicies[code] || DEFAULT_LEAVE_POLICIES[code]),
+          enabled: checked,
+        },
+      },
+      leaveTypes: nextLeaveTypes,
+    });
+  };
 
   const customLeaveList = useMemo(() => {
     const standardKeys = ["cl", "sl", "el", "CL", "SL", "EL"];
@@ -614,14 +646,14 @@ export function LeaveCalendarPage({ isEmbedded = false }: { isEmbedded?: boolean
     const threshold = company.elWorkingDaysThreshold ?? 20;
 
     (employees || []).forEach((e) => {
-      const el = e.leaveBalances?.EL ?? 15;
-      const cl = e.leaveBalances?.CL ?? 10;
-      const sl = e.leaveBalances?.SL ?? 8;
+      const el = elEnabled ? (e.leaveBalances?.EL ?? 15) : 0;
+      const cl = clEnabled ? (e.leaveBalances?.CL ?? 10) : 0;
+      const sl = slEnabled ? (e.leaveBalances?.SL ?? 8) : 0;
       const counter = e.qualifyingWorkingDaysCounter ?? 0;
       totalEL += el;
       totalCL += cl;
       totalSL += sl;
-      if (counter >= Math.max(1, threshold - 5)) {
+      if (elEnabled && counter >= Math.max(1, threshold - 5)) {
         nearAccrualCount++;
       }
     });
@@ -634,7 +666,7 @@ export function LeaveCalendarPage({ isEmbedded = false }: { isEmbedded?: boolean
       totalPaid: totalEL + totalCL + totalSL,
       nearAccrualCount,
     };
-  }, [employees, company.elWorkingDaysThreshold]);
+  }, [employees, company.elWorkingDaysThreshold, elEnabled, clEnabled, slEnabled]);
 
   const handleExportLeaveCSV = () => {
     const customHeaders = customLeaveList.map((cl) => `"${cl.name} (${cl.code})"`);
@@ -643,17 +675,16 @@ export function LeaveCalendarPage({ isEmbedded = false }: { isEmbedded?: boolean
       "Employee Name",
       "Department",
       "Designation",
-      "Earned Leave (EL)",
-      "Qualifying Working Days Counter",
-      "Casual Leave (CL)",
-      "Sick Leave (SL)",
+      ...(elEnabled ? ["Earned Leave (EL)", "Qualifying Working Days Counter"] : []),
+      ...(clEnabled ? ["Casual Leave (CL)"] : []),
+      ...(slEnabled ? ["Sick Leave (SL)"] : []),
       ...customHeaders,
       "Total Available Paid Leaves",
     ];
     const rows = filteredEmpLeaves.map((e) => {
-      const el = e.leaveBalances?.EL ?? 15;
-      const cl = e.leaveBalances?.CL ?? 10;
-      const sl = e.leaveBalances?.SL ?? 8;
+      const el = elEnabled ? (e.leaveBalances?.EL ?? 15) : 0;
+      const cl = clEnabled ? (e.leaveBalances?.CL ?? 10) : 0;
+      const sl = slEnabled ? (e.leaveBalances?.SL ?? 8) : 0;
       const customVals = customLeaveList.map(
         (c) => e.leaveBalances?.[c.code] ?? c.policy.cycleQuota ?? 0
       );
@@ -667,10 +698,9 @@ export function LeaveCalendarPage({ isEmbedded = false }: { isEmbedded?: boolean
         `"${e.name}"`,
         `"${e.department || ""}"`,
         `"${e.designation || ""}"`,
-        el,
-        e.qualifyingWorkingDaysCounter ?? 0,
-        cl,
-        sl,
+        ...(elEnabled ? [el, e.qualifyingWorkingDaysCounter ?? 0] : []),
+        ...(clEnabled ? [cl] : []),
+        ...(slEnabled ? [sl] : []),
         ...customVals,
         totalPaid,
       ];
@@ -1467,29 +1497,35 @@ export function LeaveCalendarPage({ isEmbedded = false }: { isEmbedded?: boolean
               <Users className="h-5 w-5 text-muted-foreground/70" />
             </div>
 
-            <div className="flex items-center justify-between px-4 py-3 rounded-xl bg-primary/5 hover:bg-primary/10 border border-primary/30 transition-all">
-              <div>
-                <span className="text-[11px] text-primary block font-medium">Available EL</span>
-                <span className="text-lg font-bold text-primary">{empLeaveMetrics.totalEL} Days</span>
+            {elEnabled && (
+              <div className="flex items-center justify-between px-4 py-3 rounded-xl bg-primary/5 hover:bg-primary/10 border border-primary/30 transition-all">
+                <div>
+                  <span className="text-[11px] text-primary block font-medium">Available EL</span>
+                  <span className="text-lg font-bold text-primary">{empLeaveMetrics.totalEL} Days</span>
+                </div>
+                <Coins className="h-5 w-5 text-primary" />
               </div>
-              <Coins className="h-5 w-5 text-primary" />
-            </div>
+            )}
 
-            <div className="flex items-center justify-between px-4 py-3 rounded-xl bg-emerald-500/10 hover:bg-emerald-500/15 border border-emerald-500/30 transition-all">
-              <div>
-                <span className="text-[11px] text-emerald-700 dark:text-emerald-400 block font-medium">Available CL</span>
-                <span className="text-lg font-bold text-emerald-700 dark:text-emerald-400">{empLeaveMetrics.totalCL} Days</span>
+            {clEnabled && (
+              <div className="flex items-center justify-between px-4 py-3 rounded-xl bg-emerald-500/10 hover:bg-emerald-500/15 border border-emerald-500/30 transition-all">
+                <div>
+                  <span className="text-[11px] text-emerald-700 dark:text-emerald-400 block font-medium">Available CL</span>
+                  <span className="text-lg font-bold text-emerald-700 dark:text-emerald-400">{empLeaveMetrics.totalCL} Days</span>
+                </div>
+                <Tag className="h-5 w-5 text-emerald-600" />
               </div>
-              <Tag className="h-5 w-5 text-emerald-600" />
-            </div>
+            )}
 
-            <div className="flex items-center justify-between px-4 py-3 rounded-xl bg-sky-500/10 hover:bg-sky-500/15 border border-sky-500/30 transition-all">
-              <div>
-                <span className="text-[11px] text-sky-700 dark:text-sky-400 block font-medium">Available SL</span>
-                <span className="text-lg font-bold text-sky-700 dark:text-sky-400">{empLeaveMetrics.totalSL} Days</span>
+            {slEnabled && (
+              <div className="flex items-center justify-between px-4 py-3 rounded-xl bg-sky-500/10 hover:bg-sky-500/15 border border-sky-500/30 transition-all">
+                <div>
+                  <span className="text-[11px] text-sky-700 dark:text-sky-400 block font-medium">Available SL</span>
+                  <span className="text-lg font-bold text-sky-700 dark:text-sky-400">{empLeaveMetrics.totalSL} Days</span>
+                </div>
+                <ShieldCheck className="h-5 w-5 text-sky-600" />
               </div>
-              <ShieldCheck className="h-5 w-5 text-sky-600" />
-            </div>
+            )}
 
             <div className="col-span-2 lg:col-span-1 flex items-center justify-between px-4 py-3 rounded-xl bg-purple-500/10 hover:bg-purple-500/15 border border-purple-500/30 transition-all">
               <div>
@@ -1549,22 +1585,24 @@ export function LeaveCalendarPage({ isEmbedded = false }: { isEmbedded?: boolean
                     </DropdownMenuContent>
                   </DropdownMenu>
 
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    onClick={() => {
-                      const res = evaluateEarnedLeaveAccrual();
-                      if (res.affectedEmployees > 0) {
-                        toast.success(`Accrued +${res.creditedCount} EL days across ${res.affectedEmployees} employees!`);
-                      } else {
-                        toast.info("All employee working day counters are currently evaluated.");
-                      }
-                    }}
-                    className="h-9 text-xs rounded-xl font-semibold gap-1.5"
-                  >
-                    <RefreshCw className="h-3.5 w-3.5 text-primary" />
-                    <span>Evaluate & Accrue Now</span>
-                  </Button>
+                  {elEnabled && (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => {
+                        const res = evaluateEarnedLeaveAccrual();
+                        if (res.affectedEmployees > 0) {
+                          toast.success(`Accrued +${res.creditedCount} EL days across ${res.affectedEmployees} employees!`);
+                        } else {
+                          toast.info("All employee working day counters are currently evaluated.");
+                        }
+                      }}
+                      className="h-9 text-xs rounded-xl font-semibold gap-1.5"
+                    >
+                      <RefreshCw className="h-3.5 w-3.5 text-primary" />
+                      <span>Evaluate & Accrue Now</span>
+                    </Button>
+                  )}
 
                   <Button
                     size="sm"
@@ -1623,9 +1661,9 @@ export function LeaveCalendarPage({ isEmbedded = false }: { isEmbedded?: boolean
                   <thead className="bg-muted/40 text-muted-foreground uppercase text-[10px] tracking-wider border-b border-border/60">
                     <tr>
                       <th className="py-3 px-4 font-semibold">Employee</th>
-                      <th className="py-3 px-3 font-semibold">Earned Leave (EL)</th>
-                      <th className="py-3 px-3 font-semibold">Casual Leave (CL)</th>
-                      <th className="py-3 px-3 font-semibold">Sick Leave (SL)</th>
+                      {elEnabled && <th className="py-3 px-3 font-semibold">Earned Leave (EL)</th>}
+                      {clEnabled && <th className="py-3 px-3 font-semibold">Casual Leave (CL)</th>}
+                      {slEnabled && <th className="py-3 px-3 font-semibold">Sick Leave (SL)</th>}
                       {customLeaveList.map((cl) => (
                         <th key={cl.code} className="py-3 px-3 font-semibold">
                           {cl.name} ({cl.code})
@@ -1638,7 +1676,10 @@ export function LeaveCalendarPage({ isEmbedded = false }: { isEmbedded?: boolean
                   <tbody className="divide-y divide-border/60">
                     {filteredEmpLeaves.length === 0 ? (
                       <tr>
-                        <td colSpan={6 + customLeaveList.length} className="py-12 text-center text-muted-foreground">
+                        <td
+                          colSpan={3 + (elEnabled ? 1 : 0) + (clEnabled ? 1 : 0) + (slEnabled ? 1 : 0) + customLeaveList.length}
+                          className="py-12 text-center text-muted-foreground"
+                        >
                           <Users className="h-8 w-8 mx-auto mb-2 opacity-30" />
                           <p className="text-sm font-medium">No matching employees found</p>
                           <p className="text-xs">Try clearing the search query or department filter</p>
@@ -1646,9 +1687,9 @@ export function LeaveCalendarPage({ isEmbedded = false }: { isEmbedded?: boolean
                       </tr>
                     ) : (
                       filteredEmpLeaves.map((emp) => {
-                        const el = emp.leaveBalances?.EL ?? 15;
-                        const cl = emp.leaveBalances?.CL ?? 10;
-                        const sl = emp.leaveBalances?.SL ?? 8;
+                        const el = elEnabled ? (emp.leaveBalances?.EL ?? 15) : 0;
+                        const cl = clEnabled ? (emp.leaveBalances?.CL ?? 10) : 0;
+                        const sl = slEnabled ? (emp.leaveBalances?.SL ?? 8) : 0;
                         const customPaidTotal = customLeaveList
                           .filter((c) => c.paid !== false)
                           .reduce((sum, c) => sum + (emp.leaveBalances?.[c.code] ?? c.policy.cycleQuota ?? 0), 0);
@@ -1684,28 +1725,34 @@ export function LeaveCalendarPage({ isEmbedded = false }: { isEmbedded?: boolean
                               </div>
                             </td>
 
-                            <td className="py-3 px-3">
-                              <div className="flex items-center gap-2">
-                                <Badge className="bg-primary/10 text-primary hover:bg-primary/15 border-primary/20 text-xs font-bold px-2.5 py-0.5">
-                                  {el} Days
+                            {elEnabled && (
+                              <td className="py-3 px-3">
+                                <div className="flex items-center gap-2">
+                                  <Badge className="bg-primary/10 text-primary hover:bg-primary/15 border-primary/20 text-xs font-bold px-2.5 py-0.5">
+                                    {el} Days
+                                  </Badge>
+                                  <span className="font-mono text-xs font-semibold text-muted-foreground bg-muted/60 px-2 py-0.5 rounded-md border border-border/60">
+                                    {cycleDays}/{threshold}
+                                  </span>
+                                </div>
+                              </td>
+                            )}
+
+                            {clEnabled && (
+                              <td className="py-3 px-3">
+                                <Badge variant="outline" className="bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border-emerald-500/30 font-bold px-2 py-0.5">
+                                  {cl} Days
                                 </Badge>
-                                <span className="font-mono text-xs font-semibold text-muted-foreground bg-muted/60 px-2 py-0.5 rounded-md border border-border/60">
-                                  {cycleDays}/{threshold}
-                                </span>
-                              </div>
-                            </td>
+                              </td>
+                            )}
 
-                            <td className="py-3 px-3">
-                              <Badge variant="outline" className="bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border-emerald-500/30 font-bold px-2 py-0.5">
-                                {cl} Days
-                              </Badge>
-                            </td>
-
-                            <td className="py-3 px-3">
-                              <Badge variant="outline" className="bg-sky-500/10 text-sky-700 dark:text-sky-400 border-sky-500/30 font-bold px-2 py-0.5">
-                                {sl} Days
-                              </Badge>
-                            </td>
+                            {slEnabled && (
+                              <td className="py-3 px-3">
+                                <Badge variant="outline" className="bg-sky-500/10 text-sky-700 dark:text-sky-400 border-sky-500/30 font-bold px-2 py-0.5">
+                                  {sl} Days
+                                </Badge>
+                              </td>
+                            )}
 
                             {customLeaveList.map((c) => {
                               const bal = emp.leaveBalances?.[c.code] ?? c.policy.cycleQuota ?? 0;
@@ -1765,7 +1812,7 @@ export function LeaveCalendarPage({ isEmbedded = false }: { isEmbedded?: boolean
 
       {/* TAB 3: LEAVE POLICY TYPES & EARNED LEAVE SETTINGS */}
       {activeTab === "leave-policy" && (
-        <div className="space-y-6 max-w-5xl">
+        <div className="space-y-6 w-full">
           {/* Header Action Bar */}
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-2 border-b border-border/60">
             <div>
@@ -1812,14 +1859,18 @@ export function LeaveCalendarPage({ isEmbedded = false }: { isEmbedded?: boolean
           <div className="space-y-4">
             <div className="flex items-center gap-2">
               <span className="text-xs font-bold uppercase tracking-wider text-muted-foreground">Standard Statutory Leaves</span>
-              <Badge variant="outline" className="text-[10px] font-mono">3 Policies</Badge>
+              <Badge variant="outline" className="text-[10px] font-mono">{activeStandardCount}/3 Active</Badge>
             </div>
 
             {/* 1. Earned Leave (EL) Policy Card */}
-            <div className="rounded-2xl border border-border/60 bg-muted/15 p-6 space-y-5 shadow-2xs">
+            <div
+              className={`rounded-2xl border p-6 space-y-5 shadow-2xs transition-opacity ${
+                elEnabled ? "border-border/60 bg-muted/15" : "border-border/50 bg-muted/10 opacity-75"
+              }`}
+            >
               {/* Card Header matching Wireframe */}
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-2 flex-wrap">
                   <h3 className="text-base font-bold text-foreground tracking-tight">Earned Leave Policy</h3>
                   <Badge variant="outline" className="font-mono text-[10px] font-bold px-1.5 py-0">
                     EL
@@ -1827,13 +1878,34 @@ export function LeaveCalendarPage({ isEmbedded = false }: { isEmbedded?: boolean
                   <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full border bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border-emerald-500/30">
                     Paid
                   </span>
+                  <span
+                    className={`text-[10px] font-semibold px-2 py-0.5 rounded-full border ${
+                      elEnabled
+                        ? "bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border-emerald-500/30"
+                        : "bg-rose-500/10 text-rose-600 dark:text-rose-400 border-rose-500/30"
+                    }`}
+                  >
+                    {elEnabled ? "Enabled" : "Disabled"}
+                  </span>
                 </div>
 
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <div className="flex items-center gap-2 px-2.5 py-1 rounded-xl border border-border/70 bg-background/80">
+                    <span className="text-[11px] font-semibold text-muted-foreground">
+                      {elEnabled ? "Active" : "Disabled"}
+                    </span>
+                    <Switch
+                      checked={elEnabled}
+                      onCheckedChange={(checked) => handleToggleStandardLeave("EL", checked)}
+                      aria-label="Toggle Earned Leave Policy"
+                    />
+                  </div>
+
                   <Button
                     type="button"
                     variant="outline"
                     size="sm"
+                    disabled={!elEnabled}
                     onClick={() => {
                       const res = evaluateEarnedLeaveAccrual();
                       if (res.affectedEmployees > 0) {
@@ -1869,12 +1941,19 @@ export function LeaveCalendarPage({ isEmbedded = false }: { isEmbedded?: boolean
                 </div>
               </div>
 
+              {!elEnabled && (
+                <div className="rounded-xl border border-rose-500/25 bg-rose-500/5 px-3.5 py-2 text-xs text-rose-700 dark:text-rose-300 font-medium">
+                  Earned Leave Policy (EL) is disabled. Employees cannot apply for Earned Leave or Leave Encashment, and working-day accruals / year-end rollovers are paused.
+                </div>
+              )}
+
               {/* Row 1: Days Per Cycle & Allocation Accrual */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 sm:gap-8 items-center pt-1">
+              <div className={`grid grid-cols-1 sm:grid-cols-2 gap-4 sm:gap-8 items-center pt-1 ${!elEnabled ? "pointer-events-none opacity-60" : ""}`}>
                 <div className="flex items-center gap-3">
                   <Input
                     type="number"
                     min={1}
+                    disabled={!elEnabled}
                     value={company.elWorkingDaysThreshold ?? 20}
                     onChange={(e) =>
                       setCompany({ elWorkingDaysThreshold: Math.max(1, +e.target.value || 20) })
@@ -1889,6 +1968,7 @@ export function LeaveCalendarPage({ isEmbedded = false }: { isEmbedded?: boolean
                     type="number"
                     step="0.5"
                     min={0.5}
+                    disabled={!elEnabled}
                     value={company.elDaysEarnedPerCycle ?? 2}
                     onChange={(e) =>
                       setCompany({ elDaysEarnedPerCycle: Math.max(0.5, +e.target.value || 2) })
@@ -1915,8 +1995,9 @@ export function LeaveCalendarPage({ isEmbedded = false }: { isEmbedded?: boolean
               </div>
 
               {/* Row 2: [ Toggle ] Rollover / Carry Forward Policy (i) */}
-              <div className="flex items-center gap-3 pt-1">
+              <div className={`flex items-center gap-3 pt-1 ${!elEnabled ? "pointer-events-none opacity-60" : ""}`}>
                 <Switch
+                  disabled={!elEnabled}
                   checked={company.elCarryForwardEnabled !== false}
                   onCheckedChange={(checked) => setCompany({ elCarryForwardEnabled: checked })}
                 />
@@ -1932,13 +2013,13 @@ export function LeaveCalendarPage({ isEmbedded = false }: { isEmbedded?: boolean
               </div>
 
               {/* Row 3: [ Input ] Days Cap */}
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className={`flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${!elEnabled ? "pointer-events-none opacity-60" : ""}`}>
                 <div className="flex items-center gap-3">
                   <Input
                     type="number"
                     min={0}
                     placeholder="No Cap"
-                    disabled={company.elCarryForwardEnabled === false}
+                    disabled={!elEnabled || company.elCarryForwardEnabled === false}
                     value={company.elMaxCarryForwardDays ?? 20}
                     onChange={(e) =>
                       setCompany({ elMaxCarryForwardDays: Math.max(0, +e.target.value || 0) })
@@ -1952,6 +2033,7 @@ export function LeaveCalendarPage({ isEmbedded = false }: { isEmbedded?: boolean
                   type="button"
                   variant="destructive"
                   size="sm"
+                  disabled={!elEnabled}
                   onClick={() => setRolloverConfirmOpen(true)}
                   className="text-xs h-8 rounded-xl font-semibold gap-1.5 self-start sm:self-auto"
                 >
@@ -1961,8 +2043,9 @@ export function LeaveCalendarPage({ isEmbedded = false }: { isEmbedded?: boolean
               </div>
 
               {/* Row 4: [ Toggle ] Leave Encashment Policy (i) */}
-              <div className="flex items-center gap-3 pt-1">
+              <div className={`flex items-center gap-3 pt-1 ${!elEnabled ? "pointer-events-none opacity-60" : ""}`}>
                 <Switch
+                  disabled={!elEnabled}
                   checked={company.elEncashmentEnabled !== false}
                   onCheckedChange={(checked) => setCompany({ elEncashmentEnabled: checked })}
                 />
@@ -1974,7 +2057,7 @@ export function LeaveCalendarPage({ isEmbedded = false }: { isEmbedded?: boolean
               </div>
 
               {/* Row 5: Encashment sub-options (when enabled) */}
-              {company.elEncashmentEnabled !== false && (
+              {elEnabled && company.elEncashmentEnabled !== false && (
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 sm:gap-8 items-center pt-1">
                   <div className="flex items-center gap-3">
                     <Select
@@ -2016,6 +2099,8 @@ export function LeaveCalendarPage({ isEmbedded = false }: { isEmbedded?: boolean
               title="Casual Leave Policy"
               code="CL"
               paid={true}
+              enabled={clEnabled}
+              onToggleEnabled={(checked) => handleToggleStandardLeave("CL", checked)}
               policy={company.leavePolicies?.CL || DEFAULT_LEAVE_POLICIES.CL}
               onUpdate={(updated) =>
                 setCompany({
@@ -2041,6 +2126,8 @@ export function LeaveCalendarPage({ isEmbedded = false }: { isEmbedded?: boolean
               title="Sick Leave Policy"
               code="SL"
               paid={true}
+              enabled={slEnabled}
+              onToggleEnabled={(checked) => handleToggleStandardLeave("SL", checked)}
               policy={company.leavePolicies?.SL || DEFAULT_LEAVE_POLICIES.SL}
               onUpdate={(updated) =>
                 setCompany({
@@ -2171,7 +2258,7 @@ export function LeaveCalendarPage({ isEmbedded = false }: { isEmbedded?: boolean
 
       {/* TAB 3: PERMISSION POLICY TYPES */}
       {activeTab === "permission-policy" && (
-        <div className="space-y-6 max-w-5xl">
+        <div className="space-y-6 w-full">
           <Card className="rounded-2xl border-border bg-card shadow-xs">
             <CardHeader className="pb-4 border-b border-border/60">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
@@ -2379,7 +2466,7 @@ export function LeaveCalendarPage({ isEmbedded = false }: { isEmbedded?: boolean
 
       {/* TAB 4: ABSENCE OF WORK CONTROL (AWOL) */}
       {activeTab === "awol-control" && (
-        <div className="space-y-6 max-w-5xl">
+        <div className="space-y-6 w-full">
           <div className="rounded-2xl border border-rose-500/25 bg-card p-6 shadow-xs space-y-6">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
               <div className="flex items-start gap-3.5">
@@ -3084,66 +3171,80 @@ export function LeaveCalendarPage({ isEmbedded = false }: { isEmbedded?: boolean
           </DialogHeader>
 
           <div className="space-y-4 py-2">
-            <div className="grid grid-cols-3 gap-3">
-              <div className="space-y-1">
-                <Label className="text-xs font-semibold text-primary">Earned Leave (EL)</Label>
+            {(elEnabled || clEnabled || slEnabled) ? (
+              <div className="grid grid-cols-3 gap-3">
+                {elEnabled && (
+                  <div className="space-y-1">
+                    <Label className="text-xs font-semibold text-primary">Earned Leave (EL)</Label>
+                    <Input
+                      type="number"
+                      step="0.5"
+                      min="0"
+                      value={adjustForm.el}
+                      onChange={(e) => setAdjustForm((p) => ({ ...p, el: +e.target.value || 0 }))}
+                      className="text-xs h-9 text-center font-bold"
+                    />
+                    <span className="text-[10px] text-muted-foreground block text-center">Days</span>
+                  </div>
+                )}
+
+                {clEnabled && (
+                  <div className="space-y-1">
+                    <Label className="text-xs font-semibold text-emerald-600 dark:text-emerald-400">Casual Leave (CL)</Label>
+                    <Input
+                      type="number"
+                      step="0.5"
+                      min="0"
+                      value={adjustForm.cl}
+                      onChange={(e) => setAdjustForm((p) => ({ ...p, cl: +e.target.value || 0 }))}
+                      className="text-xs h-9 text-center font-bold"
+                    />
+                    <span className="text-[10px] text-muted-foreground block text-center">Days</span>
+                  </div>
+                )}
+
+                {slEnabled && (
+                  <div className="space-y-1">
+                    <Label className="text-xs font-semibold text-sky-600 dark:text-sky-400">Sick Leave (SL)</Label>
+                    <Input
+                      type="number"
+                      step="0.5"
+                      min="0"
+                      value={adjustForm.sl}
+                      onChange={(e) => setAdjustForm((p) => ({ ...p, sl: +e.target.value || 0 }))}
+                      className="text-xs h-9 text-center font-bold"
+                    />
+                    <span className="text-[10px] text-muted-foreground block text-center">Days</span>
+                  </div>
+                )}
+              </div>
+            ) : (
+              <div className="rounded-xl border border-border/60 bg-muted/20 p-3 text-xs text-muted-foreground">
+                All standard statutory leave policies (EL/CL/SL) are currently disabled.
+              </div>
+            )}
+
+            {elEnabled && (
+              <div className="space-y-1.5 p-3 rounded-xl border border-border bg-muted/20">
+                <div className="flex items-center justify-between">
+                  <Label className="text-xs font-medium">Qualifying Working Days Counter</Label>
+                  <span className="text-[11px] font-bold text-primary font-mono">
+                    {adjustForm.workingDays} / {company.elWorkingDaysThreshold ?? 20} days
+                  </span>
+                </div>
                 <Input
                   type="number"
-                  step="0.5"
+                  step="1"
                   min="0"
-                  value={adjustForm.el}
-                  onChange={(e) => setAdjustForm((p) => ({ ...p, el: +e.target.value || 0 }))}
-                  className="text-xs h-9 text-center font-bold"
+                  value={adjustForm.workingDays}
+                  onChange={(e) => setAdjustForm((p) => ({ ...p, workingDays: Math.max(0, +e.target.value || 0) }))}
+                  className="text-xs h-8"
                 />
-                <span className="text-[10px] text-muted-foreground block text-center">Days</span>
+                <p className="text-[10px] text-muted-foreground">
+                  Progress towards next cycle (+{company.elDaysEarnedPerCycle ?? 2} EL upon reaching {company.elWorkingDaysThreshold ?? 20} qualifying days).
+                </p>
               </div>
-
-              <div className="space-y-1">
-                <Label className="text-xs font-semibold text-emerald-600 dark:text-emerald-400">Casual Leave (CL)</Label>
-                <Input
-                  type="number"
-                  step="0.5"
-                  min="0"
-                  value={adjustForm.cl}
-                  onChange={(e) => setAdjustForm((p) => ({ ...p, cl: +e.target.value || 0 }))}
-                  className="text-xs h-9 text-center font-bold"
-                />
-                <span className="text-[10px] text-muted-foreground block text-center">Days</span>
-              </div>
-
-              <div className="space-y-1">
-                <Label className="text-xs font-semibold text-sky-600 dark:text-sky-400">Sick Leave (SL)</Label>
-                <Input
-                  type="number"
-                  step="0.5"
-                  min="0"
-                  value={adjustForm.sl}
-                  onChange={(e) => setAdjustForm((p) => ({ ...p, sl: +e.target.value || 0 }))}
-                  className="text-xs h-9 text-center font-bold"
-                />
-                <span className="text-[10px] text-muted-foreground block text-center">Days</span>
-              </div>
-            </div>
-
-            <div className="space-y-1.5 p-3 rounded-xl border border-border bg-muted/20">
-              <div className="flex items-center justify-between">
-                <Label className="text-xs font-medium">Qualifying Working Days Counter</Label>
-                <span className="text-[11px] font-bold text-primary font-mono">
-                  {adjustForm.workingDays} / {company.elWorkingDaysThreshold ?? 20} days
-                </span>
-              </div>
-              <Input
-                type="number"
-                step="1"
-                min="0"
-                value={adjustForm.workingDays}
-                onChange={(e) => setAdjustForm((p) => ({ ...p, workingDays: Math.max(0, +e.target.value || 0) }))}
-                className="text-xs h-8"
-              />
-              <p className="text-[10px] text-muted-foreground">
-                Progress towards next cycle (+{company.elDaysEarnedPerCycle ?? 2} EL upon reaching {company.elWorkingDaysThreshold ?? 20} qualifying days).
-              </p>
-            </div>
+            )}
 
             {customLeaveList.length > 0 && (
               <div className="space-y-2 pt-2 border-t border-border/60">
@@ -3187,12 +3288,12 @@ export function LeaveCalendarPage({ isEmbedded = false }: { isEmbedded?: boolean
                 updateEmployee(adjustingEmp.id, {
                   leaveBalances: {
                     ...(adjustingEmp.leaveBalances || {}),
-                    EL: Math.max(0, adjustForm.el),
-                    CL: Math.max(0, adjustForm.cl),
-                    SL: Math.max(0, adjustForm.sl),
+                    ...(elEnabled ? { EL: Math.max(0, adjustForm.el) } : {}),
+                    ...(clEnabled ? { CL: Math.max(0, adjustForm.cl) } : {}),
+                    ...(slEnabled ? { SL: Math.max(0, adjustForm.sl) } : {}),
                     ...adjustForm.customBalances,
                   },
-                  qualifyingWorkingDaysCounter: Math.max(0, adjustForm.workingDays),
+                  ...(elEnabled ? { qualifyingWorkingDaysCounter: Math.max(0, adjustForm.workingDays) } : {}),
                 });
                 await saveAllCompanySettings();
                 toast.success(`Updated leave balances for ${adjustingEmp.name}`);

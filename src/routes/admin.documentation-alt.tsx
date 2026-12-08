@@ -5081,7 +5081,7 @@ export default function DigitalDocumentationPage() {
               <div
                 className="space-y-3 text-slate-700 font-sans"
                 dangerouslySetInnerHTML={{
-                  __html: resolveDocumentTags(docContentHtml, selectedEmployee, company),
+                  __html: resolveDocumentTags(docContentHtml, selectedEmployee, company, undefined, docAssets),
                 }}
               />
 
@@ -6330,7 +6330,7 @@ function RealisticDocumentPaper({
     email: doc.employeeEmail,
   };
 
-  const resolvedHtml = resolveDocumentTags(doc.contentHtml, emp, company);
+  const resolvedHtml = resolveDocumentTags(doc.contentHtml, emp, company, undefined, docAssets);
   const lh = doc.letterhead;
   const ft = doc.footer;
 

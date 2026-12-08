@@ -6,7 +6,7 @@ import { ShiftRosterPage } from "./admin.shift-roster";
 import { CommonAttendancePage } from "./admin.common-attendance";
 import { EmployeeLeaveEncashmentView } from "@/components/payroll/EmployeeLeaveEncashmentView";
 import { cn } from "@/lib/utils";
-import { useStore, isMockEmployee, isFrozenEmployee, isActiveEmployee, getEmployeeBranchIds, type AttendanceRecord, type Employee, type ShiftType, type Device } from "@/lib/store";
+import { useStore, isMockEmployee, isFrozenEmployee, isActiveEmployee, getEmployeeBranchIds, isLeavePolicyEnabled, type AttendanceRecord, type Employee, type ShiftType, type Device } from "@/lib/store";
 import { useAuth } from "@/lib/auth";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -3872,21 +3872,23 @@ function EmployeeAttendanceDossierModal({
             <span>Attendance & Punch Log</span>
           </Button>
 
-          <Button
-            size="sm"
-            variant={dossierTab === "earned-leave" ? "default" : "outline"}
-            onClick={() => setDossierTab("earned-leave")}
-            className="text-xs h-9 rounded-xl font-semibold gap-1.5"
-          >
-            <Coins className="h-4 w-4 text-amber-500" />
-            <span>Earned Leave & Encashment</span>
-            <Badge variant="secondary" className="ml-1 text-[10px] px-1.5 py-0 font-bold">
-              {employee.leaveBalances?.EL ?? 15} EL
-            </Badge>
-          </Button>
+          {isLeavePolicyEnabled(company, "EL") && (
+            <Button
+              size="sm"
+              variant={dossierTab === "earned-leave" ? "default" : "outline"}
+              onClick={() => setDossierTab("earned-leave")}
+              className="text-xs h-9 rounded-xl font-semibold gap-1.5"
+            >
+              <Coins className="h-4 w-4 text-amber-500" />
+              <span>Earned Leave & Encashment</span>
+              <Badge variant="secondary" className="ml-1 text-[10px] px-1.5 py-0 font-bold">
+                {employee.leaveBalances?.EL ?? 15} EL
+              </Badge>
+            </Button>
+          )}
         </div>
 
-        {dossierTab === "earned-leave" ? (
+        {dossierTab === "earned-leave" && isLeavePolicyEnabled(company, "EL") ? (
           <EmployeeLeaveEncashmentView employee={employee} />
         ) : (
           <>

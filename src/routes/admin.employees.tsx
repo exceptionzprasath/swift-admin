@@ -1,6 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useStore, isMockEmployee, isFrozenEmployee, isActiveEmployee, resolveAttendanceProfile, getEmployeeBranchIds, type Employee, type EmployeeDocument, type EducationDocument, type PriorEmployerDoc, type FamilyMember, type EducationEntry, type ExperienceEntry, type PredefinedRole, type BiometricDeviceMapping, type Device } from "@/lib/store";
+import { useStore, isMockEmployee, isFrozenEmployee, isActiveEmployee, resolveAttendanceProfile, getEmployeeBranchIds, isLeavePolicyEnabled, type Employee, type EmployeeDocument, type EducationDocument, type PriorEmployerDoc, type FamilyMember, type EducationEntry, type ExperienceEntry, type PredefinedRole, type BiometricDeviceMapping, type Device } from "@/lib/store";
 import { computePayroll, inr } from "@/lib/payroll";
 import { aiNotify } from "@/lib/ai-guide-bus";
 import { generateAppointmentPDF, generateAppointmentPDFBlob } from "@/lib/pdf";
@@ -3970,8 +3970,10 @@ function EmployeeDocumentsDialog({
         {activeTab === "leave-ledger" && (
           <div className="space-y-4 py-2">
             {/* Balance Overview Cards */}
+            {(isLeavePolicyEnabled(company, "CL") || isLeavePolicyEnabled(company, "SL") || isLeavePolicyEnabled(company, "EL")) ? (
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               {/* Casual Leave */}
+              {isLeavePolicyEnabled(company, "CL") && (
               <div className="p-3 rounded-2xl border border-sky-500/30 bg-sky-500/5 space-y-1.5">
                 <div className="flex items-center justify-between text-xs">
                   <span className="font-semibold text-sky-700 dark:text-sky-300">Casual Leave (CL)</span>
@@ -3992,8 +3994,10 @@ function EmployeeDocumentsDialog({
                   </span>
                 </div>
               </div>
+              )}
 
               {/* Sick Leave */}
+              {isLeavePolicyEnabled(company, "SL") && (
               <div className="p-3 rounded-2xl border border-rose-500/30 bg-rose-500/5 space-y-1.5">
                 <div className="flex items-center justify-between text-xs">
                   <span className="font-semibold text-rose-700 dark:text-rose-300">Sick Leave (SL)</span>
@@ -4014,8 +4018,10 @@ function EmployeeDocumentsDialog({
                   </span>
                 </div>
               </div>
+              )}
 
               {/* Earned Leave */}
+              {isLeavePolicyEnabled(company, "EL") && (
               <div className="p-3 rounded-2xl border border-emerald-500/30 bg-emerald-500/5 space-y-1.5">
                 <div className="flex items-center justify-between text-xs">
                   <span className="font-semibold text-emerald-700 dark:text-emerald-300">Earned Leave (EL)</span>
@@ -4038,7 +4044,13 @@ function EmployeeDocumentsDialog({
                   </span>
                 </div>
               </div>
+              )}
             </div>
+            ) : (
+              <div className="p-4 rounded-2xl border border-border bg-muted/20 text-xs text-muted-foreground">
+                Standard statutory leave policies (CL/SL/EL) are currently disabled in Attendance → Leave Policy Configurations.
+              </div>
+            )}
 
             {/* Ledger Transactions Header & Filter */}
             <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2 pt-2">

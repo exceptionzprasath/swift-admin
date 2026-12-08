@@ -93,7 +93,7 @@ import type {
   LetterheadStyle,
   FooterStyle,
 } from "@/lib/digital-documents";
-import { DYNAMIC_FIELDS } from "@/lib/digital-documents";
+import { DYNAMIC_FIELDS, DYNAMIC_FIELD_CATEGORIES } from "@/lib/digital-documents";
 import { useActiveRolePermissions } from "@/lib/roles-permissions";
 import type { Employee, Company } from "@/lib/store";
 
@@ -179,6 +179,7 @@ export function DocWordEditor({
   const { canViewPayroll } = useActiveRolePermissions();
 
   // View & formatting states
+  const [fieldSearch, setFieldSearch] = useState("");
   const [activeFont, setActiveFont] = useState("Calibri, 'Segoe UI', Arial, sans-serif");
   const [activeFontSize, setActiveFontSize] = useState("14px");
   const [activeBlockType, setActiveBlockType] = useState("p");
@@ -962,7 +963,7 @@ export function DocWordEditor({
         {/* Insert Options: Smart Variables, Table, Elements */}
         <div className="flex items-center gap-1.5 ml-auto flex-wrap">
           {/* Insert Dynamic Field */}
-          <DropdownMenu>
+          <DropdownMenu onOpenChange={(open) => { if (!open) setFieldSearch(""); }}>
             <DropdownMenuTrigger asChild>
               <Button
                 type="button"
@@ -973,36 +974,72 @@ export function DocWordEditor({
                 <Sparkles className="h-3.5 w-3.5" /> Insert Field
               </Button>
             </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="w-64 max-h-80 overflow-y-auto text-xs">
-              <DropdownMenuLabel className="text-[10px] uppercase font-bold text-muted-foreground">
-                Employee Dynamic Tags
-              </DropdownMenuLabel>
-              {DYNAMIC_FIELDS.filter((f) => {
-                if (f.category !== "Employee") return false;
-                if (!canViewPayroll) {
-                  const t = `${f.tag} ${f.label}`.toLowerCase();
-                  if (t.includes("salary") || t.includes("ctc") || t.includes("basic") || t.includes("hra") || t.includes("pay")) {
-                    return false;
-                  }
-                }
-                return true;
-              }).map((f) => (
-                <DropdownMenuItem key={f.tag} onClick={() => insertTag(f.tag)}>
-                  <span className="font-mono font-semibold text-primary mr-1.5">{f.tag}</span>
-                  <span className="text-muted-foreground text-[11px] truncate">({f.label})</span>
-                </DropdownMenuItem>
-              ))}
+            <DropdownMenuContent align="end" className="w-80 max-h-[420px] overflow-y-auto text-xs p-0">
+              <div
+                className="sticky top-0 z-10 bg-popover p-2 border-b border-border/70"
+                onClick={(e) => e.stopPropagation()}
+                onKeyDown={(e) => e.stopPropagation()}
+              >
+                <Input
+                  value={fieldSearch}
+                  onChange={(e) => setFieldSearch(e.target.value)}
+                  placeholder="Search insert fields (e.g. bank, fnf, hra)..."
+                  className="h-7 text-xs"
+                />
+              </div>
 
-              <DropdownMenuSeparator />
-              <DropdownMenuLabel className="text-[10px] uppercase font-bold text-muted-foreground">
-                Company & Document Tags
-              </DropdownMenuLabel>
-              {DYNAMIC_FIELDS.filter((f) => f.category !== "Employee").map((f) => (
-                <DropdownMenuItem key={f.tag} onClick={() => insertTag(f.tag)}>
-                  <span className="font-mono font-semibold text-primary mr-1.5">{f.tag}</span>
-                  <span className="text-muted-foreground text-[11px] truncate">({f.label})</span>
-                </DropdownMenuItem>
-              ))}
+              <div className="p-1">
+                {(() => {
+                  const q = fieldSearch.trim().toLowerCase();
+                  const payrollCategories = new Set(["Salary Details", "F&F Additions", "F&F Deductions"]);
+                  const visibleCategories = DYNAMIC_FIELD_CATEGORIES.filter((cat) => {
+                    if (!canViewPayroll && payrollCategories.has(cat)) return false;
+                    return DYNAMIC_FIELDS.some(
+                      (f) =>
+                        f.category === cat &&
+                        (!q || f.label.toLowerCase().includes(q) || f.tag.toLowerCase().includes(q) || f.category.toLowerCase().includes(q))
+                    );
+                  });
+
+                  if (visibleCategories.length === 0) {
+                    return (
+                      <div className="py-6 text-center text-muted-foreground text-[11px]">
+                        No matching fields found for &ldquo;{fieldSearch}&rdquo;
+                      </div>
+                    );
+                  }
+
+                  return visibleCategories.map((cat, idx) => {
+                    const items = DYNAMIC_FIELDS.filter(
+                      (f) =>
+                        f.category === cat &&
+                        (!q || f.label.toLowerCase().includes(q) || f.tag.toLowerCase().includes(q) || f.category.toLowerCase().includes(q))
+                    );
+
+                    return (
+                      <React.Fragment key={cat}>
+                        {idx > 0 && <DropdownMenuSeparator />}
+                        <DropdownMenuLabel className="text-[10px] uppercase font-bold text-muted-foreground tracking-wider">
+                          {cat}
+                        </DropdownMenuLabel>
+                        {items.map((f) => (
+                          <DropdownMenuItem
+                            key={`${f.category}-${f.tag}`}
+                            onClick={() => {
+                              insertTag(f.tag);
+                              setFieldSearch("");
+                            }}
+                            className="flex items-center justify-between gap-2"
+                          >
+                            <span className="text-foreground font-medium truncate">{f.label}</span>
+                            <span className="font-mono text-[10px] font-semibold text-primary shrink-0">{f.tag}</span>
+                          </DropdownMenuItem>
+                        ))}
+                      </React.Fragment>
+                    );
+                  });
+                })()}
+              </div>
             </DropdownMenuContent>
           </DropdownMenu>
 

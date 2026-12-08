@@ -26,6 +26,8 @@ interface PeriodicLeavePolicyCardProps {
   paid?: boolean;
   description?: string;
   policy: PeriodicLeavePolicy;
+  enabled?: boolean;
+  onToggleEnabled?: (enabled: boolean) => void;
   onUpdate: (updated: PeriodicLeavePolicy) => void;
   onSave?: () => Promise<void>;
   onPreviewRun?: (type: string) => void;
@@ -39,12 +41,15 @@ export function PeriodicLeavePolicyCard({
   isCustom,
   paid,
   policy,
+  enabled,
+  onToggleEnabled,
   onUpdate,
   onSave,
   onPreviewRun,
   onDelete,
 }: PeriodicLeavePolicyCardProps) {
   const [saving, setSaving] = useState(false);
+  const isEnabled = enabled !== undefined ? enabled : policy.enabled !== false;
 
   const handleCycleChange = (cycle: "monthly" | "quarterly" | "half_yearly" | "annual") => {
     let defaultQuota = policy.cycleQuota;
@@ -78,7 +83,11 @@ export function PeriodicLeavePolicyCard({
   };
 
   return (
-    <div className="rounded-2xl border border-border/60 bg-muted/15 p-6 space-y-5 shadow-2xs">
+    <div
+      className={`rounded-2xl border p-6 space-y-5 shadow-2xs transition-opacity ${
+        isEnabled ? "border-border/60 bg-muted/15" : "border-border/50 bg-muted/10 opacity-75"
+      }`}
+    >
       {/* Card Header matching Wireframe */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div className="flex items-center gap-2.5 flex-wrap">
@@ -104,14 +113,39 @@ export function PeriodicLeavePolicyCard({
               {paid ? "Paid" : "Unpaid"}
             </span>
           )}
+          {onToggleEnabled && (
+            <span
+              className={`text-[10px] font-semibold px-2 py-0.5 rounded-full border ${
+                isEnabled
+                  ? "bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border-emerald-500/30"
+                  : "bg-rose-500/10 text-rose-600 dark:text-rose-400 border-rose-500/30"
+              }`}
+            >
+              {isEnabled ? "Enabled" : "Disabled"}
+            </span>
+          )}
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 flex-wrap">
+          {onToggleEnabled && (
+            <div className="flex items-center gap-2 px-2.5 py-1 rounded-xl border border-border/70 bg-background/80">
+              <span className="text-[11px] font-semibold text-muted-foreground">
+                {isEnabled ? "Active" : "Disabled"}
+              </span>
+              <Switch
+                checked={isEnabled}
+                onCheckedChange={(checked) => onToggleEnabled(checked)}
+                aria-label={`Toggle ${title}`}
+              />
+            </div>
+          )}
+
           {onPreviewRun && (
             <Button
               type="button"
               size="sm"
               variant="outline"
+              disabled={!isEnabled}
               onClick={() => onPreviewRun(leaveType)}
               className="text-xs h-8 rounded-xl font-semibold gap-1.5 shrink-0 shadow-xs"
             >
@@ -149,14 +183,22 @@ export function PeriodicLeavePolicyCard({
         </div>
       </div>
 
+      {/* Disabled Policy Notice */}
+      {!isEnabled && (
+        <div className="rounded-xl border border-rose-500/25 bg-rose-500/5 px-3.5 py-2 text-xs text-rose-700 dark:text-rose-300 font-medium">
+          {title} ({leaveType}) is disabled. Employees cannot view or apply for this leave type, and automated renewals are paused.
+        </div>
+      )}
+
       {/* Row 1: Days Per Cycle & Allocation Frequency */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 sm:gap-8 items-center pt-1">
+      <div className={`grid grid-cols-1 sm:grid-cols-2 gap-4 sm:gap-8 items-center pt-1 ${!isEnabled ? "pointer-events-none opacity-60" : ""}`}>
         {/* Left: [ Input ] Days Per Cycle */}
         <div className="flex items-center gap-3">
           <Input
             type="number"
             step="0.5"
             min="0.5"
+            disabled={!isEnabled}
             value={policy.cycleQuota}
             onChange={(e) =>
               onUpdate({
@@ -172,6 +214,7 @@ export function PeriodicLeavePolicyCard({
         {/* Right: [ Select v ] Allocation Frequency (i) */}
         <div className="flex items-center gap-3">
           <Select
+            disabled={!isEnabled}
             value={policy.renewalCycle}
             onValueChange={(val: "monthly" | "quarterly" | "half_yearly" | "annual") => handleCycleChange(val)}
           >
@@ -202,8 +245,9 @@ export function PeriodicLeavePolicyCard({
       </div>
 
       {/* Row 2: [ Toggle ] Rollover Policy (i) */}
-      <div className="flex items-center gap-3 pt-1">
+      <div className={`flex items-center gap-3 pt-1 ${!isEnabled ? "pointer-events-none opacity-60" : ""}`}>
         <Switch
+          disabled={!isEnabled}
           checked={policy.rolloverEnabled}
           onCheckedChange={(checked) =>
             onUpdate({
@@ -224,12 +268,12 @@ export function PeriodicLeavePolicyCard({
       </div>
 
       {/* Row 3: [ Input ] Days Cap */}
-      <div className="flex items-center gap-3">
+      <div className={`flex items-center gap-3 ${!isEnabled ? "pointer-events-none opacity-60" : ""}`}>
         <Input
           type="number"
           min="0"
           placeholder="No Cap"
-          disabled={!policy.rolloverEnabled}
+          disabled={!isEnabled || !policy.rolloverEnabled}
           value={policy.maxRolloverDays ?? ""}
           onChange={(e) =>
             onUpdate({
@@ -243,8 +287,9 @@ export function PeriodicLeavePolicyCard({
       </div>
 
       {/* Row 4: [ Toggle ] Mid-Cycle Joiner Proration (i) */}
-      <div className="flex items-center gap-3 pt-1">
+      <div className={`flex items-center gap-3 pt-1 ${!isEnabled ? "pointer-events-none opacity-60" : ""}`}>
         <Switch
+          disabled={!isEnabled}
           checked={policy.prorateNewJoiners !== false}
           onCheckedChange={(checked) =>
             onUpdate({

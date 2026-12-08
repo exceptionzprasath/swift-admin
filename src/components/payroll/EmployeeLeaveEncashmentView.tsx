@@ -1,5 +1,5 @@
 import { useState, useMemo } from "react";
-import { useStore, Employee, LeaveLedgerEntry } from "@/lib/store";
+import { isLeavePolicyEnabled, useStore, Employee, LeaveLedgerEntry } from "@/lib/store";
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Progress } from "@/components/ui/progress";
@@ -47,12 +47,15 @@ export function EmployeeLeaveEncashmentView({ employee, readOnly = false }: Empl
   const [submitting, setSubmitting] = useState(false);
 
   // Policy configurations
-  const accrualEnabled = company.elAccrualEnabled !== false;
+  const elEnabled = isLeavePolicyEnabled(company, "EL");
+  const clEnabled = isLeavePolicyEnabled(company, "CL");
+  const slEnabled = isLeavePolicyEnabled(company, "SL");
+  const accrualEnabled = elEnabled;
   const threshold = company.elWorkingDaysThreshold ?? 20;
   const daysPerCycle = company.elDaysEarnedPerCycle ?? 2;
   const carryForwardEnabled = company.elCarryForwardEnabled !== false;
   const maxCarryForward = company.elMaxCarryForwardDays ?? 20;
-  const encashmentEnabled = company.elEncashmentEnabled !== false;
+  const encashmentEnabled = elEnabled && company.elEncashmentEnabled !== false;
   const minBalanceRequired = company.elEncashmentMinBalanceRequired ?? 0;
   const calcBase = company.elEncashmentCalculationBase || "basic_plus_da";
 
@@ -172,8 +175,10 @@ export function EmployeeLeaveEncashmentView({ employee, readOnly = false }: Empl
   return (
     <div className="space-y-6">
       {/* 0. Periodic Leave Balances Cards: Casual Leave (CL) & Sick Leave (SL) */}
+      {(clEnabled || slEnabled) && (
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
         {/* Casual Leave (CL) Card */}
+        {clEnabled && (
         <Card className="rounded-3xl border-emerald-500/25 bg-gradient-to-br from-card via-card to-emerald-500/5 shadow-xs overflow-hidden">
           <CardHeader className="pb-3 border-b border-border/60">
             <div className="flex items-center justify-between">
@@ -210,8 +215,10 @@ export function EmployeeLeaveEncashmentView({ employee, readOnly = false }: Empl
             </div>
           </CardContent>
         </Card>
+        )}
 
         {/* Sick Leave (SL) Card */}
+        {slEnabled && (
         <Card className="rounded-3xl border-sky-500/25 bg-gradient-to-br from-card via-card to-sky-500/5 shadow-xs overflow-hidden">
           <CardHeader className="pb-3 border-b border-border/60">
             <div className="flex items-center justify-between">
@@ -248,9 +255,12 @@ export function EmployeeLeaveEncashmentView({ employee, readOnly = false }: Empl
             </div>
           </CardContent>
         </Card>
+        )}
       </div>
+      )}
 
       {/* 1. Main EL Balance & Live Progress Card */}
+      {elEnabled && (
       <Card className="rounded-3xl border-border bg-gradient-to-br from-card via-card to-primary/5 shadow-xs overflow-hidden">
         <CardHeader className="pb-3 border-b border-border/60">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -357,6 +367,7 @@ export function EmployeeLeaveEncashmentView({ employee, readOnly = false }: Empl
           </div>
         </CardContent>
       </Card>
+      )}
 
       {/* 2. Immutable Leave Ledger Audit History */}
       <Card className="rounded-3xl border-border bg-card shadow-xs">
@@ -382,33 +393,39 @@ export function EmployeeLeaveEncashmentView({ employee, readOnly = false }: Empl
               >
                 All Events
               </Button>
-              <Button
-                type="button"
-                size="sm"
-                variant={ledgerFilter === "CL" ? "secondary" : "ghost"}
-                onClick={() => setLedgerFilter("CL")}
-                className="h-7 text-[11px] px-2.5 rounded-lg font-semibold text-emerald-600 dark:text-emerald-400"
-              >
-                CL
-              </Button>
-              <Button
-                type="button"
-                size="sm"
-                variant={ledgerFilter === "SL" ? "secondary" : "ghost"}
-                onClick={() => setLedgerFilter("SL")}
-                className="h-7 text-[11px] px-2.5 rounded-lg font-semibold text-sky-600 dark:text-sky-400"
-              >
-                SL
-              </Button>
-              <Button
-                type="button"
-                size="sm"
-                variant={ledgerFilter === "EL" ? "secondary" : "ghost"}
-                onClick={() => setLedgerFilter("EL")}
-                className="h-7 text-[11px] px-2.5 rounded-lg font-semibold text-primary"
-              >
-                EL
-              </Button>
+              {clEnabled && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant={ledgerFilter === "CL" ? "secondary" : "ghost"}
+                  onClick={() => setLedgerFilter("CL")}
+                  className="h-7 text-[11px] px-2.5 rounded-lg font-semibold text-emerald-600 dark:text-emerald-400"
+                >
+                  CL
+                </Button>
+              )}
+              {slEnabled && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant={ledgerFilter === "SL" ? "secondary" : "ghost"}
+                  onClick={() => setLedgerFilter("SL")}
+                  className="h-7 text-[11px] px-2.5 rounded-lg font-semibold text-sky-600 dark:text-sky-400"
+                >
+                  SL
+                </Button>
+              )}
+              {elEnabled && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant={ledgerFilter === "EL" ? "secondary" : "ghost"}
+                  onClick={() => setLedgerFilter("EL")}
+                  className="h-7 text-[11px] px-2.5 rounded-lg font-semibold text-primary"
+                >
+                  EL
+                </Button>
+              )}
             </div>
           </div>
         </CardHeader>

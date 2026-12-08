@@ -2,6 +2,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import { useState, useMemo, useEffect } from "react";
 import {
   useStore,
+  isLeavePolicyEnabled,
   type UnifiedRequest,
   type LeaveRequest,
   type DocRequest,
@@ -389,6 +390,10 @@ function UnifiedRequestsHubPage() {
 
     try {
       const isEncashment = raiseForm.category === "leave_encashment";
+      if (isEncashment && (!isLeavePolicyEnabled(company, "EL") || company.elEncashmentEnabled === false)) {
+        toast.error("Earned Leave (EL) or Leave Encashment is disabled in Leave Policy settings.");
+        return;
+      }
       const requestedDays = isEncashment ? (parseFloat(raiseForm.amountOrDays) || 1) : undefined;
       const currentEL = emp.leaveBalances?.EL ?? 15;
       const wd = company.workingDaysPerMonth || 26;
@@ -835,7 +840,7 @@ function UnifiedRequestsHubPage() {
                 </TabsTrigger>
               )}
 
-              {canViewLeaves && canViewPayroll && (
+              {canViewLeaves && canViewPayroll && ((isLeavePolicyEnabled(company, "EL") && company.elEncashmentEnabled !== false) || kpis.encashmentPending > 0) && (
                 <TabsTrigger
                   value="leave_encashment"
                   title="Earned Leave Encashment Requests"
@@ -1784,7 +1789,9 @@ function UnifiedRequestsHubPage() {
                       {canViewDocumentation && <SelectItem value="document">Document Certificate</SelectItem>}
                       {canViewShiftRoster && <SelectItem value="compoff">Comp-Off & Swap</SelectItem>}
                       <SelectItem value="grievance">Grievance Ticket</SelectItem>
-                      <SelectItem value="leave_encashment">Earned Leave Encashment</SelectItem>
+                      {isLeavePolicyEnabled(company, "EL") && company.elEncashmentEnabled !== false && (
+                        <SelectItem value="leave_encashment">Earned Leave Encashment</SelectItem>
+                      )}
                     </SelectContent>
                   </Select>
                 </div>

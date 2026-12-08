@@ -4,6 +4,7 @@ import { type Employee, type Company, useStore, getBackendUrl } from "@/lib/stor
 import {
   useDigitalDocStore,
   PRESET_DOCUMENTS,
+  resolveDocumentTags,
   type DigitalDocument,
 } from "@/lib/digital-documents";
 import { useAuth } from "@/lib/auth";
@@ -129,46 +130,26 @@ export function resolveAppointmentPlaceholders(
     ? employee.doj
     : (employee as any).joiningDate || nowStr;
 
-  const replacements: Record<string, string> = {
-    "{{employee_name}}": employee.name || "Employee Name",
-    "{{name}}": employee.name || "Employee Name",
-    "{{emp_code}}": employee.empCode || "EMP-001",
-    "{{empCode}}": employee.empCode || "EMP-001",
-    "{{employee_code}}": employee.empCode || "EMP-001",
-    "{{designation}}": employee.designation || "Staff Member",
-    "{{role}}": employee.designation || "Staff Member",
-    "{{department}}": employee.department || "General",
-    "{{date_of_joining}}": dojFormatted,
-    "{{doj}}": dojFormatted,
-    "{{joining_date}}": dojFormatted,
-    "{{manager_name}}": employee.reportingManager || (employee as any).reportingTo || "Managing Director",
-    "{{salary}}": formattedCTC,
-    "{{annualCTC}}": formatInrForPdf(annualCTC),
-    "{{monthlyCTC}}": formatInrForPdf(monthlyCTC),
-    "{{gross}}": formatInrForPdf(p.gross || monthlyCTC),
-    "{{employee_email}}": employee.email || (employee as any).workEmail || "employee@company.com",
-    "{{employee_phone}}": employee.phone || "+91 98765 43210",
-    "{{employee_address}}": employee.address || (employee as any).addressLine1 || "Tamil Nadu, India",
-    "{{company_name}}": compName,
-    "{{company}}": compName,
-    "{{company_address}}": compAddress,
-    "{{company_email}}": compEmail,
-    "{{company_phone}}": compPhone,
-    "{{authorized_signatory}}": (company as any)?.authorizedSignatory || "Managing Director",
-    "{{current_date}}": nowStr,
-    "{{today}}": nowStr,
-    "{{reference_no}}": refNo,
-  };
-
-  let resolved = rawTemplate;
-  for (const [key, val] of Object.entries(replacements)) {
-    const escaped = key.replace(/[{()}]/g, "\\$&");
-    resolved = resolved.replace(new RegExp(escaped, "g"), val);
-  }
-
-  // Strip editor artifacts
-  resolved = resolved.replace(/<button[^>]*class=["'][^"']*delete-payslip-btn[^"']*["'][^>]*>[\s\S]*?<\/button>/gi, "");
-  return resolved;
+  // Resolve all standard & extended insert-field tags first via shared resolver, then apply appointment-specific aliases
+  return resolveDocumentTags(rawTemplate, employee, safeComp, {
+    reference_no: refNo,
+    date_of_joining: dojFormatted,
+    doj: dojFormatted,
+    joining_date: dojFormatted,
+    annualCTC: formatInrForPdf(annualCTC),
+    monthlyCTC: formatInrForPdf(monthlyCTC),
+    gross: formatInrForPdf(p.gross || monthlyCTC),
+    salary: formattedCTC,
+    ctc: formattedCTC,
+    role: employee.designation || "Staff Member",
+    company_name: compName,
+    company: compName,
+    company_address: compAddress,
+    company_email: compEmail,
+    company_phone: compPhone,
+    current_date: nowStr,
+    today: nowStr,
+  });
 }
 
 /**

@@ -332,6 +332,8 @@ export type LeaveType = {
   paid?: boolean;
   code?: string;
   isCustom?: boolean;
+  /** Whether employees and payroll can use this leave type (defaults to true) */
+  enabled?: boolean;
   /**
    * @deprecated Retained for legacy balance checks. New permission policies use PermissionType.
    */
@@ -478,6 +480,7 @@ export type PeriodicLeavePolicy = {
   rolloverEnabled: boolean; // default: true
   maxRolloverDays?: number; // optional cap
   prorateNewJoiners?: boolean; // default: true
+  enabled?: boolean; // default: true
 };
 
 export type LeavePoliciesConfig = {
@@ -493,6 +496,7 @@ export const DEFAULT_LEAVE_POLICIES: LeavePoliciesConfig = {
     rolloverEnabled: true,
     maxRolloverDays: undefined,
     prorateNewJoiners: true,
+    enabled: true,
   },
   SL: {
     renewalCycle: "half_yearly",
@@ -500,8 +504,66 @@ export const DEFAULT_LEAVE_POLICIES: LeavePoliciesConfig = {
     rolloverEnabled: true,
     maxRolloverDays: undefined,
     prorateNewJoiners: true,
+    enabled: true,
   },
 };
+
+const STANDARD_LEAVE_DEFAULTS: Record<"CL" | "SL" | "EL", { id: string; name: string; days: number }> = {
+  CL: { id: "cl", name: "Casual Leave", days: 12 },
+  SL: { id: "sl", name: "Sick Leave", days: 12 },
+  EL: { id: "el", name: "Earned Leave", days: 15 },
+};
+
+/** Returns true unless a leave policy (EL/CL/SL or custom code) is explicitly disabled. */
+export function isLeavePolicyEnabled(
+  company: Partial<Company> | null | undefined,
+  code: string
+): boolean {
+  if (!company) return true;
+  const upper = String(code || "").trim().toUpperCase();
+  const lower = upper.toLowerCase();
+
+  const matchedType = (company.leaveTypes || []).find(
+    (lt) =>
+      String(lt.code || "").trim().toUpperCase() === upper ||
+      String(lt.id || "").trim().toLowerCase() === lower ||
+      (upper === "CL" && String(lt.name || "").toLowerCase().includes("casual")) ||
+      (upper === "SL" && String(lt.name || "").toLowerCase().includes("sick")) ||
+      (upper === "EL" && String(lt.name || "").toLowerCase().includes("earned"))
+  );
+  if (matchedType && matchedType.enabled === false) return false;
+
+  if (upper === "EL") {
+    return company.elEnabled !== false && company.elAccrualEnabled !== false;
+  }
+
+  const policy = company.leavePolicies?.[upper];
+  if (policy && policy.enabled === false) return false;
+  return true;
+}
+
+/** Keeps company.leaveTypes synchronized when EL/CL/SL enable state changes. */
+export function syncStandardLeaveTypeEnabled(
+  leaveTypes: LeaveType[] | undefined,
+  code: "CL" | "SL" | "EL",
+  enabled: boolean
+): LeaveType[] {
+  const list = [...(leaveTypes || [])];
+  const lower = code.toLowerCase();
+  const meta = STANDARD_LEAVE_DEFAULTS[code];
+  const idx = list.findIndex(
+    (lt) =>
+      String(lt.id || "").toLowerCase() === lower ||
+      String(lt.code || "").toUpperCase() === code ||
+      String(lt.name || "").toLowerCase().includes(meta.name.split(" ")[0].toLowerCase())
+  );
+  if (idx >= 0) {
+    list[idx] = { ...list[idx], code: list[idx].code || code, enabled };
+  } else {
+    list.push({ id: meta.id, code, name: meta.name, days: meta.days, paid: true, enabled });
+  }
+  return list;
+}
 
 export type Company = {
   id?: string;
@@ -582,6 +644,7 @@ export type Company = {
   appointmentTemplate: string;
   branches: Branch[];
   /** Dynamic Earned Leave (EL) Policy Engine */
+  elEnabled?: boolean;
   elAccrualEnabled?: boolean;
   elWorkingDaysThreshold?: number; // default: 20
   elDaysEarnedPerCycle?: number;   // default: 2
@@ -1675,6 +1738,7 @@ const defaultCompany: Company = {
     { id: "sl", name: "Sick Leave", days: 12, paid: true },
     { id: "el", name: "Earned Leave", days: 15, paid: true },
   ],
+  elEnabled: true,
   elAccrualEnabled: true,
   elWorkingDaysThreshold: 20,
   elDaysEarnedPerCycle: 2,
@@ -4923,7 +4987,7 @@ export const useStore = create<State>()(
       evaluateEarnedLeaveAccrual: (targetEmployeeId?: string) => {
         const state = get();
         const company = state.company;
-        if (company.elAccrualEnabled === false) return { creditedCount: 0, affectedEmployees: 0 };
+        if (!isLeavePolicyEnabled(company, "EL")) return { creditedCount: 0, affectedEmployees: 0 };
 
         const threshold = company.elWorkingDaysThreshold ?? 20;
         const daysPerCycle = company.elDaysEarnedPerCycle ?? 2;
@@ -5011,6 +5075,9 @@ export const useStore = create<State>()(
       processYearEndLeaveRollover: () => {
         const state = get();
         const company = state.company;
+        if (!isLeavePolicyEnabled(company, "EL")) {
+          return { rolledOverEmployees: 0, totalLapsedDays: 0, totalCarriedDays: 0 };
+        }
         const now = new Date().toISOString();
         const todayStr = now.slice(0, 10);
         const carryForwardEnabled = company.elCarryForwardEnabled !== false;
@@ -5111,7 +5178,7 @@ export const useStore = create<State>()(
 
         for (const lt of leaveTypesToProcess) {
           const policy = policies[lt] || DEFAULT_LEAVE_POLICIES[lt];
-          if (!policy) continue;
+          if (!policy || !isLeavePolicyEnabled(company, lt)) continue;
           let isBoundary = false;
           let periodLabel = "";
 

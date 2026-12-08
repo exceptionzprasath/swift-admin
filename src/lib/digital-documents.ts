@@ -1,6 +1,8 @@
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
 import { getBackendUrl, type Company, type Employee } from "./store";
+import { computePayroll } from "./payroll";
+import { numberToWordsIndian } from "./pdf";
 
 function getActiveTenantId(): string {
   if (typeof window !== "undefined") {
@@ -726,79 +728,375 @@ Designation: <strong>{{designation}}</strong> — {{department}}</p>
 // Dynamic Variables List & Resolver
 // ============================================================
 
+export type DynamicFieldCategory =
+  | "Employee Details"
+  | "Employment Details"
+  | "Company Details"
+  | "Salary Details"
+  | "Document Details"
+  | "Exit Details"
+  | "Signature Details"
+  | "Additional Options"
+  | "F&F Additions"
+  | "F&F Deductions";
+
 export interface DynamicFieldDef {
   tag: string;
   label: string;
-  category: "Employee" | "Company" | "Document";
+  category: DynamicFieldCategory;
   sampleValue: string;
 }
 
+export const DYNAMIC_FIELD_CATEGORIES: DynamicFieldCategory[] = [
+  "Employee Details",
+  "Employment Details",
+  "Company Details",
+  "Salary Details",
+  "Document Details",
+  "Exit Details",
+  "Signature Details",
+  "Additional Options",
+  "F&F Additions",
+  "F&F Deductions",
+];
+
 export const DYNAMIC_FIELDS: DynamicFieldDef[] = [
-  // Employee
-  { tag: "{{employee_name}}", label: "Employee Full Name", category: "Employee", sampleValue: "Jawahar Kumar" },
-  { tag: "{{emp_code}}", label: "Employee Code / ID", category: "Employee", sampleValue: "EMP-1024" },
-  { tag: "{{designation}}", label: "Designation / Role", category: "Employee", sampleValue: "Business Development Manager" },
-  { tag: "{{department}}", label: "Department", category: "Employee", sampleValue: "Sales & Marketing" },
-  { tag: "{{date_of_joining}}", label: "Date of Joining", category: "Employee", sampleValue: "01 Oct 2024" },
-  { tag: "{{manager_name}}", label: "Reporting Manager", category: "Employee", sampleValue: "Arunachalam S." },
-  { tag: "{{salary}}", label: "Annual Salary / CTC", category: "Employee", sampleValue: "₹ 7,50,000" },
-  { tag: "{{employee_email}}", label: "Employee Email", category: "Employee", sampleValue: "jawahar.k@swift.io" },
-  { tag: "{{employee_phone}}", label: "Employee Phone", category: "Employee", sampleValue: "+91 98765 43210" },
+  // 1. Employee Details
+  { tag: "{{employee_name}}", label: "Employee Name", category: "Employee Details", sampleValue: "Jawahar Kumar" },
+  { tag: "{{emp_code}}", label: "Employee ID", category: "Employee Details", sampleValue: "EMP-1024" },
+  { tag: "{{father_name}}", label: "Father's Name", category: "Employee Details", sampleValue: "Rajendran K." },
+  { tag: "{{date_of_birth}}", label: "Date of Birth", category: "Employee Details", sampleValue: "15 May 1996" },
+  { tag: "{{gender}}", label: "Gender", category: "Employee Details", sampleValue: "Male" },
+  { tag: "{{employee_phone}}", label: "Mobile Number", category: "Employee Details", sampleValue: "+91 98765 43210" },
+  { tag: "{{employee_email}}", label: "Email ID", category: "Employee Details", sampleValue: "jawahar.k@swift.io" },
+  { tag: "{{employee_address}}", label: "Employee Address", category: "Employee Details", sampleValue: "Flat 402, Green Meadows, Chennai" },
 
-  // Company
-  { tag: "{{company_name}}", label: "Company Name", category: "Company", sampleValue: "SWIFT Technologies Pvt. Ltd." },
-  { tag: "{{company_address}}", label: "Company Address", category: "Company", sampleValue: "Block 4, Tech Park, Chennai 600096" },
-  { tag: "{{company_email}}", label: "Company Email", category: "Company", sampleValue: "hr@swift-technologies.com" },
-  { tag: "{{company_phone}}", label: "Company Phone", category: "Company", sampleValue: "+91 44 2876 5400" },
-  { tag: "{{authorized_signatory}}", label: "Authorized Signatory", category: "Company", sampleValue: "Director — Human Resources" },
+  // 2. Employment Details
+  { tag: "{{department}}", label: "Department", category: "Employment Details", sampleValue: "Sales & Marketing" },
+  { tag: "{{designation}}", label: "Designation", category: "Employment Details", sampleValue: "Business Development Manager" },
+  { tag: "{{employee_type}}", label: "Employee Type", category: "Employment Details", sampleValue: "Full-Time Regular" },
+  { tag: "{{date_of_joining}}", label: "Date of Joining", category: "Employment Details", sampleValue: "01 Oct 2024" },
+  { tag: "{{confirmation_date}}", label: "Confirmation Date", category: "Employment Details", sampleValue: "01 Apr 2025" },
+  { tag: "{{probation_period}}", label: "Probation Period", category: "Employment Details", sampleValue: "6 Months" },
+  { tag: "{{manager_name}}", label: "Reporting Manager", category: "Employment Details", sampleValue: "Arunachalam S." },
+  { tag: "{{branch_name}}", label: "Branch Name", category: "Employment Details", sampleValue: "Head Office" },
 
-  // Document
-  { tag: "{{current_date}}", label: "Current / Issue Date", category: "Document", sampleValue: new Date().toLocaleDateString("en-IN", { day: "2-digit", month: "long", year: "numeric" }) },
-  { tag: "{{effective_date}}", label: "Effective Date", category: "Document", sampleValue: "01 October 2026" },
-  { tag: "{{reference_no}}", label: "Document Reference Number", category: "Document", sampleValue: "SWIFT/HR/2026/DOC-482" },
+  // 3. Company Details
+  { tag: "{{company_name}}", label: "Company Name", category: "Company Details", sampleValue: "SWIFT Technologies Pvt. Ltd." },
+  { tag: "{{company_address}}", label: "Company Address", category: "Company Details", sampleValue: "Block 4, Tech Park, Chennai 600096" },
+  { tag: "{{company_logo}}", label: "Company Logo", category: "Company Details", sampleValue: "[Company Logo]" },
+  { tag: "{{company_email}}", label: "Company Email", category: "Company Details", sampleValue: "hr@swift-technologies.com" },
+  { tag: "{{company_phone}}", label: "Company Phone", category: "Company Details", sampleValue: "+91 44 2876 5400" },
+
+  // 4. Salary Details
+  { tag: "{{basic_salary}}", label: "Basic Salary", category: "Salary Details", sampleValue: "₹ 25,000" },
+  { tag: "{{hra}}", label: "HRA", category: "Salary Details", sampleValue: "₹ 12,500" },
+  { tag: "{{da}}", label: "DA", category: "Salary Details", sampleValue: "₹ 5,000" },
+  { tag: "{{other_allowances}}", label: "Other Allowances", category: "Salary Details", sampleValue: "₹ 20,000" },
+  { tag: "{{gross_salary}}", label: "Gross Salary", category: "Salary Details", sampleValue: "₹ 62,500" },
+  { tag: "{{salary}}", label: "CTC (Annual Salary / CTC)", category: "Salary Details", sampleValue: "₹ 7,50,000" },
+  { tag: "{{net_salary}}", label: "Net Salary", category: "Salary Details", sampleValue: "₹ 58,400" },
+  { tag: "{{salary_in_words}}", label: "Salary in Words", category: "Salary Details", sampleValue: "Rupees Seven Lakh Fifty Thousand Only" },
+  { tag: "{{increment_amount}}", label: "Increment Amount", category: "Salary Details", sampleValue: "₹ 5,000" },
+  { tag: "{{revised_salary}}", label: "Revised Salary", category: "Salary Details", sampleValue: "₹ 67,500" },
+
+  // 5. Document Details
+  { tag: "{{document_date}}", label: "Document Date", category: "Document Details", sampleValue: new Date().toLocaleDateString("en-IN", { day: "2-digit", month: "long", year: "numeric" }) },
+  { tag: "{{reference_no}}", label: "Document Number", category: "Document Details", sampleValue: "SWIFT/HR/2026/DOC-482" },
+  { tag: "{{effective_date}}", label: "Effective Date", category: "Document Details", sampleValue: "01 October 2026" },
+
+  // 6. Exit Details
+  { tag: "{{last_working_date}}", label: "Last Working Date", category: "Exit Details", sampleValue: "31 December 2026" },
+  { tag: "{{relieving_date}}", label: "Relieving Date", category: "Exit Details", sampleValue: "31 December 2026" },
+  { tag: "{{notice_period}}", label: "Notice Period", category: "Exit Details", sampleValue: "30 Days" },
+
+  // 7. Signature Details
+  { tag: "{{hr_name}}", label: "HR Name", category: "Signature Details", sampleValue: "Priya Darshini" },
+  { tag: "{{hr_designation}}", label: "HR Designation", category: "Signature Details", sampleValue: "Head of Human Resources" },
+  { tag: "{{manager_name}}", label: "Manager Name", category: "Signature Details", sampleValue: "Arunachalam S." },
+  { tag: "{{authorized_signature}}", label: "Authorized Signature", category: "Signature Details", sampleValue: "Director — Human Resources" },
+  { tag: "{{company_seal}}", label: "Company Seal", category: "Signature Details", sampleValue: "[Official Company Seal]" },
+
+  // 8. Additional Options
+  { tag: "{{current_date}}", label: "Current Date", category: "Additional Options", sampleValue: new Date().toLocaleDateString("en-IN", { day: "2-digit", month: "long", year: "numeric" }) },
+  { tag: "{{current_month}}", label: "Current Month", category: "Additional Options", sampleValue: new Date().toLocaleDateString("en-IN", { month: "long" }) },
+  { tag: "{{current_year}}", label: "Current Year", category: "Additional Options", sampleValue: String(new Date().getFullYear()) },
+  { tag: "{{employee_photo}}", label: "Employee Photo", category: "Additional Options", sampleValue: "[Employee Photo]" },
+  { tag: "{{work_location}}", label: "Work Location", category: "Additional Options", sampleValue: "Chennai, Tamil Nadu" },
+  { tag: "{{shift_name}}", label: "Shift Name", category: "Additional Options", sampleValue: "General Shift (09:00 - 18:00)" },
+  { tag: "{{weekly_off}}", label: "Weekly Off", category: "Additional Options", sampleValue: "Sunday" },
+  { tag: "{{leave_balance}}", label: "Leave Balance", category: "Additional Options", sampleValue: "CL: 10 | SL: 8 | EL: 15" },
+  { tag: "{{total_working_days}}", label: "Total Working Days", category: "Additional Options", sampleValue: "26" },
+  { tag: "{{bank_details}}", label: "Bank Details", category: "Additional Options", sampleValue: "HDFC Bank · A/C XXXX1234 · IFSC HDFC0000123" },
+  { tag: "{{aadhaar_number}}", label: "Aadhaar Number", category: "Additional Options", sampleValue: "XXXX XXXX 9012" },
+
+  // 9. Full & Final Settlement — Additions
+  { tag: "{{fnf_leave_encashment_amount}}", label: "1. Leave Encashment Amount", category: "F&F Additions", sampleValue: "₹ 0" },
+  { tag: "{{fnf_pending_incentives}}", label: "2. Pending Incentives", category: "F&F Additions", sampleValue: "₹ 0" },
+  { tag: "{{fnf_bonus_amount}}", label: "3. Bonus Amount", category: "F&F Additions", sampleValue: "₹ 0" },
+  { tag: "{{fnf_overtime_amount}}", label: "4. Overtime Amount", category: "F&F Additions", sampleValue: "₹ 0" },
+  { tag: "{{fnf_arrears_amount}}", label: "5. Arrears Amount", category: "F&F Additions", sampleValue: "₹ 0" },
+  { tag: "{{fnf_comp_off_encashment}}", label: "6. Compensatory Off Encashment", category: "F&F Additions", sampleValue: "₹ 0" },
+  { tag: "{{fnf_gratuity_amount}}", label: "7. Gratuity Amount", category: "F&F Additions", sampleValue: "₹ 0" },
+  { tag: "{{fnf_reimbursement_amount}}", label: "8. Reimbursement Amount", category: "F&F Additions", sampleValue: "₹ 0" },
+  { tag: "{{fnf_pending_commission}}", label: "9. Pending Commission", category: "F&F Additions", sampleValue: "₹ 0" },
+  { tag: "{{fnf_other_payable_amount}}", label: "10. Other Payable Amount", category: "F&F Additions", sampleValue: "₹ 0" },
+
+  // 10. Full & Final Settlement — Deductions
+  { tag: "{{fnf_notice_period_recovery}}", label: "1. Notice Period Recovery", category: "F&F Deductions", sampleValue: "₹ 0" },
+  { tag: "{{fnf_salary_advance_recovery}}", label: "2. Salary Advance Recovery", category: "F&F Deductions", sampleValue: "₹ 0" },
+  { tag: "{{fnf_loan_recovery}}", label: "3. Loan Recovery", category: "F&F Deductions", sampleValue: "₹ 0" },
+  { tag: "{{fnf_loss_of_pay_deduction}}", label: "4. Loss of Pay Deduction", category: "F&F Deductions", sampleValue: "₹ 0" },
+  { tag: "{{fnf_unserved_notice_period_deduction}}", label: "5. Unserved Notice Period Deduction", category: "F&F Deductions", sampleValue: "₹ 0" },
+  { tag: "{{fnf_excess_leave_taken_recovery}}", label: "6. Excess Leave Taken Recovery", category: "F&F Deductions", sampleValue: "₹ 0" },
+  { tag: "{{fnf_asset_damage_recovery}}", label: "7. Asset Damage Recovery", category: "F&F Deductions", sampleValue: "₹ 0" },
+  { tag: "{{fnf_property_non_return_recovery}}", label: "8. Company Property Non-Return Recovery", category: "F&F Deductions", sampleValue: "₹ 0" },
+  { tag: "{{fnf_pending_expense_recovery}}", label: "9. Pending Expense Recovery", category: "F&F Deductions", sampleValue: "₹ 0" },
+  { tag: "{{fnf_other_deductions}}", label: "10. Other Deductions", category: "F&F Deductions", sampleValue: "₹ 0" },
 ];
 
 export function resolveDocumentTags(
   template: string,
   employee?: Partial<Employee> | null,
   company?: Partial<Company> | null,
-  extraVars?: Record<string, string>
+  extraVars?: Record<string, string>,
+  docAssets?: any
 ): string {
   if (!template) return "";
 
-  const nowStr = new Date().toLocaleDateString("en-IN", { day: "2-digit", month: "long", year: "numeric" });
-  
+  const now = new Date();
+  const nowStr = now.toLocaleDateString("en-IN", { day: "2-digit", month: "long", year: "numeric" });
+  const currentMonth = now.toLocaleDateString("en-IN", { month: "long" });
+  const currentYear = String(now.getFullYear());
+
+  // Salary calculation
+  const baseSalary = Number((employee as any)?.fixedSalary ?? (employee as any)?.basic ?? (employee as any)?.salary ?? 0);
+  let basicAmt = Math.round(baseSalary * 0.4);
+  let hraAmt = Math.round(baseSalary * 0.25);
+  let daAmt = Math.round(baseSalary * 0.1);
+  let otherAllowAmt = Math.max(0, baseSalary - basicAmt - hraAmt - daAmt);
+  let grossAmt = baseSalary;
+  let netAmt = baseSalary;
+  let annualCTCAmt = baseSalary * 12;
+
+  if (employee && company) {
+    try {
+      const p = computePayroll({
+        company: company as Company,
+        employee: employee as Employee,
+        daysWorked: company.workingDaysPerMonth || 26,
+        otHours: 0,
+        incentive: 0,
+        shiftDays: 0,
+        loan: 0,
+        advance: 0,
+        bonus: 0,
+      });
+      const findEarning = (id: string) => p.earningsList?.find((e) => e.id === id)?.amount;
+      basicAmt = findEarning("basic") ?? basicAmt;
+      hraAmt = findEarning("hra") ?? hraAmt;
+      daAmt = findEarning("da") ?? daAmt;
+      const knownSum = basicAmt + hraAmt + daAmt;
+      otherAllowAmt = Math.max(0, (p.gross || baseSalary) - knownSum);
+      grossAmt = p.gross || baseSalary;
+      netAmt = p.net || baseSalary;
+      annualCTCAmt = p.annualCTC || grossAmt * 12;
+    } catch {
+      // Fallback to proportional breakdown above
+    }
+  } else if (baseSalary <= 0) {
+    basicAmt = 25000;
+    hraAmt = 12500;
+    daAmt = 5000;
+    otherAllowAmt = 20000;
+    grossAmt = 62500;
+    netAmt = 58400;
+    annualCTCAmt = 750000;
+  }
+
+  const fmtInr = (amt: number) => `₹ ${Math.round(amt).toLocaleString("en-IN")}`;
+
+  // Branch & location resolution
+  const branches = Array.isArray(company?.branches) ? company.branches : [];
+  const matchedBranch =
+    branches.find((b) => b.id === employee?.branchId) ||
+    branches.find((b) => b.isHead) ||
+    branches[0];
+  const branchName = matchedBranch?.name || (employee as any)?.branch || "Head Office";
+  const workLocation =
+    matchedBranch?.city && matchedBranch?.state
+      ? `${matchedBranch.city}, ${matchedBranch.state}`
+      : matchedBranch?.address || branchName;
+
+  // Shift & weekly off resolution
+  const shifts = Array.isArray(company?.shifts) ? company.shifts : [];
+  const matchedShift = shifts.find((s) => s.id === employee?.shiftId || s.name === employee?.shiftId);
+  const shiftName =
+    (employee as any)?.shift ||
+    (matchedShift ? `${matchedShift.name} (${matchedShift.start} - ${matchedShift.end})` : "General Shift (09:00 - 18:00)");
+  const weeklyOff =
+    Array.isArray(matchedBranch?.weeklyOff) && matchedBranch.weeklyOff.length > 0
+      ? matchedBranch.weeklyOff.join(", ")
+      : "Sunday";
+
+  // Leave balance & bank resolution
+  const lb = (employee as any)?.leaveBalances || {};
+  const leaveBalance = `CL: ${lb.CL ?? 10} | SL: ${lb.SL ?? 8} | EL: ${lb.EL ?? 15}`;
+  const bankDetails = [
+    (employee as any)?.bankName,
+    (employee as any)?.bankAcc ? `A/C ${(employee as any).bankAcc}` : "",
+    (employee as any)?.bankIfsc ? `IFSC ${(employee as any).bankIfsc}` : "",
+  ]
+    .filter(Boolean)
+    .join(" · ") || "-";
+
+  // Images (Logo, Photo, Signature, Seal)
+  const logoSrc = docAssets?.logoDataUrl || (company as any)?.logoDataUrl || "";
+  const companyLogoHtml = logoSrc
+    ? `<img src="${logoSrc}" alt="Company Logo" style="max-height:56px;max-width:160px;object-fit:contain;vertical-align:middle;" />`
+    : `[${company?.name || "Company"} Logo]`;
+
+  const photoSrc = (employee as any)?.photoDataUrl || "";
+  const employeePhotoHtml = photoSrc
+    ? `<img src="${photoSrc}" alt="Employee Photo" style="height:72px;width:72px;border-radius:8px;object-fit:cover;border:1px solid #cbd5e1;" />`
+    : "[Employee Photo]";
+
+  const authSigSrc = docAssets?.hrSignatureDataUrl || docAssets?.ceoSignatureDataUrl || "";
+  const authSigLabel = (company as any)?.authorizedSignatory || "Director — Human Resources";
+  const authorizedSignatureHtml = authSigSrc
+    ? `<img src="${authSigSrc}" alt="Authorized Signature" style="max-height:48px;max-width:160px;object-fit:contain;" />`
+    : authSigLabel;
+
+  const sealSrc = docAssets?.sealDataUrl || "";
+  const companySealHtml = sealSrc
+    ? `<img src="${sealSrc}" alt="Company Seal" style="max-height:68px;max-width:68px;object-fit:contain;" />`
+    : `[${company?.name || "Company"} Seal]`;
+
+  const refNo = extraVars?.reference_no || `SWIFT/HR/${currentYear}/DOC-0${Math.floor(100 + Math.random() * 899)}`;
+  const rawFnf = (employee as any)?.fnf || {};
+
   const replacements: Record<string, string> = {
+    // Employee Details
     "{{employee_name}}": employee?.name || "Jawahar Kumar",
     "{{name}}": employee?.name || "Jawahar Kumar",
     "{{emp_code}}": employee?.empCode || "EMP-1024",
     "{{empCode}}": employee?.empCode || "EMP-1024",
-    "{{designation}}": employee?.designation || "Business Development Manager",
-    "{{department}}": employee?.department || "Sales",
-    "{{date_of_joining}}": employee?.doj || "01 Oct 2024",
-    "{{doj}}": employee?.doj || "01 Oct 2024",
-    "{{manager_name}}": (employee as any)?.reportingManager || "Arunachalam S.",
-    "{{salary}}": employee?.salary ? `₹ ${(employee.salary * 12).toLocaleString("en-IN")}` : "₹ 7,50,000",
-    "{{annualCTC}}": employee?.salary ? `₹ ${(employee.salary * 12).toLocaleString("en-IN")}` : "₹ 7,50,000",
-    "{{gross}}": employee?.salary ? `₹ ${employee.salary.toLocaleString("en-IN")}` : "₹ 62,500",
-    "{{employee_email}}": employee?.email || "jawahar.k@swift.io",
+    "{{employee_code}}": employee?.empCode || "EMP-1024",
+    "{{father_name}}": (employee as any)?.fatherName || "-",
+    "{{date_of_birth}}": (employee as any)?.dob || "-",
+    "{{gender}}": (employee as any)?.gender ? String((employee as any).gender).replace(/^\w/, (c) => c.toUpperCase()) : "-",
     "{{employee_phone}}": employee?.phone || "+91 98765 43210",
-    "{{employee_address}}": (employee as any)?.address || "Flat 402, Green Meadows, Chennai",
-    "{{company_name}}": company?.name || "SWIFT Technologies Pvt. Ltd.",
+    "{{mobile_number}}": employee?.phone || "+91 98765 43210",
+    "{{employee_email}}": employee?.email || "jawahar.k@swift.io",
+    "{{employee_address}}": (employee as any)?.address || (employee as any)?.currentAddress || (employee as any)?.addressLine1 || "-",
+
+    // Employment Details
+    "{{department}}": employee?.department || "Sales",
+    "{{designation}}": employee?.designation || "Business Development Manager",
+    "{{employee_type}}": (employee as any)?.employmentType
+      ? String((employee as any).employmentType).replace(/^\w/, (c) => c.toUpperCase())
+      : "Full-Time Regular",
+    "{{date_of_joining}}": employee?.doj || (employee as any)?.joiningDate || "01 Oct 2024",
+    "{{doj}}": employee?.doj || (employee as any)?.joiningDate || "01 Oct 2024",
+    "{{confirmation_date}}": (employee as any)?.eligibleDate || "-",
+    "{{probation_period}}": (employee as any)?.probationDate || "6 Months",
+    "{{manager_name}}": (employee as any)?.reportingManager || "Arunachalam S.",
+    "{{branch_name}}": branchName,
+
+    // Company Details
+    "{{company_name}}": company?.legalName || company?.name || "SWIFT Technologies Pvt. Ltd.",
     "{{company}}": company?.name || "SWIFT Technologies Pvt. Ltd.",
     "{{company_address}}": company?.address || "Tower B, Silicon Heights, OMR, Chennai - 600096",
+    "{{company_logo}}": companyLogoHtml,
     "{{company_email}}": company?.email || "hr@swift-technologies.com",
     "{{company_phone}}": company?.phone || "+91 44 2876 5400",
-    "{{authorized_signatory}}": (company as any)?.authorizedSignatory || "Director — Human Capital",
+
+    // Salary Details
+    "{{basic_salary}}": fmtInr(basicAmt),
+    "{{hra}}": fmtInr(hraAmt),
+    "{{da}}": fmtInr(daAmt),
+    "{{other_allowances}}": fmtInr(otherAllowAmt),
+    "{{gross_salary}}": fmtInr(grossAmt),
+    "{{gross}}": fmtInr(grossAmt),
+    "{{salary}}": fmtInr(annualCTCAmt),
+    "{{ctc}}": fmtInr(annualCTCAmt),
+    "{{annualCTC}}": fmtInr(annualCTCAmt),
+    "{{net_salary}}": fmtInr(netAmt),
+    "{{salary_in_words}}": numberToWordsIndian(annualCTCAmt),
+    "{{increment_amount}}": fmtInr(Math.round(grossAmt * 0.1)),
+    "{{revised_salary}}": fmtInr(Math.round(grossAmt * 1.1)),
+
+    // Document Details
+    "{{document_date}}": extraVars?.document_date || nowStr,
+    "{{document_number}}": refNo,
+    "{{reference_no}}": refNo,
+    "{{effective_date}}": extraVars?.effective_date || nowStr,
+
+    // Exit Details
+    "{{last_working_date}}": (employee as any)?.lastWorkingDate || (employee as any)?.statusDate || nowStr,
+    "{{relieving_date}}": (employee as any)?.statusDate || (employee as any)?.lastWorkingDate || nowStr,
+    "{{notice_period}}": (company as any)?.noticePeriodDays ? `${(company as any).noticePeriodDays} Days` : "30 Days",
+
+    // Signature Details
+    "{{hr_name}}": (company as any)?.hrName || "Human Resources Manager",
+    "{{hr_designation}}": (company as any)?.hrDesignation || "Head of Human Resources",
+    "{{authorized_signature}}": authorizedSignatureHtml,
+    "{{authorized_signatory}}": authSigLabel,
+    "{{company_seal}}": companySealHtml,
+
+    // Additional Options
     "{{current_date}}": nowStr,
     "{{today}}": nowStr,
-    "{{effective_date}}": extraVars?.effective_date || nowStr,
-    "{{reference_no}}": extraVars?.reference_no || `SWIFT/HR/${new Date().getFullYear()}/DOC-0${Math.floor(100 + Math.random() * 899)}`,
+    "{{current_month}}": currentMonth,
+    "{{current_year}}": currentYear,
+    "{{employee_photo}}": employeePhotoHtml,
+    "{{work_location}}": workLocation,
+    "{{shift_name}}": shiftName,
+    "{{weekly_off}}": weeklyOff,
+    "{{leave_balance}}": leaveBalance,
+    "{{total_working_days}}": String(company?.workingDaysPerMonth || 26),
+    "{{bank_details}}": bankDetails,
+    "{{aadhaar_number}}": (employee as any)?.aadhaar || "-",
+
+    // F&F Settlement Additions
+    "{{fnf_leave_encashment_amount}}": fmtInr(Number(rawFnf.leaveEncashmentAmount || 0)),
+    "{{fnf_pending_incentives}}": fmtInr(Number(rawFnf.pendingIncentives || 0)),
+    "{{fnf_bonus_amount}}": fmtInr(Number(rawFnf.bonusAmount || 0)),
+    "{{fnf_overtime_amount}}": fmtInr(Number(rawFnf.overtimeAmount || 0)),
+    "{{fnf_arrears_amount}}": fmtInr(Number(rawFnf.arrearsAmount || 0)),
+    "{{fnf_comp_off_encashment}}": fmtInr(Number(rawFnf.compOffEncashment || 0)),
+    "{{fnf_gratuity_amount}}": fmtInr(Number(rawFnf.gratuityAmount || 0)),
+    "{{fnf_reimbursement_amount}}": fmtInr(Number(rawFnf.reimbursementAmount || 0)),
+    "{{fnf_pending_commission}}": fmtInr(Number(rawFnf.pendingCommission || 0)),
+    "{{fnf_other_payable_amount}}": fmtInr(Number(rawFnf.otherPayableAmount || 0)),
+
+    // F&F Settlement Deductions
+    "{{fnf_notice_period_recovery}}": fmtInr(Number(rawFnf.noticePeriodRecovery || 0)),
+    "{{fnf_salary_advance_recovery}}": fmtInr(Number(rawFnf.salaryAdvanceRecovery || 0)),
+    "{{fnf_loan_recovery}}": fmtInr(Number(rawFnf.loanRecovery || 0)),
+    "{{fnf_loss_of_pay_deduction}}": fmtInr(Number(rawFnf.lossOfPayDeduction || 0)),
+    "{{fnf_unserved_notice_period_deduction}}": fmtInr(Number(rawFnf.unservedNoticePeriodDeduction || 0)),
+    "{{fnf_excess_leave_taken_recovery}}": fmtInr(Number(rawFnf.excessLeaveTakenRecovery || 0)),
+    "{{fnf_asset_damage_recovery}}": fmtInr(Number(rawFnf.assetDamageRecovery || 0)),
+    "{{fnf_property_non_return_recovery}}": fmtInr(Number(rawFnf.propertyNonReturnRecovery || 0)),
+    "{{fnf_pending_expense_recovery}}": fmtInr(Number(rawFnf.pendingExpenseRecovery || 0)),
+    "{{fnf_other_deductions}}": fmtInr(Number(rawFnf.otherDeductions || 0)),
+
     ...extraVars,
   };
 
+  // Normalize extraVars so callers can pass either "key" or "{{key}}"
+  const normalizedExtraVars: Record<string, string> = {};
+  if (extraVars) {
+    for (const [k, v] of Object.entries(extraVars)) {
+      const wrapped = k.startsWith("{{") ? k : `{{${k}}}`;
+      normalizedExtraVars[wrapped] = v;
+    }
+  }
+
   let resolved = template;
-  for (const [key, val] of Object.entries(replacements)) {
+  const mergedReplacements = { ...replacements, ...normalizedExtraVars };
+  for (const [key, val] of Object.entries(mergedReplacements)) {
     const escaped = key.replace(/[{()}]/g, "\\$&");
     resolved = resolved.replace(new RegExp(escaped, "g"), val);
   }
