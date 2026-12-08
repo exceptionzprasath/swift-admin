@@ -16,8 +16,10 @@ export interface PayslipTemplateViewProps {
   rawPresentDays?: number;
   weekOffDays?: number;
   weekOffEnabled?: boolean;
-  includeSundaySalary?: boolean;
-  sundayDays?: number;
+  includeWeekOffSalary?: boolean;
+  paidWeekOffDays?: number;
+  includeHolidaySalary?: boolean;
+  paidHolidayDays?: number;
   leaveDays?: number;
   holidayDays?: number;
   sundayWorkDays?: number;
@@ -43,8 +45,10 @@ export const PayslipTemplateView: React.FC<PayslipTemplateViewProps> = ({
   rawPresentDays,
   weekOffDays = 4,
   weekOffEnabled = true,
-  includeSundaySalary = false,
-  sundayDays = 4,
+  includeWeekOffSalary = false,
+  paidWeekOffDays,
+  includeHolidaySalary = false,
+  paidHolidayDays,
   leaveDays = 0,
   holidayDays = 0,
   sundayWorkDays = 0,
@@ -501,20 +505,17 @@ export const PayslipTemplateView: React.FC<PayslipTemplateViewProps> = ({
             </div>
 
             <div className="p-2 rounded-xl bg-indigo-500/10 border border-indigo-500/30 text-indigo-700 dark:text-indigo-300">
-              <span className="block text-[10px] uppercase font-bold">Week Off</span>
-              <span className="text-sm font-black">{weekOffDays}</span>
+              <span className="block text-[10px] uppercase font-bold">
+                {includeWeekOffSalary ? "Week Off (Paid)" : "Week Off"}
+              </span>
+              <span className="text-sm font-black">{paidWeekOffDays !== undefined && includeWeekOffSalary ? paidWeekOffDays : weekOffDays}</span>
             </div>
 
-            {includeSundaySalary && (
-              <div className="p-2 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-700 dark:text-emerald-300">
-                <span className="block text-[10px] uppercase font-bold">Paid Sundays</span>
-                <span className="text-sm font-black">{sundayDays}</span>
-              </div>
-            )}
-
             <div className="p-2 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-700 dark:text-amber-300">
-              <span className="block text-[10px] uppercase font-bold">Holidays</span>
-              <span className="text-sm font-black">{holidayDays}</span>
+              <span className="block text-[10px] uppercase font-bold">
+                {includeHolidaySalary ? "Holidays (Paid)" : "Holidays"}
+              </span>
+              <span className="text-sm font-black">{paidHolidayDays !== undefined && includeHolidaySalary ? paidHolidayDays : holidayDays}</span>
             </div>
 
             <div className="p-2 rounded-xl bg-purple-500/10 border border-purple-500/30 text-purple-700 dark:text-purple-300">
