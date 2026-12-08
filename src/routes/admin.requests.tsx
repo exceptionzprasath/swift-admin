@@ -93,7 +93,7 @@ function UnifiedRequestsHubPage() {
     docRequests = [],
     grievances = [],
     attendance = [],
-    employees = [],
+    employees: rawEmployees = [],
     company,
     addRequest,
     actOnUnifiedRequest,
@@ -115,7 +115,13 @@ function UnifiedRequestsHubPage() {
     canViewDocumentation,
     canViewShiftRoster,
     canViewTeamChat,
+    canViewEmployeeRecord,
   } = useActiveRolePermissions();
+
+  const employees = useMemo(
+    () => (rawEmployees || []).filter((e) => canViewEmployeeRecord(e)),
+    [rawEmployees, canViewEmployeeRecord]
+  );
 
   // Primary Category Tab Filter
   const [activeCategoryTab, setActiveCategoryTab] = useState<string>("all");
@@ -161,7 +167,7 @@ function UnifiedRequestsHubPage() {
     }
   }, [activeTenantId, loadCompanyState]);
 
-  // Build Normalized Unified Feed (filtered by enabled modules in Roles & Responsibilities)
+  // Build Normalized Unified Feed (filtered by enabled modules in Roles & Responsibilities and Org Hierarchy scope)
   const normalizedRequests: NormalizedRequest[] = useMemo(() => {
     const raw = getNormalizedRequests({
       requests,
@@ -171,6 +177,7 @@ function UnifiedRequestsHubPage() {
       employees,
     });
     return raw.filter((item) => {
+      if (!canViewEmployeeRecord(item)) return false;
       if (item.category === "loan" && !canViewPayroll) return false;
       if (item.category === "leave" && !canViewLeaves) return false;
       if (item.category === "attendance" && !canViewAttendance) return false;
@@ -204,6 +211,7 @@ function UnifiedRequestsHubPage() {
     canViewDocumentation,
     canViewShiftRoster,
     canViewTeamChat,
+    canViewEmployeeRecord,
   ]);
 
   // Filtered Requests based on Search, Category Tab, Status, Dept, etc.

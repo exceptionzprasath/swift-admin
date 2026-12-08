@@ -15,6 +15,7 @@ import {
   isShiftWorkingDay,
   estimateMonthlyWorkingDays,
 } from "@/lib/store";
+import { useActiveRolePermissions } from "@/lib/roles-permissions";
 import {
   Clock, Calendar as CalendarIcon, ChevronLeft, ChevronRight, Plus,
   Search, Building2, CheckCircle2, Users, CalendarDays,
@@ -222,8 +223,12 @@ export function ShiftRosterPage({ isEmbedded = false }: { isEmbedded?: boolean }
     assignRoster,
     bulkAssignRoster,
   } = useStore();
+  const { canViewEmployeeRecord } = useActiveRolePermissions();
 
-  const employees = useMemo(() => (rawEmployees || []).filter(isActiveEmployee), [rawEmployees]);
+  const employees = useMemo(
+    () => (rawEmployees || []).filter((e) => isActiveEmployee(e) && canViewEmployeeRecord(e)),
+    [rawEmployees, canViewEmployeeRecord]
+  );
 
   const shifts = company.shifts || [];
 

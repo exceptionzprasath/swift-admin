@@ -2,6 +2,7 @@ import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useState, useEffect, useRef, useMemo } from "react";
 import { useStore, isActiveEmployee, type Employee, type AttendanceRecord, safeFetch } from "@/lib/store";
 import { useAuth } from "@/lib/auth";
+import { useActiveRolePermissions } from "@/lib/roles-permissions";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { toast } from "sonner";
@@ -257,6 +258,7 @@ export function CommonAttendancePage({ isEmbedded = false }: { isEmbedded?: bool
   const nav = useNavigate();
   const { user, memberships, signOut } = useAuth();
   const { company, holidays, setCompany, saveAllCompanySettings, employees, attendance, upsertAttendance } = useStore();
+  const { canViewEmployeeRecord } = useActiveRolePermissions();
   const [isKioskSettingsOpen, setIsKioskSettingsOpen] = useState(false);
   const [savingKioskSettings, setSavingKioskSettings] = useState(false);
   const [showKioskPassword, setShowKioskPassword] = useState(false);
@@ -377,7 +379,7 @@ export function CommonAttendancePage({ isEmbedded = false }: { isEmbedded?: bool
     const q = searchQuery.trim().toLowerCase();
     if (!q) return [];
     return employees
-      .filter(isActiveEmployee)
+      .filter((e) => isActiveEmployee(e) && canViewEmployeeRecord(e))
       .filter((e) => {
         const code = String(e.empCode || "").toLowerCase();
         const name = String(e.name || "").toLowerCase();
@@ -386,7 +388,7 @@ export function CommonAttendancePage({ isEmbedded = false }: { isEmbedded?: bool
         return code.includes(q) || name.includes(q) || dept.includes(q) || phone.includes(q);
       })
       .slice(0, 6);
-  }, [searchQuery, employees]);
+  }, [searchQuery, employees, canViewEmployeeRecord]);
 
   // Check today's existing attendance record for selected employee
   const selectedEmpTodayAttendance = useMemo(() => {
@@ -409,13 +411,13 @@ export function CommonAttendancePage({ isEmbedded = false }: { isEmbedded?: bool
   // Today's kiosk scans feed (attendance marked via COMMON_KIOSK or today's punches)
   const todayKioskLogs = useMemo(() => {
     return attendance
-      .filter((a) => a.date === todayStr && (a.clockIn || a.checkIn))
+      .filter((a) => a.date === todayStr && (a.clockIn || a.checkIn) && canViewEmployeeRecord(a))
       .sort((a, b) => {
         const timeA = a.clockOut || a.clockIn || a.checkIn || "";
         const timeB = b.clockOut || b.clockIn || b.checkIn || "";
         return timeB.localeCompare(timeA);
       });
-  }, [attendance, todayStr]);
+  }, [attendance, todayStr, canViewEmployeeRecord]);
 
   // Select employee handler
   const handleSelectEmployee = (emp: Employee) => {

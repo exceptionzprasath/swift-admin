@@ -10,6 +10,7 @@ import creatonsLogoIcon from "@/assets/CreatonHR.png";
 import { ThemeToggle } from "@/components/theme";
 import {
   useRolePreview,
+  useActiveRolePermissions,
   resolveModulePermissions,
   MODULE_REGISTRY,
   type ModuleKey,
@@ -159,6 +160,7 @@ function AdminLayout() {
   const leaves = useStore((s) => s.leaves || []);
   const docRequests = useStore((s) => s.docRequests || []);
   const grievances = useStore((s) => s.grievances || []);
+  const { hierarchyRestricted, canViewEmployeeRecord } = useActiveRolePermissions();
   const selectedMenuName = getSelectedMenuName(path);
 
   // Listen for sidebar order/visibility changes
@@ -178,7 +180,7 @@ function AdminLayout() {
     return getOrderedNavItems(customOrder, hiddenItems);
   }, [company.sidebarOrder, company.sidebarHiddenItems, sidebarVersion]);
 
-  // Live count of pending requests awaiting action
+  // Live count of pending requests awaiting action (respecting Org Hierarchy scope)
   const pendingRequestsCount = useMemo(() => {
     const list = getNormalizedRequests({
       requests,
@@ -187,8 +189,8 @@ function AdminLayout() {
       grievances,
       employees,
     });
-    return list.filter((r) => r.status === "Pending").length;
-  }, [requests, leaves, docRequests, grievances, employees]);
+    return list.filter((r) => r.status === "Pending" && canViewEmployeeRecord(r)).length;
+  }, [requests, leaves, docRequests, grievances, employees, canViewEmployeeRecord]);
 
   // Admin Route / Session Lock State
   const [isPanelLocked, setIsPanelLocked] = useState(() => {
@@ -860,6 +862,14 @@ function AdminLayout() {
                 <div className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-primary/10 border border-primary/20 text-xs shadow-2xs">
                   <ShieldCheck className="h-3.5 w-3.5 text-primary shrink-0" />
                   <span className="font-semibold text-primary truncate max-w-[140px]">{activeRole.name}</span>
+                  {hierarchyRestricted ? (
+                    <span
+                      className="text-[9px] bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 border border-emerald-500/30 font-bold uppercase px-1.5 py-0.5 rounded-full inline-flex items-center gap-1"
+                      title="Only showing employees & records under you in Organization Structure"
+                    >
+                      <Network className="h-2.5 w-2.5" /> Org Scoped
+                    </span>
+                  ) : null}
                   {previewRoleId ? (
                     <span className="text-[9px] bg-amber-500/15 text-amber-700 dark:text-amber-400 border border-amber-500/30 font-bold uppercase px-1.5 py-0.5 rounded-full">
                       Preview
@@ -1076,11 +1086,11 @@ function AdminLayout() {
               ))}
             </CommandGroup>
 
-            {employees.length > 0 && (!activePermissions || (activePermissions.employees?.canRead && activePermissions.employees?.enabledInSidebar)) && (
+            {employees.some((e) => canViewEmployeeRecord(e)) && (!activePermissions || (activePermissions.employees?.canRead && activePermissions.employees?.enabledInSidebar)) && (
               <>
                 <CommandSeparator />
                 <CommandGroup heading="Employees & Directory">
-                  {employees.slice(0, 8).map((emp) => (
+                  {employees.filter((e) => canViewEmployeeRecord(e)).slice(0, 8).map((emp) => (
                     <CommandItem
                       key={emp.id || emp.empCode}
                       onSelect={() => {

@@ -80,11 +80,11 @@ function Dashboard() {
   const { activeTenantId, user } = useAuth();
   const {
     employees: rawEmployees,
-    attendance,
+    attendance: rawAttendance,
     company,
     payrolls,
     currentUser,
-    leaves = [],
+    leaves: rawLeaves = [],
     docRequests = [],
     requests = [],
     grievances = [],
@@ -117,6 +117,7 @@ function Dashboard() {
     canViewDocumentation,
     canViewNotices,
     canViewAi,
+    canViewEmployeeRecord,
   } = useActiveRolePermissions();
 
   // Live Sync on Mount / Tenant Switch
@@ -127,8 +128,18 @@ function Dashboard() {
   }, [activeTenantId, loadCompanyState]);
 
   const employees = useMemo(
-    () => (rawEmployees || []).filter(isActiveEmployee),
-    [rawEmployees]
+    () => (rawEmployees || []).filter((e) => isActiveEmployee(e) && canViewEmployeeRecord(e)),
+    [rawEmployees, canViewEmployeeRecord]
+  );
+
+  const attendance = useMemo(
+    () => (rawAttendance || []).filter((a) => canViewEmployeeRecord(a)),
+    [rawAttendance, canViewEmployeeRecord]
+  );
+
+  const leaves = useMemo(
+    () => (rawLeaves || []).filter((l) => canViewEmployeeRecord(l)),
+    [rawLeaves, canViewEmployeeRecord]
   );
 
   const overallOnboarding = useMemo(
@@ -170,13 +181,14 @@ function Dashboard() {
       employees,
     });
     return rawList.filter((r) => {
+      if (!canViewEmployeeRecord(r)) return false;
       if (r.category === "loan" && !canViewPayroll) return false;
       if (r.category === "leave" && !canViewLeaves) return false;
       if (r.category === "attendance" && !canViewAttendance) return false;
       if (r.category === "document" && !canViewDocumentation) return false;
       return true;
     });
-  }, [requests, leaves, docRequests, grievances, employees, canViewPayroll, canViewLeaves, canViewAttendance, canViewDocumentation]);
+  }, [requests, leaves, docRequests, grievances, employees, canViewPayroll, canViewLeaves, canViewAttendance, canViewDocumentation, canViewEmployeeRecord]);
 
   const pendingRequestsList = useMemo(
     () => normalizedRequests.filter((r) => r.status === "Pending" || r.status === "In Progress" || r.status === "Escalated"),

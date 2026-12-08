@@ -204,8 +204,11 @@ function buildCleanOrgTree(employees: Employee[]): OrgTreeData {
 function OrgPage() {
   const navigate = useNavigate();
   const { employees: rawEmployees, updateEmployee, company } = useStore();
-  const { canViewApprovalSettings } = useActiveRolePermissions();
-  const employees = useMemo(() => (rawEmployees || []).filter(isActiveEmployee), [rawEmployees]);
+  const { canViewApprovalSettings, canViewEmployeeRecord } = useActiveRolePermissions();
+  const employees = useMemo(
+    () => (rawEmployees || []).filter((e) => isActiveEmployee(e) && canViewEmployeeRecord(e)),
+    [rawEmployees, canViewEmployeeRecord]
+  );
   const branches = company.branches ?? [];
 
   // Tab State: Organization Chart / Structure vs Branches

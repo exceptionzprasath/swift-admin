@@ -59,6 +59,7 @@ import {
   Briefcase,
   Layers,
   ArrowRight,
+  Network,
 } from "lucide-react";
 import { toast } from "sonner";
 import { motion, AnimatePresence } from "framer-motion";
@@ -111,6 +112,8 @@ function RolesAndResponsibilitiesPage() {
   const [roleName, setRoleName] = useState("");
   const [roleDesc, setRoleDesc] = useState("");
   const [dashboardView, setDashboardView] = useState<DashboardViewType>("hr");
+  const [restrictToSubordinates, setRestrictToSubordinates] = useState<boolean>(true);
+  const [includeSelfInHierarchy, setIncludeSelfInHierarchy] = useState<boolean>(false);
   const [responsibilities, setResponsibilities] = useState<string[]>([]);
   const [newRespInput, setNewRespInput] = useState("");
   const [modules, setModules] = useState<Record<ModuleKey, ModulePermission>>({} as any);
@@ -121,6 +124,8 @@ function RolesAndResponsibilitiesPage() {
     setRoleName("");
     setRoleDesc("");
     setDashboardView("hr");
+    setRestrictToSubordinates(true);
+    setIncludeSelfInHierarchy(false);
     setResponsibilities([
       "Execute standard operations for this position",
       "Process assigned approval tickets and notifications",
@@ -136,6 +141,8 @@ function RolesAndResponsibilitiesPage() {
     setRoleName(role.name);
     setRoleDesc(role.description);
     setDashboardView(role.dashboardView || "hr");
+    setRestrictToSubordinates(role.restrictToSubordinates !== false);
+    setIncludeSelfInHierarchy(Boolean(role.includeSelfInHierarchy));
     setResponsibilities(
       role.responsibilities && role.responsibilities.length > 0
         ? [...role.responsibilities]
@@ -265,6 +272,8 @@ function RolesAndResponsibilitiesPage() {
       name: roleName.trim(),
       description: roleDesc.trim(),
       dashboardView,
+      restrictToSubordinates,
+      includeSelfInHierarchy: restrictToSubordinates ? includeSelfInHierarchy : false,
       responsibilities: responsibilities.filter(Boolean),
       modules,
       permissions: {
@@ -591,6 +600,17 @@ function RolesAndResponsibilitiesPage() {
                     </div>
 
                     <div className="flex flex-wrap gap-1.5 pt-1">
+                      <Badge
+                        variant="outline"
+                        className={`text-[10px] ${
+                          role.restrictToSubordinates !== false
+                            ? "bg-amber-500/10 text-amber-700 dark:text-amber-400 border-amber-500/30"
+                            : "bg-slate-500/10 text-slate-600 dark:text-slate-300 border-slate-500/20"
+                        }`}
+                      >
+                        <Network className="h-3 w-3 mr-1" />
+                        {role.restrictToSubordinates !== false ? "Org Hierarchy Scoped" : "Company-Wide Scope"}
+                      </Badge>
                       <Badge variant="outline" className="text-[10px] bg-blue-500/5 text-blue-700 dark:text-blue-400 border-blue-500/20">
                         <Eye className="h-3 w-3 mr-1" /> {metrics.readCount} Read
                       </Badge>
@@ -721,6 +741,39 @@ function RolesAndResponsibilitiesPage() {
                       value={roleDesc}
                       onChange={(e) => setRoleDesc(e.target.value)}
                     />
+                  </div>
+
+                  {/* Organization Structure Data Scope Restriction */}
+                  <div className="rounded-xl border border-amber-500/30 bg-amber-500/[0.04] p-4 space-y-3">
+                    <div className="flex items-start justify-between gap-4">
+                      <div className="space-y-1">
+                        <div className="flex items-center gap-2 font-semibold text-sm text-foreground">
+                          <Network className="h-4 w-4 text-amber-600 dark:text-amber-400" />
+                          <span>Organization Hierarchy Data Restriction</span>
+                          <Badge variant="outline" className="text-[10px] bg-amber-500/10 text-amber-700 dark:text-amber-300 border-amber-500/30">
+                            {restrictToSubordinates ? "Subordinates Only" : "Company-Wide"}
+                          </Badge>
+                        </div>
+                        <p className="text-xs text-muted-foreground leading-relaxed">
+                          When enabled, users with this role can only view attendance, salary/payroll, leaves, documents, and requests for employees positioned under them in the Organization Structure tree. Higher authorities and other branches remain hidden.
+                        </p>
+                      </div>
+                      <Switch
+                        checked={restrictToSubordinates}
+                        onCheckedChange={setRestrictToSubordinates}
+                        title="Restrict data visibility to subordinates in Organization Structure"
+                      />
+                    </div>
+
+                    {restrictToSubordinates && (
+                      <label className="flex items-center gap-2.5 pt-2 border-t border-amber-500/20 text-xs text-muted-foreground cursor-pointer select-none">
+                        <Checkbox
+                          checked={includeSelfInHierarchy}
+                          onCheckedChange={(v) => setIncludeSelfInHierarchy(Boolean(v))}
+                        />
+                        <span>Also allow viewing own employee record alongside direct &amp; indirect subordinates</span>
+                      </label>
+                    )}
                   </div>
 
                   {/* Responsibilities Builder */}

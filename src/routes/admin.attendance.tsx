@@ -8,6 +8,7 @@ import { EmployeeLeaveEncashmentView } from "@/components/payroll/EmployeeLeaveE
 import { cn } from "@/lib/utils";
 import { useStore, isMockEmployee, isFrozenEmployee, isActiveEmployee, getEmployeeBranchIds, isLeavePolicyEnabled, isShiftWorkingDay, type AttendanceRecord, type Employee, type ShiftType, type Device } from "@/lib/store";
 import { useAuth } from "@/lib/auth";
+import { useActiveRolePermissions } from "@/lib/roles-permissions";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -271,7 +272,7 @@ function getRecordHours(
           return { hoursWorked: liveComputed.hoursWorked, otHours: liveComputed.otHours, isActive: true };
         }
       }
-    } catch {}
+    } catch { }
   }
 
   // 4. If record is regularized with an explicit hoursWorked
@@ -396,8 +397,12 @@ function AttendancePage() {
     deleteDevice,
     loadCompanyState,
   } = useStore();
-  const employees = useMemo(() => (rawEmployees || []).filter(isActiveEmployee), [rawEmployees]);
   const { activeTenantId } = useAuth();
+  const { canViewEmployeeRecord } = useActiveRolePermissions();
+  const employees = useMemo(
+    () => (rawEmployees || []).filter((e) => isActiveEmployee(e) && canViewEmployeeRecord(e)),
+    [rawEmployees, canViewEmployeeRecord]
+  );
 
   const [activeNavTab, setActiveNavTab] = useState<
     "attendance" | "leave-calendar" | "shift-roster" | "kiosk" | "ot-approvals"
@@ -488,7 +493,7 @@ function AttendancePage() {
       const next = enabled !== undefined ? enabled : !prev;
       try {
         localStorage.setItem("swift_attendance_advanced_punctuality", String(next));
-      } catch {}
+      } catch { }
       return next;
     });
   };
@@ -722,10 +727,10 @@ function AttendancePage() {
 
       const rosterItem = matchedRosterItems.length > 0
         ? matchedRosterItems.reduce((latest, current) => {
-            const latestTime = latest.updatedAt ? new Date(latest.updatedAt).getTime() : 0;
-            const currentTime = current.updatedAt ? new Date(current.updatedAt).getTime() : 0;
-            return currentTime >= latestTime ? current : latest;
-          })
+          const latestTime = latest.updatedAt ? new Date(latest.updatedAt).getTime() : 0;
+          const currentTime = current.updatedAt ? new Date(current.updatedAt).getTime() : 0;
+          return currentTime >= latestTime ? current : latest;
+        })
         : undefined;
 
       if (rosterItem) {
@@ -1349,27 +1354,27 @@ function AttendancePage() {
       status === "absent" || status === "leave"
         ? undefined
         : existing?.checkIn && existing.checkIn !== defaultIn
-        ? existing.checkIn
-        : existing?.clockIn && existing.clockIn !== defaultIn
-        ? existing.clockIn
-        : undefined;
+          ? existing.checkIn
+          : existing?.clockIn && existing.clockIn !== defaultIn
+            ? existing.clockIn
+            : undefined;
 
     const checkOutTime =
       status === "absent" || status === "leave"
         ? undefined
         : existing?.checkOut && existing.checkOut !== defaultOut
-        ? existing.checkOut
-        : existing?.clockOut && existing.clockOut !== defaultOut
-        ? existing.clockOut
-        : undefined;
+          ? existing.checkOut
+          : existing?.clockOut && existing.clockOut !== defaultOut
+            ? existing.clockOut
+            : undefined;
 
     const stdHours = company.workingHoursPerDay || 9;
     const hours =
       status === "present" || status === "late"
         ? stdHours
         : status === "half-day"
-        ? stdHours / 2
-        : 0;
+          ? stdHours / 2
+          : 0;
 
     upsertAttendance({
       ...(isRest && (status === "present" || status === "late" || status === "half-day")
@@ -1411,8 +1416,8 @@ function AttendancePage() {
       status === "present" || status === "late"
         ? stdHours
         : status === "half-day"
-        ? stdHours / 2
-        : 0;
+          ? stdHours / 2
+          : 0;
 
     let count = 0;
     let skippedRestDayCount = 0;
@@ -1444,19 +1449,19 @@ function AttendancePage() {
         status === "absent" || status === "leave"
           ? undefined
           : existing?.checkIn && existing.checkIn !== defaultIn
-          ? existing.checkIn
-          : existing?.clockIn && existing.clockIn !== defaultIn
-          ? existing.clockIn
-          : undefined;
+            ? existing.checkIn
+            : existing?.clockIn && existing.clockIn !== defaultIn
+              ? existing.clockIn
+              : undefined;
 
       const checkOutTime =
         status === "absent" || status === "leave"
           ? undefined
           : existing?.checkOut && existing.checkOut !== defaultOut
-          ? existing.checkOut
-          : existing?.clockOut && existing.clockOut !== defaultOut
-          ? existing.clockOut
-          : undefined;
+            ? existing.checkOut
+            : existing?.clockOut && existing.clockOut !== defaultOut
+              ? existing.clockOut
+              : undefined;
 
       upsertAttendance({
         ...(isRest && (status === "present" || status === "late" || status === "half-day")
@@ -1861,1673 +1866,1666 @@ function AttendancePage() {
             className="space-y-6"
           >
             <AwolAlertBanner />
-      {/* Date Navigator & Actions Banner */}
-      <div className="flex flex-col md:flex-row items-center justify-between gap-4 bg-card p-4 rounded-xl border border-border shadow-xs">
-        {/* Date Selector Navigation */}
-        <div className="flex items-center gap-2">
-          <Button
-            size="icon"
-            variant="ghost"
-            className="h-8 w-8 rounded-lg"
-            onClick={() => {
-              const d = new Date(selectedDate);
-              d.setDate(d.getDate() - 1);
-              setSelectedDate(d.toISOString().slice(0, 10));
-            }}
-          >
-            <ChevronLeft className="h-4 w-4" />
-          </Button>
-
-          <Input
-            type="date"
-            value={selectedDate}
-            onChange={(e) => setSelectedDate(e.target.value)}
-            onClick={(e) => e.currentTarget.showPicker?.()}
-            className="h-8 border-0 bg-transparent p-0 px-1 font-semibold text-sm focus-visible:ring-0 w-auto cursor-pointer shadow-none"
-          />
-
-          <Button
-            size="icon"
-            variant="ghost"
-            className="h-8 w-8 rounded-lg"
-            onClick={() => {
-              const d = new Date(selectedDate);
-              d.setDate(d.getDate() + 1);
-              setSelectedDate(d.toISOString().slice(0, 10));
-            }}
-          >
-            <ChevronRight className="h-4 w-4" />
-          </Button>
-
-          <Button
-            size="sm"
-            variant="secondary"
-            className="h-8 rounded-lg text-xs"
-            onClick={() => setSelectedDate(new Date().toISOString().slice(0, 10))}
-          >
-            Today
-          </Button>
-
-          <span className="text-xs text-muted-foreground ml-2 hidden sm:inline">
-            {new Date(selectedDate).toLocaleDateString("en-US", {
-              weekday: "long",
-              month: "short",
-              day: "numeric",
-              year: "numeric",
-            })}
-          </span>
-        </div>
-
-        {/* Live Controls & Actions */}
-        <div className="flex flex-wrap items-center gap-2.5">
-          {/* Last Sync Indicator */}
-          <div className="text-xs text-muted-foreground bg-muted/40 px-2.5 py-1.5 rounded-lg border border-border">
-            <span>Last sync at <span className="font-medium text-foreground">{lastSyncedTime}</span></span>
-          </div>
-
-          {/* Upload USB Biometric Logs */}
-          <Button
-            size="sm"
-            variant="outline"
-            onClick={() => setIsUsbUploadModalOpen(true)}
-            className="gap-1.5 h-8 rounded-lg shadow-xs border-primary/40 hover:bg-primary/5 text-primary font-medium text-xs"
-          >
-            <UploadCloud className="h-3 w-3 text-primary" />
-            <span>Upload USB Logs</span>
-          </Button>
-
-          {/* Export Report */}
-          <Button
-            size="sm"
-            onClick={handleExportCSV}
-            className="gap-1.5 h-8 rounded-lg shadow-xs bg-primary hover:bg-primary/90 text-primary-foreground font-medium text-xs"
-          >
-            <Download className="h-3 w-3" />
-            <span>Export CSV</span>
-          </Button>
-        </div>
-      </div>
-
-      {/* KPI Cards Row (Minimal with Colored Borders and Capitalized Titles) */}
-      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
-        {/* Total Staff */}
-        <div className="flex items-center justify-between px-4 py-3 rounded-xl bg-muted/80 hover:bg-muted dark:bg-muted/50 dark:hover:bg-muted/70 border border-primary/40 hover:border-primary/80 transition-all">
-          <span className="text-sm font-medium text-foreground/85 truncate">
-            Total Staff
-          </span>
-          <span className="text-base sm:text-lg font-semibold text-foreground shrink-0 ml-2">
-            {dailyKPIs.totalEmployees}
-          </span>
-        </div>
-
-        {/* Present Today */}
-        <div className="flex items-center justify-between px-4 py-3 rounded-xl bg-muted/80 hover:bg-muted dark:bg-muted/50 dark:hover:bg-muted/70 border border-emerald-500/40 hover:border-emerald-500/80 transition-all">
-          <span className="text-sm font-medium text-foreground/85 truncate">
-            Present
-          </span>
-          <span className="text-base sm:text-lg font-semibold text-foreground shrink-0 ml-2">
-            {dailyKPIs.presentCount}
-          </span>
-        </div>
-
-        {/* Late Marks */}
-        <div className="flex items-center justify-between px-4 py-3 rounded-xl bg-muted/80 hover:bg-muted dark:bg-muted/50 dark:hover:bg-muted/70 border border-orange-500/40 hover:border-orange-500/80 transition-all">
-          <span className="text-sm font-medium text-foreground/85 truncate">
-            Late Marks
-          </span>
-          <span className="text-base sm:text-lg font-semibold text-foreground shrink-0 ml-2">
-            {dailyKPIs.lateCount}
-          </span>
-        </div>
-
-        {/* Half-Day */}
-        <div className="flex items-center justify-between px-4 py-3 rounded-xl bg-muted/80 hover:bg-muted dark:bg-muted/50 dark:hover:bg-muted/70 border border-amber-500/40 hover:border-amber-500/80 transition-all">
-          <span className="text-sm font-medium text-foreground/85 truncate">
-            Half-Day
-          </span>
-          <span className="text-base sm:text-lg font-semibold text-foreground shrink-0 ml-2">
-            {dailyKPIs.halfDayCount}
-          </span>
-        </div>
-
-        {/* On Leave */}
-        <div className="flex items-center justify-between px-4 py-3 rounded-xl bg-muted/80 hover:bg-muted dark:bg-muted/50 dark:hover:bg-muted/70 border border-blue-500/40 hover:border-blue-500/80 transition-all">
-          <span className="text-sm font-medium text-foreground/85 truncate">
-            On Leave
-          </span>
-          <span className="text-base sm:text-lg font-semibold text-foreground shrink-0 ml-2">
-            {dailyKPIs.leaveCount}
-          </span>
-        </div>
-
-        {/* Absent */}
-        <div className="flex items-center justify-between px-4 py-3 rounded-xl bg-muted/80 hover:bg-muted dark:bg-muted/50 dark:hover:bg-muted/70 border border-rose-500/40 hover:border-rose-500/80 transition-all">
-          <span className="text-sm font-medium text-foreground/85 truncate">
-            Absent
-          </span>
-          <span className="text-base sm:text-lg font-semibold text-foreground shrink-0 ml-2">
-            {dailyKPIs.absentCount}
-          </span>
-        </div>
-      </div>
-
-      {/* Main Tabs (Daily Roster, Monthly Matrix, Analytics) */}
-      <Tabs defaultValue="daily" className="space-y-4">
-        <div className="border-b border-border pb-2">
-          <TabsList className="bg-muted/60 p-1 rounded-xl h-auto flex flex-wrap gap-1">
-            <TabsTrigger value="daily" className="rounded-lg gap-1.5 text-xs font-medium">
-              <Activity className="h-3.5 w-3.5" />
-              Daily Live Roster
-            </TabsTrigger>
-            <TabsTrigger value="matrix" className="rounded-lg gap-1.5 text-xs font-medium">
-              <CalendarIcon className="h-3.5 w-3.5" />
-              Monthly Staff Matrix
-            </TabsTrigger>
-            <TabsTrigger value="devices" className="rounded-lg gap-1.5 text-xs font-medium">
-              <Cpu className="h-3.5 w-3.5" />
-              Biometric Hardware Terminals
-              {devices.length > 0 && (
-                <Badge variant="secondary" className="ml-1 px-1.5 py-0 text-[10px] bg-primary/10 text-primary">
-                  {devices.length}
-                </Badge>
-              )}
-            </TabsTrigger>
-          </TabsList>
-        </div>
-
-        {/* TAB 1: DAILY LIVE ROSTER */}
-        <TabsContent value="daily" className="space-y-4 m-0">
-          {/* Filters Bar */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-6 xl:grid-cols-7 gap-2.5 bg-card p-3 rounded-xl border border-border">
-            {/* Search Input */}
-            <div className="relative sm:col-span-2 md:col-span-3 lg:col-span-2 xl:col-span-2">
-              <Search className={cn("absolute left-2.5 top-2.5 h-4 w-4 transition-colors", searchQuery.trim() ? "text-primary" : "text-muted-foreground")} />
-              <Input
-                placeholder="Search name, code, dept..."
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                className={cn(
-                  "pl-8 pr-8 h-9 text-xs rounded-lg transition-all",
-                  searchQuery.trim()
-                    ? "bg-primary/10 border-primary/50 text-foreground font-medium ring-1 ring-primary/25 shadow-2xs"
-                    : "bg-background"
-                )}
-              />
-              {searchQuery.trim() && (
-                <button
-                  type="button"
-                  onClick={() => setSearchQuery("")}
-                  className="absolute right-2.5 top-2.5 text-muted-foreground hover:text-foreground cursor-pointer"
-                  title="Clear search"
-                >
-                  <X className="h-4 w-4" />
-                </button>
-              )}
-            </div>
-
-            {/* Employment Type Filter */}
-            <Select value={selectedEmploymentType} onValueChange={setSelectedEmploymentType}>
-              <SelectTrigger
-                className={cn(
-                  "h-9 text-xs rounded-lg transition-all",
-                  selectedEmploymentType !== "all"
-                    ? "bg-primary/15 border-primary/50 text-primary font-semibold ring-1 ring-primary/25 shadow-2xs [&>svg]:text-primary [&>svg]:opacity-100"
-                    : "bg-background"
-                )}
-              >
-                <SelectValue placeholder="Employment Type" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="all">All Employment Types</SelectItem>
-                <SelectItem value="non-regular">Non-Regular Only</SelectItem>
-                <SelectItem value="regular">Regular</SelectItem>
-                <SelectItem value="contract">Contract</SelectItem>
-                <SelectItem value="part-time">Part-time</SelectItem>
-                {customEmploymentTypes.map((t) => (
-                  <SelectItem key={t} value={t.toLowerCase()}>
-                    {t}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-
-            {/* Department Filter */}
-            <Select value={selectedDept} onValueChange={setSelectedDept}>
-              <SelectTrigger
-                className={cn(
-                  "h-9 text-xs rounded-lg transition-all",
-                  selectedDept !== "all"
-                    ? "bg-primary/15 border-primary/50 text-primary font-semibold ring-1 ring-primary/25 shadow-2xs [&>svg]:text-primary [&>svg]:opacity-100"
-                    : "bg-background"
-                )}
-              >
-                <SelectValue placeholder="Department" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="all">All Departments</SelectItem>
-                {departments.map((d) => (
-                  <SelectItem key={d} value={d}>
-                    {d}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-
-            {/* Branch Filter */}
-            <Select value={selectedBranch} onValueChange={setSelectedBranch}>
-              <SelectTrigger
-                className={cn(
-                  "h-9 text-xs rounded-lg transition-all",
-                  selectedBranch !== "all"
-                    ? "bg-primary/15 border-primary/50 text-primary font-semibold ring-1 ring-primary/25 shadow-2xs [&>svg]:text-primary [&>svg]:opacity-100"
-                    : "bg-background"
-                )}
-              >
-                <SelectValue placeholder="Branch" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="all">All Branches</SelectItem>
-                {branches.map((b) => (
-                  <SelectItem key={b.id} value={b.id}>
-                    {b.name}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-
-            {/* Shift Filter */}
-            <Select value={selectedShift} onValueChange={setSelectedShift}>
-              <SelectTrigger
-                className={cn(
-                  "h-9 text-xs rounded-lg transition-all",
-                  selectedShift !== "all"
-                    ? "bg-primary/15 border-primary/50 text-primary font-semibold ring-1 ring-primary/25 shadow-2xs [&>svg]:text-primary [&>svg]:opacity-100"
-                    : "bg-background"
-                )}
-              >
-                <SelectValue placeholder="Shift" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="all">All Shifts</SelectItem>
-                {shifts.map((s) => (
-                  <SelectItem key={s.id} value={s.id}>
-                    {s.name} ({s.start}-{s.end})
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-
-            {/* Attendance Status Filter */}
-            <Select value={selectedStatus} onValueChange={setSelectedStatus}>
-              <SelectTrigger
-                className={cn(
-                  "h-9 text-xs rounded-lg transition-all",
-                  selectedStatus !== "all"
-                    ? "bg-primary/15 border-primary/50 text-primary font-semibold ring-1 ring-primary/25 shadow-2xs [&>svg]:text-primary [&>svg]:opacity-100"
-                    : "bg-background"
-                )}
-              >
-                <SelectValue placeholder="Status" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="all">All Statuses</SelectItem>
-                <SelectItem value="present">Present (On-Time & Grace)</SelectItem>
-                <SelectItem value="late">Late Check-Ins</SelectItem>
-                <SelectItem value="half-day">Half-Day</SelectItem>
-                <SelectItem value="leave">Paid Leave (PL)</SelectItem>
-                <SelectItem value="informed_leave">Informed Leave (IL / LOP)</SelectItem>
-                <SelectItem value="absent">Absent / No Punch</SelectItem>
-              </SelectContent>
-            </Select>
-          </div>
-
-          {/* Active Filter Clear Helper Bar */}
-          {Boolean(
-            searchQuery.trim() ||
-            selectedEmploymentType !== "all" ||
-            selectedDept !== "all" ||
-            selectedBranch !== "all" ||
-            selectedShift !== "all" ||
-            selectedStatus !== "all"
-          ) && (
-            <div className="flex items-center justify-between px-3 py-1.5 bg-primary/5 border border-primary/20 rounded-xl text-xs animate-in fade-in">
-              <div className="flex items-center gap-2 text-primary font-medium">
-                <span className="h-2 w-2 rounded-full bg-primary animate-pulse" />
-                <span>Filters Active</span>
-                <span className="text-muted-foreground text-[11px]">
-                  (Showing {filteredDailyRows.length} of {activeEmployees.length} employees)
-                </span>
-              </div>
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={() => {
-                  setSearchQuery("");
-                  setSelectedEmploymentType("all");
-                  setSelectedDept("all");
-                  setSelectedBranch("all");
-                  setSelectedShift("all");
-                  setSelectedStatus("all");
-                }}
-                className="h-6 px-2 text-[11px] text-muted-foreground hover:text-destructive hover:bg-destructive/10 gap-1 rounded-md cursor-pointer"
-              >
-                <RotateCcw className="h-3 w-3" />
-                <span>Clear All Filters</span>
-              </Button>
-            </div>
-          )}
-
-          {/* Multi-Select Bulk Actions Toolbar */}
-          {showBatchSelection && (
-            <div className="flex flex-wrap items-center justify-between gap-3 p-3.5 px-4 bg-primary/5 border border-primary/20 rounded-2xl animate-in fade-in slide-in-from-top-2">
-              <div className="flex items-center gap-3">
-                <div className="flex items-center gap-2">
-                  <Checkbox
-                    id="select-all-bulk-toolbar"
-                    checked={
-                      filteredDailyRows.length > 0 &&
-                      selectedEmployeeIds.length === filteredDailyRows.length
-                    }
-                    onCheckedChange={(checked) => {
-                      if (checked) {
-                        setSelectedEmployeeIds(filteredDailyRows.map((r) => r.emp.id));
-                      } else {
-                        setSelectedEmployeeIds([]);
-                      }
-                    }}
-                  />
-                  <Label
-                    htmlFor="select-all-bulk-toolbar"
-                    className="text-xs font-semibold cursor-pointer select-none"
-                  >
-                    Select All ({filteredDailyRows.length})
-                  </Label>
-                </div>
-
-                <div className="h-4 w-px bg-border/70" />
-
-                <Badge variant="secondary" className="text-xs font-medium bg-background border border-border">
-                  {selectedEmployeeIds.length} of {filteredDailyRows.length} selected
-                </Badge>
-              </div>
-
+            {/* Date Navigator & Actions Banner */}
+            <div className="flex flex-col md:flex-row items-center justify-between gap-4 bg-card p-4 rounded-xl border border-border shadow-xs">
+              {/* Date Selector Navigation */}
               <div className="flex items-center gap-2">
-                <DropdownMenu>
-                  <DropdownMenuTrigger asChild>
-                    <Button
-                      size="sm"
-                      disabled={selectedEmployeeIds.length === 0}
-                      className="h-8 gap-1.5 font-semibold bg-primary text-primary-foreground shadow-xs cursor-pointer"
-                    >
-                      <Zap className="h-3.5 w-3.5" />
-                      <span>Quick Mark ({selectedEmployeeIds.length})</span>
-                      <ChevronDown className="h-3.5 w-3.5 opacity-70" />
-                    </Button>
-                  </DropdownMenuTrigger>
-                  <DropdownMenuContent align="end" className="w-48 rounded-xl shadow-xl">
-                    <DropdownMenuItem onClick={() => handleBulkQuickMark("present")} className="cursor-pointer">
-                      Mark Present
-                    </DropdownMenuItem>
-                    <DropdownMenuItem onClick={() => handleBulkQuickMark("late")} className="cursor-pointer">
-                      Mark Late
-                    </DropdownMenuItem>
-                    <DropdownMenuItem onClick={() => handleBulkQuickMark("half-day")} className="cursor-pointer">
-                      Mark Half-Day
-                    </DropdownMenuItem>
-                    <DropdownMenuItem onClick={() => handleBulkQuickMark("leave")} className="cursor-pointer">
-                      Mark Leave
-                    </DropdownMenuItem>
-                    <DropdownMenuItem onClick={() => handleBulkQuickMark("absent")} className="cursor-pointer text-destructive focus:text-destructive">
-                      Mark Absent
-                    </DropdownMenuItem>
-                  </DropdownMenuContent>
-                </DropdownMenu>
+                <Button
+                  size="icon"
+                  variant="ghost"
+                  className="h-8 w-8 rounded-lg"
+                  onClick={() => {
+                    const d = new Date(selectedDate);
+                    d.setDate(d.getDate() - 1);
+                    setSelectedDate(d.toISOString().slice(0, 10));
+                  }}
+                >
+                  <ChevronLeft className="h-4 w-4" />
+                </Button>
+
+                <Input
+                  type="date"
+                  value={selectedDate}
+                  onChange={(e) => setSelectedDate(e.target.value)}
+                  onClick={(e) => e.currentTarget.showPicker?.()}
+                  className="h-8 border-0 bg-transparent p-0 px-1 font-semibold text-sm focus-visible:ring-0 w-auto cursor-pointer shadow-none"
+                />
 
                 <Button
+                  size="icon"
                   variant="ghost"
-                  size="sm"
+                  className="h-8 w-8 rounded-lg"
                   onClick={() => {
-                    setShowBatchSelection(false);
-                    setSelectedEmployeeIds([]);
+                    const d = new Date(selectedDate);
+                    d.setDate(d.getDate() + 1);
+                    setSelectedDate(d.toISOString().slice(0, 10));
                   }}
-                  className="h-8 text-xs text-muted-foreground hover:text-foreground cursor-pointer"
                 >
-                  Done
+                  <ChevronRight className="h-4 w-4" />
+                </Button>
+
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  className="h-8 rounded-lg text-xs"
+                  onClick={() => setSelectedDate(new Date().toISOString().slice(0, 10))}
+                >
+                  Today
+                </Button>
+
+                <span className="text-xs text-muted-foreground ml-2 hidden sm:inline">
+                  {new Date(selectedDate).toLocaleDateString("en-US", {
+                    weekday: "long",
+                    month: "short",
+                    day: "numeric",
+                    year: "numeric",
+                  })}
+                </span>
+              </div>
+
+              {/* Live Controls & Actions */}
+              <div className="flex flex-wrap items-center gap-2.5">
+                {/* Last Sync Indicator */}
+                <div className="text-xs text-muted-foreground bg-muted/40 px-2.5 py-1.5 rounded-lg border border-border">
+                  <span>Last sync at <span className="font-medium text-foreground">{lastSyncedTime}</span></span>
+                </div>
+
+                {/* Upload USB Biometric Logs */}
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => setIsUsbUploadModalOpen(true)}
+                  className="gap-1.5 h-8 rounded-lg shadow-xs border-primary/40 hover:bg-primary/5 text-primary font-medium text-xs"
+                >
+                  <UploadCloud className="h-3 w-3 text-primary" />
+                  <span>Upload USB Logs</span>
+                </Button>
+
+                {/* Export Report */}
+                <Button
+                  size="sm"
+                  onClick={handleExportCSV}
+                  className="gap-1.5 h-8 rounded-lg shadow-xs bg-primary hover:bg-primary/90 text-primary-foreground font-medium text-xs"
+                >
+                  <Download className="h-3 w-3" />
+                  <span>Export CSV</span>
                 </Button>
               </div>
             </div>
-          )}
 
-          {/* Daily Table */}
-          <div className="rounded-2xl border border-border bg-card overflow-hidden shadow-xs">
-            <div className="overflow-x-auto">
-              <table className="w-full text-sm">
-                <thead className="bg-muted/50 border-b border-border text-xs uppercase tracking-wider text-muted-foreground">
-                  <tr className="text-left">
-                    {showBatchSelection && (
-                      <th className="w-12 p-3.5 text-center">
-                        <div className="flex items-center justify-center">
-                          <Checkbox
-                            checked={
-                              filteredDailyRows.length > 0 &&
-                              selectedEmployeeIds.length === filteredDailyRows.length
-                            }
-                            onCheckedChange={(checked) => {
-                              if (checked) {
-                                setSelectedEmployeeIds(filteredDailyRows.map((r) => r.emp.id));
-                              } else {
-                                setSelectedEmployeeIds([]);
-                              }
-                            }}
-                            aria-label="Select all employees"
-                          />
-                        </div>
-                      </th>
-                    )}
-                    <th className="p-3.5 font-semibold">Employee</th>
-                    <th className="p-3.5 font-semibold">Scheduled Shift</th>
-                    <th className="p-3.5 font-semibold">Check-In Punch</th>
-                    <th className="p-3.5 font-semibold">Check-Out Punch</th>
-                    <th className="p-3.5 font-semibold">Work / OT</th>
-                    <ContextMenu>
-                      <ContextMenuTrigger asChild>
-                        <th
-                          className="p-3.5 font-semibold cursor-context-menu select-none hover:bg-muted/70 transition-colors"
-                          title="Right-click to toggle Advanced Details"
-                        >
-                          <span>Punctuality Status</span>
-                        </th>
-                      </ContextMenuTrigger>
-                      <ContextMenuContent className="w-56 shadow-lg rounded-xl">
-                        <ContextMenuLabel className="text-[11px] font-semibold text-muted-foreground uppercase tracking-wider px-2 py-1.5">
-                          Display Options
-                        </ContextMenuLabel>
-                        <ContextMenuSeparator />
-                        <ContextMenuCheckboxItem
-                          checked={showAdvancedPunctuality}
-                          onCheckedChange={(checked) => toggleAdvancedPunctuality(Boolean(checked))}
-                          className="text-xs cursor-pointer py-1.5 font-medium"
-                        >
-                          Advanced Details
-                        </ContextMenuCheckboxItem>
-                      </ContextMenuContent>
-                    </ContextMenu>
-                    <th
-                      className="p-3.5 font-semibold text-right cursor-pointer select-none hover:bg-muted/70 transition-colors group"
-                      onClick={() => {
-                        setShowBatchSelection((prev) => {
-                          const next = !prev;
-                          if (!next) setSelectedEmployeeIds([]);
-                          return next;
-                        });
-                      }}
-                      title={showBatchSelection ? "Click to exit multi-select mode" : "Click to select multiple employees and quick mark"}
-                    >
-                      <div className="inline-flex items-center gap-1.5 justify-end">
-                        <span>Actions</span>
-                        {showBatchSelection ? (
-                          <Badge variant="outline" className="text-[10px] px-1.5 py-0 bg-primary/10 text-primary border-primary/30 font-semibold">
-                            Multi-Select
-                          </Badge>
-                        ) : (
-                          <CheckCheck className="h-3.5 w-3.5 text-muted-foreground/60 group-hover:text-primary transition-colors" />
-                        )}
-                      </div>
-                    </th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-border">
-                  {filteredDailyRows.length === 0 ? (
-                    <tr>
-                      <td colSpan={showBatchSelection ? 8 : 7} className="p-12 text-center text-muted-foreground">
-                        <div className="flex flex-col items-center justify-center space-y-2">
-                          <AlertTriangle className="h-8 w-8 text-muted-foreground/60" />
-                          <p className="text-sm font-medium">No matching attendance records found</p>
-                          <p className="text-xs text-muted-foreground">Try clearing filters or changing the date.</p>
-                        </div>
-                      </td>
-                    </tr>
-                  ) : (
-                    filteredDailyRows.map(({ emp, rec, scheduled, punctuality, branch }) => (
-                      <tr
-                        key={emp.id}
-                        className={`transition-colors group cursor-pointer ${
-                          selectedEmployeeIds.includes(emp.id)
-                            ? "bg-primary/5 hover:bg-primary/10"
-                            : "hover:bg-muted/30"
-                        }`}
-                        onClick={() => {
-                          if (showBatchSelection) {
-                            setSelectedEmployeeIds((prev) =>
-                              prev.includes(emp.id)
-                                ? prev.filter((id) => id !== emp.id)
-                                : [...prev, emp.id]
-                            );
-                          } else {
-                            setDossierEmployee(emp);
-                          }
-                        }}
-                      >
-                        {/* Checkbox Column in Batch Mode */}
-                        {showBatchSelection && (
-                          <td className="w-12 p-3.5 text-center" onClick={(e) => e.stopPropagation()}>
-                            <div className="flex items-center justify-center">
-                              <Checkbox
-                                checked={selectedEmployeeIds.includes(emp.id)}
-                                onCheckedChange={(checked) => {
-                                  setSelectedEmployeeIds((prev) =>
-                                    checked
-                                      ? [...prev, emp.id]
-                                      : prev.filter((id) => id !== emp.id)
-                                  );
-                                }}
-                                aria-label={`Select ${emp.name}`}
-                              />
-                            </div>
-                          </td>
-                        )}
-                        {/* Employee Details Column */}
-                        <td className="p-3.5">
-                          <div className="flex items-center gap-3">
-                            <div className="relative">
-                              {emp.photoDataUrl ? (
-                                <img
-                                  src={emp.photoDataUrl}
-                                  alt={emp.name}
-                                  className="h-10 w-10 rounded-full object-cover border border-border"
-                                />
-                              ) : (
-                                <div className="h-10 w-10 rounded-full bg-primary/10 text-primary font-semibold flex items-center justify-center text-sm border border-primary/20">
-                                  {emp.name.slice(0, 2).toUpperCase()}
-                                </div>
-                              )}
-                              <span
-                                className={`absolute -bottom-0.5 -right-0.5 h-3 w-3 rounded-full border-2 border-card ${
-                                  punctuality.status === "informed_leave"
-                                    ? "bg-[#FB8B24]"
-                                    : punctuality.status === "present"
-                                    ? "bg-emerald-500"
-                                    : punctuality.status === "late"
-                                    ? "bg-orange-500"
-                                    : punctuality.status === "half-day"
-                                    ? "bg-amber-500"
-                                    : punctuality.status === "leave"
-                                    ? "bg-[#55286F]"
-                                    : "bg-destructive"
-                                }`}
-                              />
-                            </div>
-                            <div>
-                              <div className="font-semibold text-foreground hover:text-primary transition-colors flex items-center gap-1.5">
-                                <span>{emp.name}</span>
-                                <EmploymentTypeBadge type={emp.employmentType} />
-                                <ArrowUpRight className="h-3 w-3 opacity-0 group-hover:opacity-100 transition-opacity text-primary" />
-                              </div>
-                              <div className="text-xs text-muted-foreground flex items-center gap-1.5">
-                                <span className="font-mono">{emp.empCode}</span>
-                                <span>•</span>
-                                <span>{emp.department || "General"}</span>
-                              </div>
-                            </div>
-                          </div>
-                        </td>
-
-                        {/* Shift Column */}
-                        <td className="p-3.5" onClick={(e) => e.stopPropagation()}>
-                          <div className="space-y-0.5">
-                            <div className="font-medium text-xs text-foreground flex items-center gap-1.5">
-                              <span>{scheduled.shift.name || "General"}</span>
-                              {scheduled.isWeeklyOff && (
-                                <Badge variant="outline" className="text-[10px] px-1 py-0 bg-slate-500/10 text-slate-500">
-                                  Off
-                                </Badge>
-                              )}
-                            </div>
-                            <div className="text-xs text-muted-foreground">
-                              {scheduled.shift.start || "09:00"} - {scheduled.shift.end || "18:00"}
-                            </div>
-                            <div className="text-[11px] text-muted-foreground">
-                              Grace: {emp.graceTime || scheduled.shift.graceTime || "15"}m
-                            </div>
-                          </div>
-                        </td>
-
-                        {/* Check-In Column */}
-                        <td className="p-3.5" onClick={(e) => e.stopPropagation()}>
-                          {rec?.checkIn || rec?.clockIn ? (
-                            <div className="space-y-1">
-                              <div className="font-semibold text-sm text-foreground">
-                                <span>{formatTimeWithAmPm(rec.checkIn || rec.clockIn)}</span>
-                              </div>
-
-                              {/* Biometric & GPS Pill */}
-                              <div className="flex flex-wrap items-center gap-1">
-                                {rec.faceVerified && (
-                                  <button
-                                    type="button"
-                                    onClick={() => setInspectRecord({ emp, rec, date: selectedDate })}
-                                    className="inline-flex items-center gap-1 text-[11px] bg-primary/10 text-primary hover:bg-primary/20 px-1.5 py-0.5 rounded border border-primary/20 transition-colors"
-                                  >
-                                    <Camera className="h-3 w-3" />
-                                    <span>Face Verified</span>
-                                  </button>
-                                )}
-
-                                {(rec.geofenceVerified || rec.withinGeofence) && (
-                                  <span className="inline-flex items-center gap-1 text-[11px] bg-emerald-500/10 text-emerald-600 px-1.5 py-0.5 rounded border border-emerald-500/20">
-                                    <MapPin className="h-3 w-3" />
-                                    <span>GPS HQ</span>
-                                  </span>
-                                )}
-
-                                {rec.regularized && (
-                                  <span className="inline-flex items-center gap-1 text-[11px] bg-amber-500/10 text-amber-600 px-1.5 py-0.5 rounded border border-amber-500/20">
-                                    <Edit3 className="h-3 w-3" />
-                                    <span>Regularized</span>
-                                  </span>
-                                )}
-                              </div>
-                            </div>
-                          ) : (
-                            <span className="text-xs text-muted-foreground">—</span>
-                          )}
-                        </td>
-
-                        {/* Check-Out Column */}
-                        <td className="p-3.5" onClick={(e) => e.stopPropagation()}>
-                          {(() => {
-                            const isMissedOut = Boolean(
-                              rec?.isMissedCheckout ||
-                              (rec?.clockOut === "22:00" && (rec?.isAutoClosed || (rec as any)?.autoCloseReason)) ||
-                              ((!rec?.checkOut && !rec?.clockOut) && (rec?.checkIn || rec?.clockIn) && selectedDate < new Date().toISOString().slice(0, 10))
-                            );
-                            const hasValidOut = (rec?.checkOut || rec?.clockOut) && !isMissedOut;
-
-                            if (hasValidOut) {
-                              return (
-                                <div className="space-y-1">
-                                  <div className="font-semibold text-sm text-foreground">
-                                    <span>{formatTimeWithAmPm(rec?.checkOut || rec?.clockOut)}</span>
-                                  </div>
-
-                                  {/* Biometric Check-Out Pill */}
-                                  <div className="flex flex-wrap items-center gap-1">
-                                    {(rec?.faceVerified || rec?.checkOutPhoto) && (
-                                      <button
-                                        type="button"
-                                        onClick={() => {
-                                          setInspectPhotoTab("checkOut");
-                                          setInspectRecord({ emp, rec, date: selectedDate });
-                                        }}
-                                        className="inline-flex items-center gap-1 text-[11px] bg-primary/10 text-primary hover:bg-primary/20 px-1.5 py-0.5 rounded border border-primary/20 transition-colors"
-                                      >
-                                        <Camera className="h-3 w-3" />
-                                        <span>Face Verified</span>
-                                      </button>
-                                    )}
-                                  </div>
-                                </div>
-                              );
-                            }
-
-                            if (isMissedOut) {
-                              return (
-                                <div className="space-y-1">
-                                  <span className="text-sm font-semibold text-muted-foreground">—</span>
-                                  <div>
-                                    <Badge variant="outline" className="text-[10px] bg-amber-500/10 text-amber-600 border-amber-500/20">
-                                      Missed Out
-                                    </Badge>
-                                  </div>
-                                </div>
-                              );
-                            }
-
-                            if (rec?.checkIn || rec?.clockIn) {
-                              return (
-                                <div className="inline-flex items-center gap-1.5 text-xs font-medium text-emerald-600 dark:text-emerald-400 select-none">
-                                  <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 shrink-0 animate-pulse" />
-                                  <span>Working</span>
-                                </div>
-                              );
-                            }
-
-                            return <span className="text-xs text-muted-foreground">—</span>;
-                          })()}
-                        </td>
-
-                        {/* Work Hours & OT */}
-                        <td className="p-3.5" onClick={(e) => e.stopPropagation()}>
-                          {(() => {
-                            const hrs = getRecordHours(rec, scheduled.shift.workingHours ?? company.workingHoursPerDay ?? 8);
-                            return (
-                              <div className="space-y-0.5">
-                                <div className="font-medium text-xs text-foreground">
-                                  {hrs.hoursWorked > 0 ? `${hrs.hoursWorked} hrs` : "0.0 hrs"}
-                                </div>
-                                {hrs.otHours > 0 ? (
-                                  <div className="text-[11px] text-emerald-600 font-semibold">
-                                    +{hrs.otHours}h OT
-                                  </div>
-                                ) : (
-                                  <div className="text-[11px] text-muted-foreground">0 OT</div>
-                                )}
-                              </div>
-                            );
-                          })()}
-                        </td>
-
-                        {/* Punctuality Status Badge */}
-                        <td className="p-3.5" onClick={(e) => e.stopPropagation()}>
-                          <div className="space-y-1.5">
-                            {showAdvancedPunctuality ? (
-                              <Badge variant="outline" className={`px-2.5 py-1 text-xs font-semibold rounded-lg ${punctuality.color}`}>
-                                {punctuality.label}
-                              </Badge>
-                            ) : (
-                              (() => {
-                                const basic = getBasicPunctuality(punctuality);
-                                return (
-                                  <Badge variant="outline" className={`px-2.5 py-1 text-xs font-semibold rounded-lg ${basic.color}`}>
-                                    {basic.label}
-                                  </Badge>
-                                );
-                              })()
-                            )}
-                          </div>
-                        </td>
-
-                        {/* Action Buttons */}
-                        <td className="p-3.5 text-right" onClick={(e) => e.stopPropagation()}>
-                          <div className="flex items-center justify-end gap-1.5">
-                            {/* View Full History Dossier */}
-                            <TooltipProvider>
-                              <Tooltip>
-                                <TooltipTrigger asChild>
-                                  <Button
-                                    size="sm"
-                                    variant="outline"
-                                    onClick={() => setDossierEmployee(emp)}
-                                    className="h-8 w-8 p-0 rounded-lg"
-                                  >
-                                    <Eye className="h-4 w-4 text-primary" />
-                                  </Button>
-                                </TooltipTrigger>
-                                <TooltipContent>View Employee Attendance Dossier</TooltipContent>
-                              </Tooltip>
-                            </TooltipProvider>
-
-                            {/* Inspect Biometrics & GPS */}
-                            <TooltipProvider>
-                              <Tooltip>
-                                <TooltipTrigger asChild>
-                                  <Button
-                                    size="sm"
-                                    variant="outline"
-                                    onClick={() => setInspectRecord({ emp, rec, date: selectedDate })}
-                                    className="h-8 w-8 p-0 rounded-lg"
-                                  >
-                                    <Camera className="h-4 w-4 text-muted-foreground" />
-                                  </Button>
-                                </TooltipTrigger>
-                                <TooltipContent>Inspect Biometric Face & GPS Log</TooltipContent>
-                              </Tooltip>
-                            </TooltipProvider>
-
-                            {/* Edit Check-In, Check-Out & OT */}
-                            <TooltipProvider>
-                              <Tooltip>
-                                <TooltipTrigger asChild>
-                                  <Button
-                                    size="sm"
-                                    variant="outline"
-                                    onClick={() => handleOpenRegularize(emp, selectedDate, rec)}
-                                    className="h-8 w-8 p-0 rounded-lg text-amber-600 hover:text-amber-700 hover:bg-amber-500/10 border-amber-500/30"
-                                  >
-                                    <Edit3 className="h-4 w-4" />
-                                  </Button>
-                                </TooltipTrigger>
-                                <TooltipContent>Edit Check-In, Out & OT Manually</TooltipContent>
-                              </Tooltip>
-                            </TooltipProvider>
-
-                            {/* Quick Mark Dropdown */}
-                            <DropdownMenu>
-                              <DropdownMenuTrigger asChild>
-                                <Button
-                                  variant="outline"
-                                  size="sm"
-                                  className="h-8 w-24 px-2 text-xs rounded-lg flex items-center justify-between font-normal text-muted-foreground hover:text-foreground cursor-pointer"
-                                >
-                                  <span className="truncate">Quick Mark</span>
-                                  <ChevronDown className="h-3 w-3 opacity-50 shrink-0 ml-1" />
-                                </Button>
-                              </DropdownMenuTrigger>
-                              <DropdownMenuContent align="end" className="w-44 rounded-xl shadow-lg">
-                                <DropdownMenuItem
-                                  onClick={() => handleOpenRegularize(emp, selectedDate, rec)}
-                                  className="font-semibold text-amber-600 cursor-pointer"
-                                >
-                                  ✏️ Edit Punch & OT...
-                                </DropdownMenuItem>
-                                <DropdownMenuSeparator />
-                                <DropdownMenuItem
-                                  onClick={() => handleQuickMark(emp.id, "present")}
-                                  className="cursor-pointer font-medium text-emerald-600 focus:text-emerald-700"
-                                >
-                                  <CheckCircle2 className="h-3.5 w-3.5 mr-2 text-emerald-600" />
-                                  Approve / Mark Present
-                                </DropdownMenuItem>
-                                <DropdownMenuItem
-                                  onClick={() => handleQuickMark(emp.id, "late")}
-                                  className="cursor-pointer"
-                                >
-                                  Mark Late
-                                </DropdownMenuItem>
-                                <DropdownMenuItem
-                                  onClick={() => handleQuickMark(emp.id, "half-day")}
-                                  className="cursor-pointer"
-                                >
-                                  Mark Half-Day
-                                </DropdownMenuItem>
-                                <DropdownMenuItem
-                                  onClick={() => handleQuickMark(emp.id, "leave")}
-                                  className="cursor-pointer"
-                                >
-                                  Mark Leave
-                                </DropdownMenuItem>
-                                <DropdownMenuItem
-                                  onClick={() => handleQuickMark(emp.id, "absent")}
-                                  className="cursor-pointer text-destructive focus:text-destructive"
-                                >
-                                  Mark Absent
-                                </DropdownMenuItem>
-                              </DropdownMenuContent>
-                            </DropdownMenu>
-                          </div>
-                        </td>
-                      </tr>
-                    ))
-                  )}
-                </tbody>
-              </table>
-            </div>
-          </div>
-        </TabsContent>
-
-        {/* TAB 2: MONTHLY STAFF MATRIX & COMPREHENSIVE REPORTS */}
-        <TabsContent value="matrix" className="space-y-4 m-0">
-          <MonthlyStaffMatrixHub
-            onInspectRecord={(data) => {
-              setSelectedDate(data.date);
-              setInspectRecord(data);
-            }}
-            onRegularizePunch={(emp, date, rec) => {
-              handleOpenRegularize(emp, date, rec);
-            }}
-            onOpenDossier={(emp) => {
-              setDossierEmployee(emp);
-            }}
-            getScheduledShiftForDate={getScheduledShiftForDate}
-            evaluatePunctuality={evaluatePunctuality}
-            getRecordHours={getRecordHours}
-          />
-        </TabsContent>
-
-        {/* TAB 3: BIOMETRIC HARDWARE TERMINALS & ADMS HUB */}
-        <TabsContent value="devices" className="space-y-4 m-0">
-          {/* Sub-view switcher for Terminals vs Staff Directory vs Live Feed */}
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-border pb-2.5">
-            <div className="flex flex-wrap items-center gap-1.5 bg-muted/60 p-1 rounded-xl">
-              <button
-                type="button"
-                onClick={() => setHardwareSubTab("terminals")}
-                className={`flex items-center gap-2 px-3.5 py-1.5 rounded-lg text-xs font-semibold transition ${
-                  hardwareSubTab === "terminals"
-                    ? "bg-background text-foreground shadow-2xs"
-                    : "text-muted-foreground hover:text-foreground"
-                }`}
-              >
-                <Cpu className="w-3.5 h-3.5 text-primary" />
-                <span>Terminals & Machines</span>
-                <Badge variant="secondary" className="text-[10px] px-1.5 py-0 bg-primary/10 text-primary">
-                  {devices.length}
-                </Badge>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setHardwareSubTab("employees")}
-                className={`flex items-center gap-2 px-3.5 py-1.5 rounded-lg text-xs font-semibold transition ${
-                  hardwareSubTab === "employees"
-                    ? "bg-background text-foreground shadow-2xs"
-                    : "text-muted-foreground hover:text-foreground"
-                }`}
-              >
-                <Users className="w-3.5 h-3.5 text-indigo-500" />
-                <span>Staff Biometric Directory</span>
-                <Badge variant="secondary" className="text-[10px] px-1.5 py-0 bg-indigo-500/10 text-indigo-600">
-                  {activeEmployees.length}
-                </Badge>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setHardwareSubTab("punch-feed")}
-                className={`flex items-center gap-2 px-3.5 py-1.5 rounded-lg text-xs font-semibold transition ${
-                  hardwareSubTab === "punch-feed"
-                    ? "bg-background text-foreground shadow-2xs"
-                    : "text-muted-foreground hover:text-foreground"
-                }`}
-              >
-                <Clock className="w-3.5 h-3.5 text-emerald-500" />
-                <span>Live Biometric Punch Feed</span>
-                <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
-              </button>
-            </div>
-
-            <span className="text-xs text-muted-foreground hidden lg:inline-block">
-              {devices.length} hardware {devices.length === 1 ? "machine" : "machines"} mapped to <strong className="text-foreground">{company.name || "Head Office"}</strong>
-            </span>
-          </div>
-
-          {hardwareSubTab === "terminals" ? (
-            <DeviceManagerHub
-              devices={devices}
-              branches={branches}
-              onOpenRegisterDevice={handleOpenAddDevice}
-              onOpenHardwareBridge={() => setIsBridgeModalOpen(true)}
-              onDeleteDevice={handleDeleteDeviceClick}
-            />
-          ) : hardwareSubTab === "employees" ? (
-            <StaffBiometricDirectory
-              employees={employees}
-              departments={departments}
-              branches={branches}
-              onOpenDossierForEmployee={(emp) => {
-                setDossierEmployee(emp);
-              }}
-            />
-          ) : (
-            <LiveBiometricFeed
-              attendanceRecords={attendance}
-              employees={employees}
-              devices={devices}
-              selectedDate={selectedDate}
-              onRefresh={() => handleLiveSync(false)}
-            />
-          )}
-        </TabsContent>
-      </Tabs>
-
-      {/* ========================================================================= */}
-      {/* 4. THE DEDICATED EMPLOYEE ATTENDANCE DOSSIER MODAL / DRAWER               */}
-      {/* ========================================================================= */}
-      {dossierEmployee && (
-        <EmployeeAttendanceDossierModal
-          employee={dossierEmployee}
-          onClose={() => setDossierEmployee(null)}
-          attendance={attendance}
-          upsertAttendance={upsertAttendance}
-          company={company}
-          leaves={leaves}
-          holidays={holidays}
-          roster={roster}
-          shifts={shifts}
-          branches={branches}
-          getScheduledShiftForDate={getScheduledShiftForDate}
-          evaluatePunctuality={evaluatePunctuality}
-          onInspectPunch={(emp, rec, date) => setInspectRecord({ emp, rec, date })}
-          onRegularizePunch={(emp, date, rec) => handleOpenRegularize(emp, date, rec)}
-        />
-      )}
-
-      {/* ========================================================================= */}
-      {/* 5. BIOMETRIC FACE & GPS INSPECTOR DIALOG                                   */}
-      {/* ========================================================================= */}
-      {inspectRecord && (
-        <Dialog open={!!inspectRecord} onOpenChange={() => setInspectRecord(null)}>
-          <DialogContent className="max-w-xl rounded-2xl p-6">
-            <DialogHeader>
-              <DialogTitle className="flex items-center gap-2 text-lg">
-                <Camera className="h-5 w-5 text-primary" />
-                Biometric Punch & GPS Inspector
-              </DialogTitle>
-              <DialogDescription>
-                Detailed verification proof for {inspectRecord.emp.name} ({inspectRecord.emp.empCode}) on {inspectRecord.date}
-              </DialogDescription>
-            </DialogHeader>
-
-            {(() => {
-              const checkInPhoto = inspectRecord.rec?.checkInPhoto || inspectRecord.rec?.photoDataUrl;
-              const checkOutPhoto = inspectRecord.rec?.checkOutPhoto;
-              const hasBothPhotos = !!checkInPhoto && !!checkOutPhoto;
-              const currentPhoto = inspectPhotoTab === "checkOut" && checkOutPhoto ? checkOutPhoto : (checkInPhoto || checkOutPhoto);
-
-              return (
-                <div className="space-y-4 py-2">
-                  {/* Photo Comparison */}
-                  <div className="grid grid-cols-2 gap-3">
-                    <div className="p-3 rounded-xl bg-muted/40 border border-border text-center space-y-2">
-                      <div className="flex items-center justify-between">
-                        <span className="text-xs font-semibold text-muted-foreground">Registered Master Avatar</span>
-                        <span className="text-[10px] text-muted-foreground font-mono">KYC Profile</span>
-                      </div>
-                      <div className="h-36 w-full rounded-lg overflow-hidden bg-background flex items-center justify-center border border-border">
-                        {inspectRecord.emp.photoDataUrl ? (
-                          <img
-                            src={inspectRecord.emp.photoDataUrl}
-                            alt="Master Profile"
-                            className="h-full w-full object-cover"
-                          />
-                        ) : (
-                          <div className="text-2xl font-bold text-muted-foreground">
-                            {inspectRecord.emp.name.slice(0, 2).toUpperCase()}
-                          </div>
-                        )}
-                      </div>
-                      <Badge variant="outline" className="text-[11px] bg-primary/10 text-primary">
-                        Profile Reference
-                      </Badge>
-                    </div>
-
-                    <div className="p-3 rounded-xl bg-muted/40 border border-border text-center space-y-2">
-                      <div className="flex items-center justify-between">
-                        <span className="text-xs font-semibold text-muted-foreground">Live Captured Punch Scan</span>
-                        <div className="flex items-center gap-1 bg-background/80 p-0.5 rounded-lg border border-border text-[10px]">
-                          <button
-                            type="button"
-                            onClick={() => setInspectPhotoTab("checkIn")}
-                            className={`px-2 py-0.5 rounded transition-colors ${inspectPhotoTab === "checkIn" ? "bg-primary text-primary-foreground font-bold shadow-xs" : "text-muted-foreground hover:text-foreground"}`}
-                          >
-                            In {checkInPhoto ? "📸" : ""}
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setInspectPhotoTab("checkOut")}
-                            className={`px-2 py-0.5 rounded transition-colors ${inspectPhotoTab === "checkOut" ? "bg-primary text-primary-foreground font-bold shadow-xs" : "text-muted-foreground hover:text-foreground"}`}
-                          >
-                            Out {checkOutPhoto ? "📸" : ""}
-                          </button>
-                        </div>
-                      </div>
-
-                      <div className="h-36 w-full rounded-lg overflow-hidden bg-background flex items-center justify-center border border-border">
-                        {currentPhoto ? (
-                          <img
-                            src={currentPhoto}
-                            alt={`${inspectPhotoTab === "checkOut" ? "Check-Out" : "Check-In"} Face Scan`}
-                            className="h-full w-full object-cover"
-                          />
-                        ) : (
-                          <div className="flex flex-col items-center justify-center text-center p-3 text-muted-foreground h-full">
-                            <CameraOff className="h-8 w-8 text-muted-foreground/40 mb-1.5" />
-                            <span className="text-xs font-semibold">
-                              {inspectPhotoTab === "checkOut" ? "No Check-Out Photo" : "No Check-In Photo"}
-                            </span>
-                            <span className="text-[10px] text-muted-foreground/70 mt-0.5">
-                              {inspectPhotoTab === "checkOut" ? "No realtime camera frame recorded during clock-out" : "No realtime camera frame recorded during clock-in"}
-                            </span>
-                          </div>
-                        )}
-                      </div>
-
-                      <Badge
-                        variant="outline"
-                        className={`text-[11px] ${
-                          currentPhoto
-                            ? "bg-emerald-500/10 text-emerald-600 border-emerald-500/20"
-                            : "bg-muted text-muted-foreground border-border"
-                        }`}
-                      >
-                        {currentPhoto
-                          ? `${inspectPhotoTab === "checkOut" ? "Check-Out Punch" : "Check-In Punch"} (${inspectRecord.rec?.similarity ? `${inspectRecord.rec.similarity}% Match` : "Live Verified"})`
-                          : `${inspectPhotoTab === "checkOut" ? "No Check-Out Photo" : "No Check-In Photo"}`}
-                      </Badge>
-                    </div>
-                  </div>
-
-              {/* GPS & Network Telemetry */}
-              <div className="p-3 rounded-xl bg-muted/30 border border-border space-y-2 text-xs">
-                <div className="flex items-center justify-between">
-                  <span className="text-muted-foreground flex items-center gap-1.5">
-                    <MapPin className="h-3.5 w-3.5 text-primary" />
-                    GPS Coordinates:
-                  </span>
-                  <span className="font-mono font-medium">
-                    {inspectRecord.rec?.lat ?? 11.305639}, {inspectRecord.rec?.lng ?? 77.703474}
-                  </span>
-                </div>
-                <div className="flex items-center justify-between">
-                  <span className="text-muted-foreground flex items-center gap-1.5">
-                    <Building2 className="h-3.5 w-3.5 text-emerald-500" />
-                    Branch Geofence:
-                  </span>
-                  <span className="font-semibold text-emerald-600">
-                    Inside HQ Perimeter (38m from epicenter)
-                  </span>
-                </div>
-                  <div className="flex items-center justify-between">
-                    <span className="text-muted-foreground flex items-center gap-1.5">
-                      <Clock className="h-3.5 w-3.5 text-muted-foreground" />
-                      Punch Timestamps:
-                    </span>
-                    <span>
-                      In: {inspectRecord.rec?.checkIn || inspectRecord.rec?.clockIn || "—"} | Out: {inspectRecord.rec?.checkOut || inspectRecord.rec?.clockOut || "—"}
-                    </span>
-                  </div>
-                </div>
+            {/* KPI Cards Row (Minimal with Colored Borders and Capitalized Titles) */}
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+              {/* Total Staff */}
+              <div className="flex items-center justify-between px-4 py-3 rounded-xl bg-muted/80 hover:bg-muted dark:bg-muted/50 dark:hover:bg-muted/70 border border-primary/40 hover:border-primary/80 transition-all">
+                <span className="text-sm font-medium text-foreground/85 truncate">
+                  Total Staff
+                </span>
+                <span className="text-base sm:text-lg font-semibold text-foreground shrink-0 ml-2">
+                  {dailyKPIs.totalEmployees}
+                </span>
               </div>
-            );
-          })()}
 
-            <DialogFooter>
-              <Button variant="outline" onClick={() => setInspectRecord(null)}>
-                Close
-              </Button>
-            </DialogFooter>
-          </DialogContent>
-        </Dialog>
-      )}
+              {/* Present Today */}
+              <div className="flex items-center justify-between px-4 py-3 rounded-xl bg-muted/80 hover:bg-muted dark:bg-muted/50 dark:hover:bg-muted/70 border border-emerald-500/40 hover:border-emerald-500/80 transition-all">
+                <span className="text-sm font-medium text-foreground/85 truncate">
+                  Present
+                </span>
+                <span className="text-base sm:text-lg font-semibold text-foreground shrink-0 ml-2">
+                  {dailyKPIs.presentCount}
+                </span>
+              </div>
 
-      {/* ========================================================================= */}
-      {/* 6. MANUAL PUNCH & OVERTIME (OT) REGULARIZATION DIALOG                       */}
-      {/* ========================================================================= */}
-      <Dialog
-        open={regularizeDialog.open}
-        onOpenChange={(open) => setRegularizeDialog((prev) => ({ ...prev, open }))}
-      >
-        <DialogContent className="max-w-xl max-h-[75vh] flex flex-col p-0 gap-0 rounded-2xl overflow-hidden">
-          <DialogHeader className="p-6 pb-4 shrink-0 border-b border-border/60">
-            <div className="flex items-center justify-between">
-              <DialogTitle className="flex items-center gap-2 text-lg">
-                <Edit3 className="h-5 w-5 text-amber-500" />
-                Manual Attendance & Overtime Editor
-              </DialogTitle>
-              <Badge variant="outline" className="bg-amber-500/10 text-amber-600 border-amber-500/30 text-[11px]">
-                Admin Override
-              </Badge>
+              {/* Late Marks */}
+              <div className="flex items-center justify-between px-4 py-3 rounded-xl bg-muted/80 hover:bg-muted dark:bg-muted/50 dark:hover:bg-muted/70 border border-orange-500/40 hover:border-orange-500/80 transition-all">
+                <span className="text-sm font-medium text-foreground/85 truncate">
+                  Late Marks
+                </span>
+                <span className="text-base sm:text-lg font-semibold text-foreground shrink-0 ml-2">
+                  {dailyKPIs.lateCount}
+                </span>
+              </div>
+
+              {/* Half-Day */}
+              <div className="flex items-center justify-between px-4 py-3 rounded-xl bg-muted/80 hover:bg-muted dark:bg-muted/50 dark:hover:bg-muted/70 border border-amber-500/40 hover:border-amber-500/80 transition-all">
+                <span className="text-sm font-medium text-foreground/85 truncate">
+                  Half-Day
+                </span>
+                <span className="text-base sm:text-lg font-semibold text-foreground shrink-0 ml-2">
+                  {dailyKPIs.halfDayCount}
+                </span>
+              </div>
+
+              {/* On Leave */}
+              <div className="flex items-center justify-between px-4 py-3 rounded-xl bg-muted/80 hover:bg-muted dark:bg-muted/50 dark:hover:bg-muted/70 border border-blue-500/40 hover:border-blue-500/80 transition-all">
+                <span className="text-sm font-medium text-foreground/85 truncate">
+                  On Leave
+                </span>
+                <span className="text-base sm:text-lg font-semibold text-foreground shrink-0 ml-2">
+                  {dailyKPIs.leaveCount}
+                </span>
+              </div>
+
+              {/* Absent */}
+              <div className="flex items-center justify-between px-4 py-3 rounded-xl bg-muted/80 hover:bg-muted dark:bg-muted/50 dark:hover:bg-muted/70 border border-rose-500/40 hover:border-rose-500/80 transition-all">
+                <span className="text-sm font-medium text-foreground/85 truncate">
+                  Absent
+                </span>
+                <span className="text-base sm:text-lg font-semibold text-foreground shrink-0 ml-2">
+                  {dailyKPIs.absentCount}
+                </span>
+              </div>
             </div>
-            <DialogDescription className="text-xs">
-              Manually set or adjust Check-In, Check-Out, Overtime (OT) hours, and status. Changes immediately synchronize with Mobile App and Payroll calculation.
-            </DialogDescription>
-          </DialogHeader>
 
-          {(() => {
-            const selectedEmp = employees.find((e) => e.id === regularizeDialog.employeeId) || employees[0];
-            const scheduled = selectedEmp ? getScheduledShiftForDate(selectedEmp, regularizeDialog.date) : null;
-            const stdHours = company.workingHoursPerDay || 9;
-            const computed = computeWorkedHours(regularizeDialog.checkIn, regularizeDialog.checkOut, stdHours);
+            {/* Main Tabs (Daily Roster, Monthly Matrix, Analytics) */}
+            <Tabs defaultValue="daily" className="space-y-4">
+              <div className="border-b border-border pb-2">
+                <TabsList className="bg-muted/60 p-1 rounded-xl h-auto flex flex-wrap gap-1">
+                  <TabsTrigger value="daily" className="rounded-lg gap-1.5 text-xs font-medium">
+                    <Activity className="h-3.5 w-3.5" />
+                    Daily Live Roster
+                  </TabsTrigger>
+                  <TabsTrigger value="matrix" className="rounded-lg gap-1.5 text-xs font-medium">
+                    <CalendarIcon className="h-3.5 w-3.5" />
+                    Monthly Staff Matrix
+                  </TabsTrigger>
+                  <TabsTrigger value="devices" className="rounded-lg gap-1.5 text-xs font-medium">
+                    <Cpu className="h-3.5 w-3.5" />
+                    Biometric Hardware Terminals
+                    {devices.length > 0 && (
+                      <Badge variant="secondary" className="ml-1 px-1.5 py-0 text-[10px] bg-primary/10 text-primary">
+                        {devices.length}
+                      </Badge>
+                    )}
+                  </TabsTrigger>
+                </TabsList>
+              </div>
 
-            return (
-              <div className="flex-1 overflow-y-auto p-6 space-y-4 text-sm">
-                {/* Employee & Date Selectors */}
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div className="space-y-1.5">
-                    <Label className="text-xs font-semibold">Employee</Label>
-                    <Select
-                      value={regularizeDialog.employeeId}
-                      onValueChange={(val) => {
-                        const newEmp = activeEmployees.find((e) => e.id === val);
-                        if (newEmp) {
-                          handleOpenRegularize(newEmp, regularizeDialog.date);
-                        }
-                      }}
-                    >
-                      <SelectTrigger className="h-9 text-xs">
-                        <SelectValue placeholder="Select employee" />
-                      </SelectTrigger>
-                      <SelectContent>
-                        {activeEmployees.map((e) => (
-                          <SelectItem key={e.id} value={e.id}>
-                            {e.name} ({e.empCode})
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                  </div>
-
-                  <div className="space-y-1.5">
-                    <Label className="text-xs font-semibold">Attendance Date</Label>
+              {/* TAB 1: DAILY LIVE ROSTER */}
+              <TabsContent value="daily" className="space-y-4 m-0">
+                {/* Filters Bar */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-6 xl:grid-cols-7 gap-2.5 bg-card p-3 rounded-xl border border-border">
+                  {/* Search Input */}
+                  <div className="relative sm:col-span-2 md:col-span-3 lg:col-span-2 xl:col-span-2">
+                    <Search className={cn("absolute left-2.5 top-2.5 h-4 w-4 transition-colors", searchQuery.trim() ? "text-primary" : "text-muted-foreground")} />
                     <Input
-                      type="date"
-                      value={regularizeDialog.date}
-                      onChange={(e) => {
-                        const newDate = e.target.value;
-                        if (selectedEmp) {
-                          handleOpenRegularize(selectedEmp, newDate);
-                        } else {
-                          setRegularizeDialog((p) => ({ ...p, date: newDate }));
-                        }
-                      }}
-                      className="h-9 text-xs"
+                      placeholder="Search name, code, dept..."
+                      value={searchQuery}
+                      onChange={(e) => setSearchQuery(e.target.value)}
+                      className={cn(
+                        "pl-8 pr-8 h-9 text-xs rounded-lg transition-all",
+                        searchQuery.trim()
+                          ? "bg-primary/10 border-primary/50 text-foreground font-medium ring-1 ring-primary/25 shadow-2xs"
+                          : "bg-background"
+                      )}
                     />
+                    {searchQuery.trim() && (
+                      <button
+                        type="button"
+                        onClick={() => setSearchQuery("")}
+                        className="absolute right-2.5 top-2.5 text-muted-foreground hover:text-foreground cursor-pointer"
+                        title="Clear search"
+                      >
+                        <X className="h-4 w-4" />
+                      </button>
+                    )}
                   </div>
+
+                  {/* Employment Type Filter */}
+                  <Select value={selectedEmploymentType} onValueChange={setSelectedEmploymentType}>
+                    <SelectTrigger
+                      className={cn(
+                        "h-9 text-xs rounded-lg transition-all",
+                        selectedEmploymentType !== "all"
+                          ? "bg-primary/15 border-primary/50 text-primary font-semibold ring-1 ring-primary/25 shadow-2xs [&>svg]:text-primary [&>svg]:opacity-100"
+                          : "bg-background"
+                      )}
+                    >
+                      <SelectValue placeholder="Employment Type" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="all">All Employment Types</SelectItem>
+                      <SelectItem value="non-regular">Non-Regular Only</SelectItem>
+                      <SelectItem value="regular">Regular</SelectItem>
+                      <SelectItem value="contract">Contract</SelectItem>
+                      <SelectItem value="part-time">Part-time</SelectItem>
+                      {customEmploymentTypes.map((t) => (
+                        <SelectItem key={t} value={t.toLowerCase()}>
+                          {t}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+
+                  {/* Department Filter */}
+                  <Select value={selectedDept} onValueChange={setSelectedDept}>
+                    <SelectTrigger
+                      className={cn(
+                        "h-9 text-xs rounded-lg transition-all",
+                        selectedDept !== "all"
+                          ? "bg-primary/15 border-primary/50 text-primary font-semibold ring-1 ring-primary/25 shadow-2xs [&>svg]:text-primary [&>svg]:opacity-100"
+                          : "bg-background"
+                      )}
+                    >
+                      <SelectValue placeholder="Department" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="all">All Departments</SelectItem>
+                      {departments.map((d) => (
+                        <SelectItem key={d} value={d}>
+                          {d}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+
+                  {/* Branch Filter */}
+                  <Select value={selectedBranch} onValueChange={setSelectedBranch}>
+                    <SelectTrigger
+                      className={cn(
+                        "h-9 text-xs rounded-lg transition-all",
+                        selectedBranch !== "all"
+                          ? "bg-primary/15 border-primary/50 text-primary font-semibold ring-1 ring-primary/25 shadow-2xs [&>svg]:text-primary [&>svg]:opacity-100"
+                          : "bg-background"
+                      )}
+                    >
+                      <SelectValue placeholder="Branch" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="all">All Branches</SelectItem>
+                      {branches.map((b) => (
+                        <SelectItem key={b.id} value={b.id}>
+                          {b.name}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+
+                  {/* Shift Filter */}
+                  <Select value={selectedShift} onValueChange={setSelectedShift}>
+                    <SelectTrigger
+                      className={cn(
+                        "h-9 text-xs rounded-lg transition-all",
+                        selectedShift !== "all"
+                          ? "bg-primary/15 border-primary/50 text-primary font-semibold ring-1 ring-primary/25 shadow-2xs [&>svg]:text-primary [&>svg]:opacity-100"
+                          : "bg-background"
+                      )}
+                    >
+                      <SelectValue placeholder="Shift" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="all">All Shifts</SelectItem>
+                      {shifts.map((s) => (
+                        <SelectItem key={s.id} value={s.id}>
+                          {s.name} ({s.start}-{s.end})
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+
+                  {/* Attendance Status Filter */}
+                  <Select value={selectedStatus} onValueChange={setSelectedStatus}>
+                    <SelectTrigger
+                      className={cn(
+                        "h-9 text-xs rounded-lg transition-all",
+                        selectedStatus !== "all"
+                          ? "bg-primary/15 border-primary/50 text-primary font-semibold ring-1 ring-primary/25 shadow-2xs [&>svg]:text-primary [&>svg]:opacity-100"
+                          : "bg-background"
+                      )}
+                    >
+                      <SelectValue placeholder="Status" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="all">All Statuses</SelectItem>
+                      <SelectItem value="present">Present (On-Time & Grace)</SelectItem>
+                      <SelectItem value="late">Late Check-Ins</SelectItem>
+                      <SelectItem value="half-day">Half-Day</SelectItem>
+                      <SelectItem value="leave">Paid Leave (PL)</SelectItem>
+                      <SelectItem value="informed_leave">Informed Leave (IL / LOP)</SelectItem>
+                      <SelectItem value="absent">Absent / No Punch</SelectItem>
+                    </SelectContent>
+                  </Select>
                 </div>
 
-                {/* Shift Context Pill */}
-                {scheduled && (
-                  <div className="p-2.5 rounded-xl bg-muted/40 border border-border flex items-center justify-between text-xs">
-                    <div className="flex items-center gap-2">
-                      <Clock className="h-4 w-4 text-primary" />
-                      <div>
-                        <span className="font-semibold text-foreground">{scheduled.shift.name || "General Shift"}</span>
-                        <span className="text-muted-foreground ml-1.5">
-                          ({scheduled.shift.start || "09:00"} - {scheduled.shift.end || "18:00"})
+                {/* Active Filter Clear Helper Bar */}
+                {Boolean(
+                  searchQuery.trim() ||
+                  selectedEmploymentType !== "all" ||
+                  selectedDept !== "all" ||
+                  selectedBranch !== "all" ||
+                  selectedShift !== "all" ||
+                  selectedStatus !== "all"
+                ) && (
+                    <div className="flex items-center justify-between px-3 py-1.5 bg-primary/5 border border-primary/20 rounded-xl text-xs animate-in fade-in">
+                      <div className="flex items-center gap-2 text-primary font-medium">
+                        <span className="h-2 w-2 rounded-full bg-primary animate-pulse" />
+                        <span>Filters Active</span>
+                        <span className="text-muted-foreground text-[11px]">
+                          (Showing {filteredDailyRows.length} of {activeEmployees.length} employees)
                         </span>
                       </div>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => {
+                          setSearchQuery("");
+                          setSelectedEmploymentType("all");
+                          setSelectedDept("all");
+                          setSelectedBranch("all");
+                          setSelectedShift("all");
+                          setSelectedStatus("all");
+                        }}
+                        className="h-6 px-2 text-[11px] text-muted-foreground hover:text-destructive hover:bg-destructive/10 gap-1 rounded-md cursor-pointer"
+                      >
+                        <RotateCcw className="h-3 w-3" />
+                        <span>Clear All Filters</span>
+                      </Button>
                     </div>
-                    <Badge variant="outline" className="text-[10px] bg-primary/5 text-primary border-primary/20">
-                      Standard: {stdHours} hrs
-                    </Badge>
+                  )}
+
+                {/* Multi-Select Bulk Actions Toolbar */}
+                {showBatchSelection && (
+                  <div className="flex flex-wrap items-center justify-between gap-3 p-3.5 px-4 bg-primary/5 border border-primary/20 rounded-2xl animate-in fade-in slide-in-from-top-2">
+                    <div className="flex items-center gap-3">
+                      <div className="flex items-center gap-2">
+                        <Checkbox
+                          id="select-all-bulk-toolbar"
+                          checked={
+                            filteredDailyRows.length > 0 &&
+                            selectedEmployeeIds.length === filteredDailyRows.length
+                          }
+                          onCheckedChange={(checked) => {
+                            if (checked) {
+                              setSelectedEmployeeIds(filteredDailyRows.map((r) => r.emp.id));
+                            } else {
+                              setSelectedEmployeeIds([]);
+                            }
+                          }}
+                        />
+                        <Label
+                          htmlFor="select-all-bulk-toolbar"
+                          className="text-xs font-semibold cursor-pointer select-none"
+                        >
+                          Select All ({filteredDailyRows.length})
+                        </Label>
+                      </div>
+
+                      <div className="h-4 w-px bg-border/70" />
+
+                      <Badge variant="secondary" className="text-xs font-medium bg-background border border-border">
+                        {selectedEmployeeIds.length} of {filteredDailyRows.length} selected
+                      </Badge>
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                      <DropdownMenu>
+                        <DropdownMenuTrigger asChild>
+                          <Button
+                            size="sm"
+                            disabled={selectedEmployeeIds.length === 0}
+                            className="h-8 gap-1.5 font-semibold bg-primary text-primary-foreground shadow-xs cursor-pointer"
+                          >
+                            <Zap className="h-3.5 w-3.5" />
+                            <span>Quick Mark ({selectedEmployeeIds.length})</span>
+                            <ChevronDown className="h-3.5 w-3.5 opacity-70" />
+                          </Button>
+                        </DropdownMenuTrigger>
+                        <DropdownMenuContent align="end" className="w-48 rounded-xl shadow-xl">
+                          <DropdownMenuItem onClick={() => handleBulkQuickMark("present")} className="cursor-pointer">
+                            Mark Present
+                          </DropdownMenuItem>
+                          <DropdownMenuItem onClick={() => handleBulkQuickMark("late")} className="cursor-pointer">
+                            Mark Late
+                          </DropdownMenuItem>
+                          <DropdownMenuItem onClick={() => handleBulkQuickMark("half-day")} className="cursor-pointer">
+                            Mark Half-Day
+                          </DropdownMenuItem>
+                          <DropdownMenuItem onClick={() => handleBulkQuickMark("leave")} className="cursor-pointer">
+                            Mark Leave
+                          </DropdownMenuItem>
+                          <DropdownMenuItem onClick={() => handleBulkQuickMark("absent")} className="cursor-pointer text-destructive focus:text-destructive">
+                            Mark Absent
+                          </DropdownMenuItem>
+                        </DropdownMenuContent>
+                      </DropdownMenu>
+
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => {
+                          setShowBatchSelection(false);
+                          setSelectedEmployeeIds([]);
+                        }}
+                        className="h-8 text-xs text-muted-foreground hover:text-foreground cursor-pointer"
+                      >
+                        Done
+                      </Button>
+                    </div>
                   </div>
                 )}
 
-                {/* Check-In & Check-Out Timings */}
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div className="space-y-1.5">
-                    <div className="flex items-center justify-between">
-                      <Label className="text-xs font-semibold">Check-In Punch Time</Label>
-                      <button
-                        type="button"
-                        onClick={() => setRegularizeDialog((p) => ({ ...p, checkIn: scheduled?.shift.start || "09:00" }))}
-                        className="text-[10px] text-primary hover:underline"
-                      >
-                        Set Shift Start
-                      </button>
-                    </div>
-                    <Input
-                      type="time"
-                      value={regularizeDialog.checkIn}
-                      onChange={(e) => setRegularizeDialog((p) => ({ ...p, checkIn: e.target.value }))}
-                      className="h-9 text-xs font-mono font-medium"
-                    />
-                  </div>
+                {/* Daily Table */}
+                <div className="rounded-2xl border border-border bg-card overflow-hidden shadow-xs">
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-sm">
+                      <thead className="bg-muted/50 border-b border-border text-xs uppercase tracking-wider text-muted-foreground">
+                        <tr className="text-left">
+                          {showBatchSelection && (
+                            <th className="w-12 p-3.5 text-center">
+                              <div className="flex items-center justify-center">
+                                <Checkbox
+                                  checked={
+                                    filteredDailyRows.length > 0 &&
+                                    selectedEmployeeIds.length === filteredDailyRows.length
+                                  }
+                                  onCheckedChange={(checked) => {
+                                    if (checked) {
+                                      setSelectedEmployeeIds(filteredDailyRows.map((r) => r.emp.id));
+                                    } else {
+                                      setSelectedEmployeeIds([]);
+                                    }
+                                  }}
+                                  aria-label="Select all employees"
+                                />
+                              </div>
+                            </th>
+                          )}
+                          <th className="p-3.5 font-semibold">Employee</th>
+                          <th className="p-3.5 font-semibold">Scheduled Shift</th>
+                          <th className="p-3.5 font-semibold">Check-In Punch</th>
+                          <th className="p-3.5 font-semibold">Check-Out Punch</th>
+                          <th className="p-3.5 font-semibold">Work / OT</th>
+                          <ContextMenu>
+                            <ContextMenuTrigger asChild>
+                              <th
+                                className="p-3.5 font-semibold cursor-context-menu select-none hover:bg-muted/70 transition-colors"
+                                title="Right-click to toggle Advanced Details"
+                              >
+                                <span>Punctuality Status</span>
+                              </th>
+                            </ContextMenuTrigger>
+                            <ContextMenuContent className="w-56 shadow-lg rounded-xl">
+                              <ContextMenuLabel className="text-[11px] font-semibold text-muted-foreground uppercase tracking-wider px-2 py-1.5">
+                                Display Options
+                              </ContextMenuLabel>
+                              <ContextMenuSeparator />
+                              <ContextMenuCheckboxItem
+                                checked={showAdvancedPunctuality}
+                                onCheckedChange={(checked) => toggleAdvancedPunctuality(Boolean(checked))}
+                                className="text-xs cursor-pointer py-1.5 font-medium"
+                              >
+                                Advanced Details
+                              </ContextMenuCheckboxItem>
+                            </ContextMenuContent>
+                          </ContextMenu>
+                          <th
+                            className="p-3.5 font-semibold text-right cursor-pointer select-none hover:bg-muted/70 transition-colors group"
+                            onClick={() => {
+                              setShowBatchSelection((prev) => {
+                                const next = !prev;
+                                if (!next) setSelectedEmployeeIds([]);
+                                return next;
+                              });
+                            }}
+                            title={showBatchSelection ? "Click to exit multi-select mode" : "Click to select multiple employees and quick mark"}
+                          >
+                            <div className="inline-flex items-center gap-1.5 justify-end">
+                              <span>Actions</span>
+                              {showBatchSelection ? (
+                                <Badge variant="outline" className="text-[10px] px-1.5 py-0 bg-primary/10 text-primary border-primary/30 font-semibold">
+                                  Multi-Select
+                                </Badge>
+                              ) : (
+                                <CheckCheck className="h-3.5 w-3.5 text-muted-foreground/60 group-hover:text-primary transition-colors" />
+                              )}
+                            </div>
+                          </th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-border">
+                        {filteredDailyRows.length === 0 ? (
+                          <tr>
+                            <td colSpan={showBatchSelection ? 8 : 7} className="p-12 text-center text-muted-foreground">
+                              <div className="flex flex-col items-center justify-center space-y-2">
+                                <AlertTriangle className="h-8 w-8 text-muted-foreground/60" />
+                                <p className="text-sm font-medium">No matching attendance records found</p>
+                                <p className="text-xs text-muted-foreground">Try clearing filters or changing the date.</p>
+                              </div>
+                            </td>
+                          </tr>
+                        ) : (
+                          filteredDailyRows.map(({ emp, rec, scheduled, punctuality, branch }) => (
+                            <tr
+                              key={emp.id}
+                              className={`transition-colors group cursor-pointer ${selectedEmployeeIds.includes(emp.id)
+                                  ? "bg-primary/5 hover:bg-primary/10"
+                                  : "hover:bg-muted/30"
+                                }`}
+                              onClick={() => {
+                                if (showBatchSelection) {
+                                  setSelectedEmployeeIds((prev) =>
+                                    prev.includes(emp.id)
+                                      ? prev.filter((id) => id !== emp.id)
+                                      : [...prev, emp.id]
+                                  );
+                                } else {
+                                  setDossierEmployee(emp);
+                                }
+                              }}
+                            >
+                              {/* Checkbox Column in Batch Mode */}
+                              {showBatchSelection && (
+                                <td className="w-12 p-3.5 text-center" onClick={(e) => e.stopPropagation()}>
+                                  <div className="flex items-center justify-center">
+                                    <Checkbox
+                                      checked={selectedEmployeeIds.includes(emp.id)}
+                                      onCheckedChange={(checked) => {
+                                        setSelectedEmployeeIds((prev) =>
+                                          checked
+                                            ? [...prev, emp.id]
+                                            : prev.filter((id) => id !== emp.id)
+                                        );
+                                      }}
+                                      aria-label={`Select ${emp.name}`}
+                                    />
+                                  </div>
+                                </td>
+                              )}
+                              {/* Employee Details Column */}
+                              <td className="p-3.5">
+                                <div className="flex items-center gap-3">
+                                  <div className="relative">
+                                    {emp.photoDataUrl ? (
+                                      <img
+                                        src={emp.photoDataUrl}
+                                        alt={emp.name}
+                                        className="h-10 w-10 rounded-full object-cover border border-border"
+                                      />
+                                    ) : (
+                                      <div className="h-10 w-10 rounded-full bg-primary/10 text-primary font-semibold flex items-center justify-center text-sm border border-primary/20">
+                                        {emp.name.slice(0, 2).toUpperCase()}
+                                      </div>
+                                    )}
+                                    <span
+                                      className={`absolute -bottom-0.5 -right-0.5 h-3 w-3 rounded-full border-2 border-card ${punctuality.status === "informed_leave"
+                                          ? "bg-[#FB8B24]"
+                                          : punctuality.status === "present"
+                                            ? "bg-emerald-500"
+                                            : punctuality.status === "late"
+                                              ? "bg-orange-500"
+                                              : punctuality.status === "half-day"
+                                                ? "bg-amber-500"
+                                                : punctuality.status === "leave"
+                                                  ? "bg-[#55286F]"
+                                                  : "bg-destructive"
+                                        }`}
+                                    />
+                                  </div>
+                                  <div>
+                                    <div className="font-semibold text-foreground hover:text-primary transition-colors flex items-center gap-1.5">
+                                      <span>{emp.name}</span>
+                                      <EmploymentTypeBadge type={emp.employmentType} />
+                                      <ArrowUpRight className="h-3 w-3 opacity-0 group-hover:opacity-100 transition-opacity text-primary" />
+                                    </div>
+                                    <div className="text-xs text-muted-foreground flex items-center gap-1.5">
+                                      <span className="font-mono">{emp.empCode}</span>
+                                      <span>•</span>
+                                      <span>{emp.department || "General"}</span>
+                                    </div>
+                                  </div>
+                                </div>
+                              </td>
 
-                  <div className="space-y-1.5">
-                    <div className="flex items-center justify-between">
-                      <Label className="text-xs font-semibold">Check-Out Punch Time</Label>
-                      <button
-                        type="button"
-                        onClick={() => setRegularizeDialog((p) => ({ ...p, checkOut: scheduled?.shift.end || "18:00" }))}
-                        className="text-[10px] text-primary hover:underline"
-                      >
-                        Set Shift End
-                      </button>
-                    </div>
-                    <Input
-                      type="time"
-                      value={regularizeDialog.checkOut}
-                      onChange={(e) => setRegularizeDialog((p) => ({ ...p, checkOut: e.target.value }))}
-                      className="h-9 text-xs font-mono font-medium"
-                    />
+                              {/* Shift Column */}
+                              <td className="p-3.5" onClick={(e) => e.stopPropagation()}>
+                                <div className="space-y-0.5">
+                                  <div className="font-medium text-xs text-foreground flex items-center gap-1.5">
+                                    <span>{scheduled.shift.name || "General"}</span>
+                                    {scheduled.isWeeklyOff && (
+                                      <Badge variant="outline" className="text-[10px] px-1 py-0 bg-slate-500/10 text-slate-500">
+                                        Off
+                                      </Badge>
+                                    )}
+                                  </div>
+                                  <div className="text-xs text-muted-foreground">
+                                    {scheduled.shift.start || "09:00"} - {scheduled.shift.end || "18:00"}
+                                  </div>
+                                  <div className="text-[11px] text-muted-foreground">
+                                    Grace: {emp.graceTime || scheduled.shift.graceTime || "15"}m
+                                  </div>
+                                </div>
+                              </td>
+
+                              {/* Check-In Column */}
+                              <td className="p-3.5" onClick={(e) => e.stopPropagation()}>
+                                {rec?.checkIn || rec?.clockIn ? (
+                                  <div className="space-y-1">
+                                    <div className="font-semibold text-sm text-foreground">
+                                      <span>{formatTimeWithAmPm(rec.checkIn || rec.clockIn)}</span>
+                                    </div>
+
+                                    {/* Biometric & GPS Pill */}
+                                    <div className="flex flex-wrap items-center gap-1">
+                                      {rec.faceVerified && (
+                                        <button
+                                          type="button"
+                                          onClick={() => setInspectRecord({ emp, rec, date: selectedDate })}
+                                          className="inline-flex items-center gap-1 text-[11px] bg-primary/10 text-primary hover:bg-primary/20 px-1.5 py-0.5 rounded border border-primary/20 transition-colors"
+                                        >
+                                          <Camera className="h-3 w-3" />
+                                          <span>Face Verified</span>
+                                        </button>
+                                      )}
+
+                                      {(rec.geofenceVerified || rec.withinGeofence) && (
+                                        <span className="inline-flex items-center gap-1 text-[11px] bg-emerald-500/10 text-emerald-600 px-1.5 py-0.5 rounded border border-emerald-500/20">
+                                          <MapPin className="h-3 w-3" />
+                                          <span>GPS HQ</span>
+                                        </span>
+                                      )}
+
+                                      {rec.regularized && (
+                                        <span className="inline-flex items-center gap-1 text-[11px] bg-amber-500/10 text-amber-600 px-1.5 py-0.5 rounded border border-amber-500/20">
+                                          <Edit3 className="h-3 w-3" />
+                                          <span>Regularized</span>
+                                        </span>
+                                      )}
+                                    </div>
+                                  </div>
+                                ) : (
+                                  <span className="text-xs text-muted-foreground">—</span>
+                                )}
+                              </td>
+
+                              {/* Check-Out Column */}
+                              <td className="p-3.5" onClick={(e) => e.stopPropagation()}>
+                                {(() => {
+                                  const isMissedOut = Boolean(
+                                    rec?.isMissedCheckout ||
+                                    (rec?.clockOut === "22:00" && (rec?.isAutoClosed || (rec as any)?.autoCloseReason)) ||
+                                    ((!rec?.checkOut && !rec?.clockOut) && (rec?.checkIn || rec?.clockIn) && selectedDate < new Date().toISOString().slice(0, 10))
+                                  );
+                                  const hasValidOut = (rec?.checkOut || rec?.clockOut) && !isMissedOut;
+
+                                  if (hasValidOut) {
+                                    return (
+                                      <div className="space-y-1">
+                                        <div className="font-semibold text-sm text-foreground">
+                                          <span>{formatTimeWithAmPm(rec?.checkOut || rec?.clockOut)}</span>
+                                        </div>
+
+                                        {/* Biometric Check-Out Pill */}
+                                        <div className="flex flex-wrap items-center gap-1">
+                                          {(rec?.faceVerified || rec?.checkOutPhoto) && (
+                                            <button
+                                              type="button"
+                                              onClick={() => {
+                                                setInspectPhotoTab("checkOut");
+                                                setInspectRecord({ emp, rec, date: selectedDate });
+                                              }}
+                                              className="inline-flex items-center gap-1 text-[11px] bg-primary/10 text-primary hover:bg-primary/20 px-1.5 py-0.5 rounded border border-primary/20 transition-colors"
+                                            >
+                                              <Camera className="h-3 w-3" />
+                                              <span>Face Verified</span>
+                                            </button>
+                                          )}
+                                        </div>
+                                      </div>
+                                    );
+                                  }
+
+                                  if (isMissedOut) {
+                                    return (
+                                      <div className="space-y-1">
+                                        <span className="text-sm font-semibold text-muted-foreground">—</span>
+                                        <div>
+                                          <Badge variant="outline" className="text-[10px] bg-amber-500/10 text-amber-600 border-amber-500/20">
+                                            Missed Out
+                                          </Badge>
+                                        </div>
+                                      </div>
+                                    );
+                                  }
+
+                                  if (rec?.checkIn || rec?.clockIn) {
+                                    return (
+                                      <div className="inline-flex items-center gap-1.5 text-xs font-medium text-emerald-600 dark:text-emerald-400 select-none">
+                                        <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 shrink-0 animate-pulse" />
+                                        <span>Working</span>
+                                      </div>
+                                    );
+                                  }
+
+                                  return <span className="text-xs text-muted-foreground">—</span>;
+                                })()}
+                              </td>
+
+                              {/* Work Hours & OT */}
+                              <td className="p-3.5" onClick={(e) => e.stopPropagation()}>
+                                {(() => {
+                                  const hrs = getRecordHours(rec, scheduled.shift.workingHours ?? company.workingHoursPerDay ?? 8);
+                                  return (
+                                    <div className="space-y-0.5">
+                                      <div className="font-medium text-xs text-foreground">
+                                        {hrs.hoursWorked > 0 ? `${hrs.hoursWorked} hrs` : "0.0 hrs"}
+                                      </div>
+                                      {hrs.otHours > 0 ? (
+                                        <div className="text-[11px] text-emerald-600 font-semibold">
+                                          +{hrs.otHours}h OT
+                                        </div>
+                                      ) : (
+                                        <div className="text-[11px] text-muted-foreground">0 OT</div>
+                                      )}
+                                    </div>
+                                  );
+                                })()}
+                              </td>
+
+                              {/* Punctuality Status Badge */}
+                              <td className="p-3.5" onClick={(e) => e.stopPropagation()}>
+                                <div className="space-y-1.5">
+                                  {showAdvancedPunctuality ? (
+                                    <Badge variant="outline" className={`px-2.5 py-1 text-xs font-semibold rounded-lg ${punctuality.color}`}>
+                                      {punctuality.label}
+                                    </Badge>
+                                  ) : (
+                                    (() => {
+                                      const basic = getBasicPunctuality(punctuality);
+                                      return (
+                                        <Badge variant="outline" className={`px-2.5 py-1 text-xs font-semibold rounded-lg ${basic.color}`}>
+                                          {basic.label}
+                                        </Badge>
+                                      );
+                                    })()
+                                  )}
+                                </div>
+                              </td>
+
+                              {/* Action Buttons */}
+                              <td className="p-3.5 text-right" onClick={(e) => e.stopPropagation()}>
+                                <div className="flex items-center justify-end gap-1.5">
+                                  {/* View Full History Dossier */}
+                                  <TooltipProvider>
+                                    <Tooltip>
+                                      <TooltipTrigger asChild>
+                                        <Button
+                                          size="sm"
+                                          variant="outline"
+                                          onClick={() => setDossierEmployee(emp)}
+                                          className="h-8 w-8 p-0 rounded-lg"
+                                        >
+                                          <Eye className="h-4 w-4 text-primary" />
+                                        </Button>
+                                      </TooltipTrigger>
+                                      <TooltipContent>View Employee Attendance Dossier</TooltipContent>
+                                    </Tooltip>
+                                  </TooltipProvider>
+
+                                  {/* Inspect Biometrics & GPS */}
+                                  <TooltipProvider>
+                                    <Tooltip>
+                                      <TooltipTrigger asChild>
+                                        <Button
+                                          size="sm"
+                                          variant="outline"
+                                          onClick={() => setInspectRecord({ emp, rec, date: selectedDate })}
+                                          className="h-8 w-8 p-0 rounded-lg"
+                                        >
+                                          <Camera className="h-4 w-4 text-muted-foreground" />
+                                        </Button>
+                                      </TooltipTrigger>
+                                      <TooltipContent>Inspect Biometric Face & GPS Log</TooltipContent>
+                                    </Tooltip>
+                                  </TooltipProvider>
+
+                                  {/* Edit Check-In, Check-Out & OT */}
+                                  <TooltipProvider>
+                                    <Tooltip>
+                                      <TooltipTrigger asChild>
+                                        <Button
+                                          size="sm"
+                                          variant="outline"
+                                          onClick={() => handleOpenRegularize(emp, selectedDate, rec)}
+                                          className="h-8 w-8 p-0 rounded-lg text-amber-600 hover:text-amber-700 hover:bg-amber-500/10 border-amber-500/30"
+                                        >
+                                          <Edit3 className="h-4 w-4" />
+                                        </Button>
+                                      </TooltipTrigger>
+                                      <TooltipContent>Edit Check-In, Out & OT Manually</TooltipContent>
+                                    </Tooltip>
+                                  </TooltipProvider>
+
+                                  {/* Quick Mark Dropdown */}
+                                  <DropdownMenu>
+                                    <DropdownMenuTrigger asChild>
+                                      <Button
+                                        variant="outline"
+                                        size="sm"
+                                        className="h-8 w-24 px-2 text-xs rounded-lg flex items-center justify-between font-normal text-muted-foreground hover:text-foreground cursor-pointer"
+                                      >
+                                        <span className="truncate">Quick Mark</span>
+                                        <ChevronDown className="h-3 w-3 opacity-50 shrink-0 ml-1" />
+                                      </Button>
+                                    </DropdownMenuTrigger>
+                                    <DropdownMenuContent align="end" className="w-44 rounded-xl shadow-lg">
+                                      <DropdownMenuItem
+                                        onClick={() => handleOpenRegularize(emp, selectedDate, rec)}
+                                        className="font-semibold text-amber-600 cursor-pointer"
+                                      >
+                                        ✏️ Edit Punch & OT...
+                                      </DropdownMenuItem>
+                                      <DropdownMenuSeparator />
+                                      <DropdownMenuItem
+                                        onClick={() => handleQuickMark(emp.id, "present")}
+                                        className="cursor-pointer font-medium text-emerald-600 focus:text-emerald-700"
+                                      >
+                                        <CheckCircle2 className="h-3.5 w-3.5 mr-2 text-emerald-600" />
+                                        Approve / Mark Present
+                                      </DropdownMenuItem>
+                                      <DropdownMenuItem
+                                        onClick={() => handleQuickMark(emp.id, "late")}
+                                        className="cursor-pointer"
+                                      >
+                                        Mark Late
+                                      </DropdownMenuItem>
+                                      <DropdownMenuItem
+                                        onClick={() => handleQuickMark(emp.id, "half-day")}
+                                        className="cursor-pointer"
+                                      >
+                                        Mark Half-Day
+                                      </DropdownMenuItem>
+                                      <DropdownMenuItem
+                                        onClick={() => handleQuickMark(emp.id, "leave")}
+                                        className="cursor-pointer"
+                                      >
+                                        Mark Leave
+                                      </DropdownMenuItem>
+                                      <DropdownMenuItem
+                                        onClick={() => handleQuickMark(emp.id, "absent")}
+                                        className="cursor-pointer text-destructive focus:text-destructive"
+                                      >
+                                        Mark Absent
+                                      </DropdownMenuItem>
+                                    </DropdownMenuContent>
+                                  </DropdownMenu>
+                                </div>
+                              </td>
+                            </tr>
+                          ))
+                        )}
+                      </tbody>
+                    </table>
                   </div>
                 </div>
+              </TabsContent>
 
-                {/* Duration & Suggested Overtime Banner */}
-                <div className="p-3 rounded-xl bg-gradient-to-r from-emerald-500/10 via-emerald-500/5 to-transparent border border-emerald-500/20 space-y-2">
-                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                    <div className="flex items-center gap-1.5">
-                      <Timer className="h-4 w-4 text-emerald-600" />
-                      <span className="font-semibold text-foreground">
-                        Calculated Duration:{" "}
-                        <strong className="text-emerald-600 font-bold">{computed.hoursWorked} hrs</strong>
-                      </span>
-                      <span className="text-muted-foreground">({stdHours}h standard shift)</span>
-                    </div>
+              {/* TAB 2: MONTHLY STAFF MATRIX & COMPREHENSIVE REPORTS */}
+              <TabsContent value="matrix" className="space-y-4 m-0">
+                <MonthlyStaffMatrixHub
+                  onInspectRecord={(data) => {
+                    setSelectedDate(data.date);
+                    setInspectRecord(data);
+                  }}
+                  onRegularizePunch={(emp, date, rec) => {
+                    handleOpenRegularize(emp, date, rec);
+                  }}
+                  onOpenDossier={(emp) => {
+                    setDossierEmployee(emp);
+                  }}
+                  getScheduledShiftForDate={getScheduledShiftForDate}
+                  evaluatePunctuality={evaluatePunctuality}
+                  getRecordHours={getRecordHours}
+                />
+              </TabsContent>
 
+              {/* TAB 3: BIOMETRIC HARDWARE TERMINALS & ADMS HUB */}
+              <TabsContent value="devices" className="space-y-4 m-0">
+                {/* Sub-view switcher for Terminals vs Staff Directory vs Live Feed */}
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-border pb-2.5">
+                  <div className="flex flex-wrap items-center gap-1.5 bg-muted/60 p-1 rounded-xl">
                     <button
                       type="button"
-                      onClick={() => setRegularizeDialog((p) => ({ ...p, otHours: computed.otHours }))}
-                      className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-400 hover:underline inline-flex items-center gap-1"
-                    >
-                      <Zap className="h-3 w-3 text-amber-500" />
-                      <span>Auto-Set OT ({computed.otHours}h)</span>
-                    </button>
-                  </div>
-                </div>
-
-                {/* Overtime (OT) Custom Editing & Presets */}
-                <div className="space-y-2 p-3 rounded-xl bg-card border border-border">
-                  <div className="flex items-center justify-between">
-                    <div>
-                      <Label className="text-xs font-semibold flex items-center gap-1.5">
-                        <Flame className="h-3.5 w-3.5 text-orange-500" />
-                        <span>Manual Overtime (OT Hours)</span>
-                      </Label>
-                      <p className="text-[11px] text-muted-foreground">
-                        Set manual OT hours to credit towards payroll salary calculation.
-                      </p>
-                    </div>
-
-                    {/* Stepper buttons & Numeric Input */}
-                    <div className="flex items-center gap-1.5">
-                      <Button
-                        type="button"
-                        size="icon"
-                        variant="outline"
-                        className="h-8 w-8 rounded-lg"
-                        onClick={() =>
-                          setRegularizeDialog((p) => ({
-                            ...p,
-                            otHours: Math.max(0, Math.round((Number(p.otHours || 0) - 0.5) * 10) / 10),
-                          }))
-                        }
-                      >
-                        <Minus className="h-3.5 w-3.5" />
-                      </Button>
-
-                      <Input
-                        type="number"
-                        step="0.5"
-                        min="0"
-                        max="24"
-                        value={regularizeDialog.otHours}
-                        onChange={(e) =>
-                          setRegularizeDialog((p) => ({
-                            ...p,
-                            otHours: Math.max(0, Number(e.target.value) || 0),
-                          }))
-                        }
-                        className="h-8 w-20 text-center font-bold font-mono text-xs rounded-lg"
-                      />
-
-                      <Button
-                        type="button"
-                        size="icon"
-                        variant="outline"
-                        className="h-8 w-8 rounded-lg"
-                        onClick={() =>
-                          setRegularizeDialog((p) => ({
-                            ...p,
-                            otHours: Math.round((Number(p.otHours || 0) + 0.5) * 10) / 10,
-                          }))
-                        }
-                      >
-                        <Plus className="h-3.5 w-3.5" />
-                      </Button>
-                    </div>
-                  </div>
-
-                  {/* Quick Preset OT Pills */}
-                  <div className="flex flex-wrap items-center gap-1.5 pt-1">
-                    <span className="text-[10px] text-muted-foreground uppercase font-semibold mr-1">Quick OT:</span>
-                    {[0, 0.5, 1.0, 1.5, 2.0, 2.5, 3.0, 4.0].map((preset) => (
-                      <button
-                        key={preset}
-                        type="button"
-                        onClick={() => setRegularizeDialog((p) => ({ ...p, otHours: preset }))}
-                        className={`text-[11px] px-2 py-0.5 rounded-lg border transition-all ${
-                          regularizeDialog.otHours === preset
-                            ? "bg-amber-500 text-amber-950 font-bold border-amber-500 shadow-xs"
-                            : "bg-muted/60 text-muted-foreground hover:bg-muted hover:text-foreground border-border"
+                      onClick={() => setHardwareSubTab("terminals")}
+                      className={`flex items-center gap-2 px-3.5 py-1.5 rounded-lg text-xs font-semibold transition ${hardwareSubTab === "terminals"
+                          ? "bg-background text-foreground shadow-2xs"
+                          : "text-muted-foreground hover:text-foreground"
                         }`}
-                      >
-                        {preset === 0 ? "0h" : `+${preset}h`}
-                      </button>
-                    ))}
-                    {computed.otHours > 0 && ![0, 0.5, 1.0, 1.5, 2.0, 2.5, 3.0, 4.0].includes(computed.otHours) && (
-                      <button
-                        type="button"
-                        onClick={() => setRegularizeDialog((p) => ({ ...p, otHours: computed.otHours }))}
-                        className="text-[11px] px-2 py-0.5 rounded-lg bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 font-semibold border border-emerald-500/30"
-                      >
-                        Auto: +{computed.otHours}h
-                      </button>
-                    )}
-                  </div>
-                </div>
-
-                {/* Status Override & Reason */}
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div className="space-y-1.5">
-                    <Label className="text-xs font-semibold">Attendance Status Override</Label>
-                    <Select
-                      value={regularizeDialog.status}
-                      onValueChange={(val: any) => setRegularizeDialog((p) => ({ ...p, status: val }))}
                     >
-                      <SelectTrigger className="h-9 text-xs">
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value="present">Present (Full Day)</SelectItem>
-                        <SelectItem value="half-day">Half-Day Session</SelectItem>
-                        <SelectItem value="late">Late Check-In</SelectItem>
-                        <SelectItem value="leave">Paid Leave (PL)</SelectItem>
-                        <SelectItem value="informed_leave">Informed Leave (IL / Loss of Pay)</SelectItem>
-                        <SelectItem value="absent">Absent / No Punch</SelectItem>
-                      </SelectContent>
-                    </Select>
-                  </div>
+                      <Cpu className="w-3.5 h-3.5 text-primary" />
+                      <span>Terminals & Machines</span>
+                      <Badge variant="secondary" className="text-[10px] px-1.5 py-0 bg-primary/10 text-primary">
+                        {devices.length}
+                      </Badge>
+                    </button>
 
-                  <div className="space-y-1.5">
-                    <Label className="text-xs font-semibold">Reason for Action</Label>
-                    <Select
-                      value={regularizeDialog.reason}
-                      onValueChange={(val) => setRegularizeDialog((p) => ({ ...p, reason: val }))}
-                    >
-                      <SelectTrigger className="h-9 text-xs">
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value="Manual Administrative Edit">Manual Administrative Edit</SelectItem>
-                        <SelectItem value="Approved Overtime Shift">Approved Overtime Shift</SelectItem>
-                        <SelectItem value="On-Duty Client Visit">On-Duty Client Visit</SelectItem>
-                        <SelectItem value="Outdoor Sales / Field Duty">Outdoor Sales / Field Duty</SelectItem>
-                        <SelectItem value="Biometric App / Phone Glitch">Biometric App / Phone Glitch</SelectItem>
-                        <SelectItem value="Forgot to Punch In / Out">Forgot to Punch In / Out</SelectItem>
-                        <SelectItem value="Emergency Half-Day Permission">Emergency Half-Day Permission</SelectItem>
-                        <SelectItem value="Late Coming Authorized">Late Coming Authorized</SelectItem>
-                      </SelectContent>
-                    </Select>
-                  </div>
-                </div>
-
-                {/* Admin Audit Notes */}
-                <div className="space-y-1.5">
-                  <Label className="text-xs font-semibold">Administrative Remarks & Notes</Label>
-                  <Textarea
-                    placeholder="Optional administrative note or approval reference..."
-                    value={regularizeDialog.note}
-                    onChange={(e) => setRegularizeDialog((p) => ({ ...p, note: e.target.value }))}
-                    rows={2}
-                    className="text-xs"
-                  />
-                </div>
-              </div>
-            );
-          })()}
-
-          <DialogFooter className="p-4 px-6 shrink-0 border-t border-border/60 bg-muted/20 flex flex-row items-center justify-between sm:justify-between w-full">
-            <Button variant="outline" size="sm" onClick={() => setRegularizeDialog((p) => ({ ...p, open: false }))}>
-              Cancel
-            </Button>
-            <div className="flex items-center gap-2">
-              <TooltipProvider delayDuration={100}>
-                <Tooltip>
-                  <TooltipTrigger asChild>
                     <button
                       type="button"
-                      className="h-9 w-9 rounded-xl flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-muted border border-border/70 transition-colors cursor-pointer"
-                      aria-label="Summary preview"
+                      onClick={() => setHardwareSubTab("employees")}
+                      className={`flex items-center gap-2 px-3.5 py-1.5 rounded-lg text-xs font-semibold transition ${hardwareSubTab === "employees"
+                          ? "bg-background text-foreground shadow-2xs"
+                          : "text-muted-foreground hover:text-foreground"
+                        }`}
                     >
-                      <Info className="h-4 w-4 text-primary" />
-                    </button>
-                  </TooltipTrigger>
-                  <TooltipContent
-                    side="top"
-                    align="end"
-                    className="z-[70] max-w-xs p-3 space-y-2 text-xs bg-popover text-popover-foreground border border-border shadow-2xl rounded-xl"
-                  >
-                    <div className="flex items-center justify-between font-semibold border-b border-border/60 pb-1.5 gap-2">
-                      <span className="text-foreground">Summary Preview</span>
-                      <Badge variant="outline" className="bg-emerald-500/10 text-emerald-600 border-emerald-500/20 text-[10px] uppercase font-bold">
-                        {regularizeDialog.status}
+                      <Users className="w-3.5 h-3.5 text-indigo-500" />
+                      <span>Staff Biometric Directory</span>
+                      <Badge variant="secondary" className="text-[10px] px-1.5 py-0 bg-indigo-500/10 text-indigo-600">
+                        {activeEmployees.length}
                       </Badge>
-                    </div>
-                    <div className="text-xs text-foreground/90 space-y-1">
-                      <div className="flex items-center justify-between">
-                        <span className="text-muted-foreground">Punches:</span>
-                        <span className="font-semibold">
-                          {formatTimeWithAmPm(regularizeDialog.checkIn) || regularizeDialog.checkIn || "—"} to {formatTimeWithAmPm(regularizeDialog.checkOut) || regularizeDialog.checkOut || "—"}
-                        </span>
-                      </div>
-                      <div className="flex items-center justify-between">
-                        <span className="text-muted-foreground">Overtime:</span>
-                        <span className="font-semibold text-emerald-600">+{regularizeDialog.otHours || 0} hrs</span>
-                      </div>
-                    </div>
-                    <div className="text-[10px] text-muted-foreground pt-1.5 border-t border-border/40 leading-relaxed">
-                      ✓ Reflects immediately across Attendance live tables, Dossiers, Mobile App logs, and Payroll Overtime calculations.
-                    </div>
-                  </TooltipContent>
-                </Tooltip>
-              </TooltipProvider>
+                    </button>
 
-              <Button
-                onClick={handleSaveRegularization}
-                className="bg-primary text-primary-foreground font-semibold gap-1.5"
-              >
-                <CheckCircle2 className="h-4 w-4" />
-                <span>Save Punch & OT</span>
-              </Button>
-            </div>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+                    <button
+                      type="button"
+                      onClick={() => setHardwareSubTab("punch-feed")}
+                      className={`flex items-center gap-2 px-3.5 py-1.5 rounded-lg text-xs font-semibold transition ${hardwareSubTab === "punch-feed"
+                          ? "bg-background text-foreground shadow-2xs"
+                          : "text-muted-foreground hover:text-foreground"
+                        }`}
+                    >
+                      <Clock className="w-3.5 h-3.5 text-emerald-500" />
+                      <span>Live Biometric Punch Feed</span>
+                      <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
+                    </button>
+                  </div>
 
-      {/* ========================================================================= */}
-      {/* 7. BIOMETRIC DEVICE REGISTRATION / EDIT MODAL                             */}
-      {/* ========================================================================= */}
-      <Dialog open={isDeviceModalOpen} onOpenChange={setIsDeviceModalOpen}>
-        <DialogContent className="max-w-md rounded-2xl p-6">
-          <DialogHeader>
-            <DialogTitle className="flex items-center gap-2 text-lg">
-              <Cpu className="h-5 w-5 text-primary" />
-              {editingDevice ? "Edit Biometric Terminal" : "Register Biometric Terminal"}
-            </DialogTitle>
-            <DialogDescription className="text-xs">
-              Configure physical BioMax, eSSL, or ZKTeco machines to stream punches directly into DynamoDB.
-            </DialogDescription>
-          </DialogHeader>
+                  <span className="text-xs text-muted-foreground hidden lg:inline-block">
+                    {devices.length} hardware {devices.length === 1 ? "machine" : "machines"} mapped to <strong className="text-foreground">{company.name || "Head Office"}</strong>
+                  </span>
+                </div>
 
-          <div className="space-y-3.5 py-2 text-sm">
-            <div className="space-y-1.5">
-              <Label className="text-xs font-semibold">Device Serial Number (SN) *</Label>
-              <Input
-                placeholder="e.g. NFZ8235301513 or CLK99201"
-                value={deviceForm.serialNumber}
-                onChange={(e) => setDeviceForm((p) => ({ ...p, serialNumber: e.target.value }))}
-                className="h-9 text-xs font-mono font-bold"
+                {hardwareSubTab === "terminals" ? (
+                  <DeviceManagerHub
+                    devices={devices}
+                    branches={branches}
+                    onOpenRegisterDevice={handleOpenAddDevice}
+                    onOpenHardwareBridge={() => setIsBridgeModalOpen(true)}
+                    onDeleteDevice={handleDeleteDeviceClick}
+                  />
+                ) : hardwareSubTab === "employees" ? (
+                  <StaffBiometricDirectory
+                    employees={employees}
+                    departments={departments}
+                    branches={branches}
+                    onOpenDossierForEmployee={(emp) => {
+                      setDossierEmployee(emp);
+                    }}
+                  />
+                ) : (
+                  <LiveBiometricFeed
+                    attendanceRecords={attendance}
+                    employees={employees}
+                    devices={devices}
+                    selectedDate={selectedDate}
+                    onRefresh={() => handleLiveSync(false)}
+                  />
+                )}
+              </TabsContent>
+            </Tabs>
+
+            {/* ========================================================================= */}
+            {/* 4. THE DEDICATED EMPLOYEE ATTENDANCE DOSSIER MODAL / DRAWER               */}
+            {/* ========================================================================= */}
+            {dossierEmployee && (
+              <EmployeeAttendanceDossierModal
+                employee={dossierEmployee}
+                onClose={() => setDossierEmployee(null)}
+                attendance={attendance}
+                upsertAttendance={upsertAttendance}
+                company={company}
+                leaves={leaves}
+                holidays={holidays}
+                roster={roster}
+                shifts={shifts}
+                branches={branches}
+                getScheduledShiftForDate={getScheduledShiftForDate}
+                evaluatePunctuality={evaluatePunctuality}
+                onInspectPunch={(emp, rec, date) => setInspectRecord({ emp, rec, date })}
+                onRegularizePunch={(emp, date, rec) => handleOpenRegularize(emp, date, rec)}
               />
-              <p className="text-[10px] text-muted-foreground">
-                Found on the back of the device or in Admin Menu → System Info → Device Info.
-              </p>
-            </div>
+            )}
 
-            <div className="space-y-1.5">
-              <Label className="text-xs font-semibold">Terminal Friendly Name</Label>
-              <Input
-                placeholder="e.g. Main Reception BioMax / Factory Gate 1"
-                value={deviceForm.name}
-                onChange={(e) => setDeviceForm((p) => ({ ...p, name: e.target.value }))}
-                className="h-9 text-xs"
-              />
-            </div>
+            {/* ========================================================================= */}
+            {/* 5. BIOMETRIC FACE & GPS INSPECTOR DIALOG                                   */}
+            {/* ========================================================================= */}
+            {inspectRecord && (
+              <Dialog open={!!inspectRecord} onOpenChange={() => setInspectRecord(null)}>
+                <DialogContent className="max-w-xl rounded-2xl p-6">
+                  <DialogHeader>
+                    <DialogTitle className="flex items-center gap-2 text-lg">
+                      <Camera className="h-5 w-5 text-primary" />
+                      Biometric Punch & GPS Inspector
+                    </DialogTitle>
+                    <DialogDescription>
+                      Detailed verification proof for {inspectRecord.emp.name} ({inspectRecord.emp.empCode}) on {inspectRecord.date}
+                    </DialogDescription>
+                  </DialogHeader>
 
-            <div className="grid grid-cols-2 gap-3">
-              <div className="space-y-1.5">
-                <Label className="text-xs font-semibold">Assigned Branch</Label>
-                <Select
-                  value={deviceForm.branchId}
-                  onValueChange={(val) => setDeviceForm((p) => ({ ...p, branchId: val }))}
-                >
-                  <SelectTrigger className="h-9 text-xs">
-                    <SelectValue placeholder="Branch" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {(company.branches || [{ id: "br-hq", name: "Head Office" }]).map((b) => (
-                      <SelectItem key={b.id} value={b.id}>
-                        {b.name}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
+                  {(() => {
+                    const checkInPhoto = inspectRecord.rec?.checkInPhoto || inspectRecord.rec?.photoDataUrl;
+                    const checkOutPhoto = inspectRecord.rec?.checkOutPhoto;
+                    const hasBothPhotos = !!checkInPhoto && !!checkOutPhoto;
+                    const currentPhoto = inspectPhotoTab === "checkOut" && checkOutPhoto ? checkOutPhoto : (checkInPhoto || checkOutPhoto);
 
-              <div className="space-y-1.5">
-                <Label className="text-xs font-semibold">Hardware Status</Label>
-                <Select
-                  value={deviceForm.status}
-                  onValueChange={(val: any) => setDeviceForm((p) => ({ ...p, status: val }))}
-                >
-                  <SelectTrigger className="h-9 text-xs">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="ONLINE">ONLINE (Active)</SelectItem>
-                    <SelectItem value="OFFLINE">OFFLINE (Standby)</SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
-            </div>
+                    return (
+                      <div className="space-y-4 py-2">
+                        {/* Photo Comparison */}
+                        <div className="grid grid-cols-2 gap-3">
+                          <div className="p-3 rounded-xl bg-muted/40 border border-border text-center space-y-2">
+                            <div className="flex items-center justify-between">
+                              <span className="text-xs font-semibold text-muted-foreground">Registered Master Avatar</span>
+                              <span className="text-[10px] text-muted-foreground font-mono">KYC Profile</span>
+                            </div>
+                            <div className="h-36 w-full rounded-lg overflow-hidden bg-background flex items-center justify-center border border-border">
+                              {inspectRecord.emp.photoDataUrl ? (
+                                <img
+                                  src={inspectRecord.emp.photoDataUrl}
+                                  alt="Master Profile"
+                                  className="h-full w-full object-cover"
+                                />
+                              ) : (
+                                <div className="text-2xl font-bold text-muted-foreground">
+                                  {inspectRecord.emp.name.slice(0, 2).toUpperCase()}
+                                </div>
+                              )}
+                            </div>
+                            <Badge variant="outline" className="text-[11px] bg-primary/10 text-primary">
+                              Profile Reference
+                            </Badge>
+                          </div>
 
-            <div className="space-y-1.5">
-              <Label className="text-xs font-semibold">Hardware Model</Label>
-              <Select
-                value={deviceForm.model}
-                onValueChange={(val) => setDeviceForm((p) => ({ ...p, model: val }))}
-              >
-                <SelectTrigger className="h-9 text-xs">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="BioMax / eSSL ADMS SpeedFace">BioMax / eSSL ADMS SpeedFace</SelectItem>
-                  <SelectItem value="eSSL SilkBio-101TC Face & Finger">eSSL SilkBio-101TC Face & Finger</SelectItem>
-                  <SelectItem value="BioMax N-K50 Fingerprint & RFID">BioMax N-K50 Fingerprint & RFID</SelectItem>
-                  <SelectItem value="ZKTeco uFace800 Multi-Biometric">ZKTeco uFace800 Multi-Biometric</SelectItem>
-                  <SelectItem value="Universal ADMS / iClock Protocol">Universal ADMS / iClock Protocol</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-          </div>
+                          <div className="p-3 rounded-xl bg-muted/40 border border-border text-center space-y-2">
+                            <div className="flex items-center justify-between">
+                              <span className="text-xs font-semibold text-muted-foreground">Live Captured Punch Scan</span>
+                              <div className="flex items-center gap-1 bg-background/80 p-0.5 rounded-lg border border-border text-[10px]">
+                                <button
+                                  type="button"
+                                  onClick={() => setInspectPhotoTab("checkIn")}
+                                  className={`px-2 py-0.5 rounded transition-colors ${inspectPhotoTab === "checkIn" ? "bg-primary text-primary-foreground font-bold shadow-xs" : "text-muted-foreground hover:text-foreground"}`}
+                                >
+                                  In {checkInPhoto ? "📸" : ""}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setInspectPhotoTab("checkOut")}
+                                  className={`px-2 py-0.5 rounded transition-colors ${inspectPhotoTab === "checkOut" ? "bg-primary text-primary-foreground font-bold shadow-xs" : "text-muted-foreground hover:text-foreground"}`}
+                                >
+                                  Out {checkOutPhoto ? "📸" : ""}
+                                </button>
+                              </div>
+                            </div>
 
-          <DialogFooter className="gap-2 sm:gap-0">
-            <Button variant="outline" onClick={() => setIsDeviceModalOpen(false)}>
-              Cancel
-            </Button>
-            <Button onClick={handleSaveDevice} className="bg-primary text-primary-foreground font-semibold gap-1.5">
-              <Check className="h-4 w-4" />
-              <span>{editingDevice ? "Save Changes" : "Register Device"}</span>
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+                            <div className="h-36 w-full rounded-lg overflow-hidden bg-background flex items-center justify-center border border-border">
+                              {currentPhoto ? (
+                                <img
+                                  src={currentPhoto}
+                                  alt={`${inspectPhotoTab === "checkOut" ? "Check-Out" : "Check-In"} Face Scan`}
+                                  className="h-full w-full object-cover"
+                                />
+                              ) : (
+                                <div className="flex flex-col items-center justify-center text-center p-3 text-muted-foreground h-full">
+                                  <CameraOff className="h-8 w-8 text-muted-foreground/40 mb-1.5" />
+                                  <span className="text-xs font-semibold">
+                                    {inspectPhotoTab === "checkOut" ? "No Check-Out Photo" : "No Check-In Photo"}
+                                  </span>
+                                  <span className="text-[10px] text-muted-foreground/70 mt-0.5">
+                                    {inspectPhotoTab === "checkOut" ? "No realtime camera frame recorded during clock-out" : "No realtime camera frame recorded during clock-in"}
+                                  </span>
+                                </div>
+                              )}
+                            </div>
 
-      {/* ========================================================================= */}
-      {/* 8. HARDWARE CONNECTION BRIDGE & DRIVERS MODAL (JSZIP AGENT & ADMS PUSH)   */}
-      {/* ========================================================================= */}
-      <HardwareBridgeModal
-        isOpen={isBridgeModalOpen || isGuideOpen || isAgentGuideOpen}
-        onClose={() => {
-          setIsBridgeModalOpen(false);
-          setIsGuideOpen(false);
-          setIsAgentGuideOpen(false);
-        }}
-        devices={devices}
-        companyName={company.name || "Head Office"}
-      />
+                            <Badge
+                              variant="outline"
+                              className={`text-[11px] ${currentPhoto
+                                  ? "bg-emerald-500/10 text-emerald-600 border-emerald-500/20"
+                                  : "bg-muted text-muted-foreground border-border"
+                                }`}
+                            >
+                              {currentPhoto
+                                ? `${inspectPhotoTab === "checkOut" ? "Check-Out Punch" : "Check-In Punch"} (${inspectRecord.rec?.similarity ? `${inspectRecord.rec.similarity}% Match` : "Live Verified"})`
+                                : `${inspectPhotoTab === "checkOut" ? "No Check-Out Photo" : "No Check-In Photo"}`}
+                            </Badge>
+                          </div>
+                        </div>
 
-      {/* ========================================================================= */}
-      {/* 9. UNIVERSAL CLOUD-NATIVE BIOMETRIC USB INGESTION & MATRIX ENGINE (AWS)    */}
-      {/* ========================================================================= */}
-      <UniversalUsbUploadModal
-        isOpen={isUsbUploadModalOpen}
-        onClose={() => setIsUsbUploadModalOpen(false)}
-        onSuccessSave={() => {
-          handleLiveSync(false);
-        }}
-      />
+                        {/* GPS & Network Telemetry */}
+                        <div className="p-3 rounded-xl bg-muted/30 border border-border space-y-2 text-xs">
+                          <div className="flex items-center justify-between">
+                            <span className="text-muted-foreground flex items-center gap-1.5">
+                              <MapPin className="h-3.5 w-3.5 text-primary" />
+                              GPS Coordinates:
+                            </span>
+                            <span className="font-mono font-medium">
+                              {inspectRecord.rec?.lat ?? 11.305639}, {inspectRecord.rec?.lng ?? 77.703474}
+                            </span>
+                          </div>
+                          <div className="flex items-center justify-between">
+                            <span className="text-muted-foreground flex items-center gap-1.5">
+                              <Building2 className="h-3.5 w-3.5 text-emerald-500" />
+                              Branch Geofence:
+                            </span>
+                            <span className="font-semibold text-emerald-600">
+                              Inside HQ Perimeter (38m from epicenter)
+                            </span>
+                          </div>
+                          <div className="flex items-center justify-between">
+                            <span className="text-muted-foreground flex items-center gap-1.5">
+                              <Clock className="h-3.5 w-3.5 text-muted-foreground" />
+                              Punch Timestamps:
+                            </span>
+                            <span>
+                              In: {inspectRecord.rec?.checkIn || inspectRecord.rec?.clockIn || "—"} | Out: {inspectRecord.rec?.checkOut || inspectRecord.rec?.clockOut || "—"}
+                            </span>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })()}
+
+                  <DialogFooter>
+                    <Button variant="outline" onClick={() => setInspectRecord(null)}>
+                      Close
+                    </Button>
+                  </DialogFooter>
+                </DialogContent>
+              </Dialog>
+            )}
+
+            {/* ========================================================================= */}
+            {/* 6. MANUAL PUNCH & OVERTIME (OT) REGULARIZATION DIALOG                       */}
+            {/* ========================================================================= */}
+            <Dialog
+              open={regularizeDialog.open}
+              onOpenChange={(open) => setRegularizeDialog((prev) => ({ ...prev, open }))}
+            >
+              <DialogContent className="max-w-xl max-h-[75vh] flex flex-col p-0 gap-0 rounded-2xl overflow-hidden">
+                <DialogHeader className="p-6 pb-4 shrink-0 border-b border-border/60">
+                  <div className="flex items-center justify-between">
+                    <DialogTitle className="flex items-center gap-2 text-lg">
+                      <Edit3 className="h-5 w-5 text-amber-500" />
+                      Manual Attendance & Overtime Editor
+                    </DialogTitle>
+                    <Badge variant="outline" className="bg-amber-500/10 text-amber-600 border-amber-500/30 text-[11px]">
+                      Admin Override
+                    </Badge>
+                  </div>
+                  <DialogDescription className="text-xs">
+                    Manually set or adjust Check-In, Check-Out, Overtime (OT) hours, and status. Changes immediately synchronize with Mobile App and Payroll calculation.
+                  </DialogDescription>
+                </DialogHeader>
+
+                {(() => {
+                  const selectedEmp = employees.find((e) => e.id === regularizeDialog.employeeId) || employees[0];
+                  const scheduled = selectedEmp ? getScheduledShiftForDate(selectedEmp, regularizeDialog.date) : null;
+                  const stdHours = company.workingHoursPerDay || 9;
+                  const computed = computeWorkedHours(regularizeDialog.checkIn, regularizeDialog.checkOut, stdHours);
+
+                  return (
+                    <div className="flex-1 overflow-y-auto p-6 space-y-4 text-sm">
+                      {/* Employee & Date Selectors */}
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div className="space-y-1.5">
+                          <Label className="text-xs font-semibold">Employee</Label>
+                          <Select
+                            value={regularizeDialog.employeeId}
+                            onValueChange={(val) => {
+                              const newEmp = activeEmployees.find((e) => e.id === val);
+                              if (newEmp) {
+                                handleOpenRegularize(newEmp, regularizeDialog.date);
+                              }
+                            }}
+                          >
+                            <SelectTrigger className="h-9 text-xs">
+                              <SelectValue placeholder="Select employee" />
+                            </SelectTrigger>
+                            <SelectContent>
+                              {activeEmployees.map((e) => (
+                                <SelectItem key={e.id} value={e.id}>
+                                  {e.name} ({e.empCode})
+                                </SelectItem>
+                              ))}
+                            </SelectContent>
+                          </Select>
+                        </div>
+
+                        <div className="space-y-1.5">
+                          <Label className="text-xs font-semibold">Attendance Date</Label>
+                          <Input
+                            type="date"
+                            value={regularizeDialog.date}
+                            onChange={(e) => {
+                              const newDate = e.target.value;
+                              if (selectedEmp) {
+                                handleOpenRegularize(selectedEmp, newDate);
+                              } else {
+                                setRegularizeDialog((p) => ({ ...p, date: newDate }));
+                              }
+                            }}
+                            className="h-9 text-xs"
+                          />
+                        </div>
+                      </div>
+
+                      {/* Shift Context Pill */}
+                      {scheduled && (
+                        <div className="p-2.5 rounded-xl bg-muted/40 border border-border flex items-center justify-between text-xs">
+                          <div className="flex items-center gap-2">
+                            <Clock className="h-4 w-4 text-primary" />
+                            <div>
+                              <span className="font-semibold text-foreground">{scheduled.shift.name || "General Shift"}</span>
+                              <span className="text-muted-foreground ml-1.5">
+                                ({scheduled.shift.start || "09:00"} - {scheduled.shift.end || "18:00"})
+                              </span>
+                            </div>
+                          </div>
+                          <Badge variant="outline" className="text-[10px] bg-primary/5 text-primary border-primary/20">
+                            Standard: {stdHours} hrs
+                          </Badge>
+                        </div>
+                      )}
+
+                      {/* Check-In & Check-Out Timings */}
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div className="space-y-1.5">
+                          <div className="flex items-center justify-between">
+                            <Label className="text-xs font-semibold">Check-In Punch Time</Label>
+                            <button
+                              type="button"
+                              onClick={() => setRegularizeDialog((p) => ({ ...p, checkIn: scheduled?.shift.start || "09:00" }))}
+                              className="text-[10px] text-primary hover:underline"
+                            >
+                              Set Shift Start
+                            </button>
+                          </div>
+                          <Input
+                            type="time"
+                            value={regularizeDialog.checkIn}
+                            onChange={(e) => setRegularizeDialog((p) => ({ ...p, checkIn: e.target.value }))}
+                            className="h-9 text-xs font-mono font-medium"
+                          />
+                        </div>
+
+                        <div className="space-y-1.5">
+                          <div className="flex items-center justify-between">
+                            <Label className="text-xs font-semibold">Check-Out Punch Time</Label>
+                            <button
+                              type="button"
+                              onClick={() => setRegularizeDialog((p) => ({ ...p, checkOut: scheduled?.shift.end || "18:00" }))}
+                              className="text-[10px] text-primary hover:underline"
+                            >
+                              Set Shift End
+                            </button>
+                          </div>
+                          <Input
+                            type="time"
+                            value={regularizeDialog.checkOut}
+                            onChange={(e) => setRegularizeDialog((p) => ({ ...p, checkOut: e.target.value }))}
+                            className="h-9 text-xs font-mono font-medium"
+                          />
+                        </div>
+                      </div>
+
+                      {/* Duration & Suggested Overtime Banner */}
+                      <div className="p-3 rounded-xl bg-gradient-to-r from-emerald-500/10 via-emerald-500/5 to-transparent border border-emerald-500/20 space-y-2">
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                          <div className="flex items-center gap-1.5">
+                            <Timer className="h-4 w-4 text-emerald-600" />
+                            <span className="font-semibold text-foreground">
+                              Calculated Duration:{" "}
+                              <strong className="text-emerald-600 font-bold">{computed.hoursWorked} hrs</strong>
+                            </span>
+                            <span className="text-muted-foreground">({stdHours}h standard shift)</span>
+                          </div>
+
+                          <button
+                            type="button"
+                            onClick={() => setRegularizeDialog((p) => ({ ...p, otHours: computed.otHours }))}
+                            className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-400 hover:underline inline-flex items-center gap-1"
+                          >
+                            <Zap className="h-3 w-3 text-amber-500" />
+                            <span>Auto-Set OT ({computed.otHours}h)</span>
+                          </button>
+                        </div>
+                      </div>
+
+                      {/* Overtime (OT) Custom Editing & Presets */}
+                      <div className="space-y-2 p-3 rounded-xl bg-card border border-border">
+                        <div className="flex items-center justify-between">
+                          <div>
+                            <Label className="text-xs font-semibold flex items-center gap-1.5">
+                              <Flame className="h-3.5 w-3.5 text-orange-500" />
+                              <span>Manual Overtime (OT Hours)</span>
+                            </Label>
+                            <p className="text-[11px] text-muted-foreground">
+                              Set manual OT hours to credit towards payroll salary calculation.
+                            </p>
+                          </div>
+
+                          {/* Stepper buttons & Numeric Input */}
+                          <div className="flex items-center gap-1.5">
+                            <Button
+                              type="button"
+                              size="icon"
+                              variant="outline"
+                              className="h-8 w-8 rounded-lg"
+                              onClick={() =>
+                                setRegularizeDialog((p) => ({
+                                  ...p,
+                                  otHours: Math.max(0, Math.round((Number(p.otHours || 0) - 0.5) * 10) / 10),
+                                }))
+                              }
+                            >
+                              <Minus className="h-3.5 w-3.5" />
+                            </Button>
+
+                            <Input
+                              type="number"
+                              step="0.5"
+                              min="0"
+                              max="24"
+                              value={regularizeDialog.otHours}
+                              onChange={(e) =>
+                                setRegularizeDialog((p) => ({
+                                  ...p,
+                                  otHours: Math.max(0, Number(e.target.value) || 0),
+                                }))
+                              }
+                              className="h-8 w-20 text-center font-bold font-mono text-xs rounded-lg"
+                            />
+
+                            <Button
+                              type="button"
+                              size="icon"
+                              variant="outline"
+                              className="h-8 w-8 rounded-lg"
+                              onClick={() =>
+                                setRegularizeDialog((p) => ({
+                                  ...p,
+                                  otHours: Math.round((Number(p.otHours || 0) + 0.5) * 10) / 10,
+                                }))
+                              }
+                            >
+                              <Plus className="h-3.5 w-3.5" />
+                            </Button>
+                          </div>
+                        </div>
+
+                        {/* Quick Preset OT Pills */}
+                        <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                          <span className="text-[10px] text-muted-foreground uppercase font-semibold mr-1">Quick OT:</span>
+                          {[0, 0.5, 1.0, 1.5, 2.0, 2.5, 3.0, 4.0].map((preset) => (
+                            <button
+                              key={preset}
+                              type="button"
+                              onClick={() => setRegularizeDialog((p) => ({ ...p, otHours: preset }))}
+                              className={`text-[11px] px-2 py-0.5 rounded-lg border transition-all ${regularizeDialog.otHours === preset
+                                  ? "bg-amber-500 text-amber-950 font-bold border-amber-500 shadow-xs"
+                                  : "bg-muted/60 text-muted-foreground hover:bg-muted hover:text-foreground border-border"
+                                }`}
+                            >
+                              {preset === 0 ? "0h" : `+${preset}h`}
+                            </button>
+                          ))}
+                          {computed.otHours > 0 && ![0, 0.5, 1.0, 1.5, 2.0, 2.5, 3.0, 4.0].includes(computed.otHours) && (
+                            <button
+                              type="button"
+                              onClick={() => setRegularizeDialog((p) => ({ ...p, otHours: computed.otHours }))}
+                              className="text-[11px] px-2 py-0.5 rounded-lg bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 font-semibold border border-emerald-500/30"
+                            >
+                              Auto: +{computed.otHours}h
+                            </button>
+                          )}
+                        </div>
+                      </div>
+
+                      {/* Status Override & Reason */}
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div className="space-y-1.5">
+                          <Label className="text-xs font-semibold">Attendance Status Override</Label>
+                          <Select
+                            value={regularizeDialog.status}
+                            onValueChange={(val: any) => setRegularizeDialog((p) => ({ ...p, status: val }))}
+                          >
+                            <SelectTrigger className="h-9 text-xs">
+                              <SelectValue />
+                            </SelectTrigger>
+                            <SelectContent>
+                              <SelectItem value="present">Present (Full Day)</SelectItem>
+                              <SelectItem value="half-day">Half-Day Session</SelectItem>
+                              <SelectItem value="late">Late Check-In</SelectItem>
+                              <SelectItem value="leave">Paid Leave (PL)</SelectItem>
+                              <SelectItem value="informed_leave">Informed Leave (IL / Loss of Pay)</SelectItem>
+                              <SelectItem value="absent">Absent / No Punch</SelectItem>
+                            </SelectContent>
+                          </Select>
+                        </div>
+
+                        <div className="space-y-1.5">
+                          <Label className="text-xs font-semibold">Reason for Action</Label>
+                          <Select
+                            value={regularizeDialog.reason}
+                            onValueChange={(val) => setRegularizeDialog((p) => ({ ...p, reason: val }))}
+                          >
+                            <SelectTrigger className="h-9 text-xs">
+                              <SelectValue />
+                            </SelectTrigger>
+                            <SelectContent>
+                              <SelectItem value="Manual Administrative Edit">Manual Administrative Edit</SelectItem>
+                              <SelectItem value="Approved Overtime Shift">Approved Overtime Shift</SelectItem>
+                              <SelectItem value="On-Duty Client Visit">On-Duty Client Visit</SelectItem>
+                              <SelectItem value="Outdoor Sales / Field Duty">Outdoor Sales / Field Duty</SelectItem>
+                              <SelectItem value="Biometric App / Phone Glitch">Biometric App / Phone Glitch</SelectItem>
+                              <SelectItem value="Forgot to Punch In / Out">Forgot to Punch In / Out</SelectItem>
+                              <SelectItem value="Emergency Half-Day Permission">Emergency Half-Day Permission</SelectItem>
+                              <SelectItem value="Late Coming Authorized">Late Coming Authorized</SelectItem>
+                            </SelectContent>
+                          </Select>
+                        </div>
+                      </div>
+
+                      {/* Admin Audit Notes */}
+                      <div className="space-y-1.5">
+                        <Label className="text-xs font-semibold">Administrative Remarks & Notes</Label>
+                        <Textarea
+                          placeholder="Optional administrative note or approval reference..."
+                          value={regularizeDialog.note}
+                          onChange={(e) => setRegularizeDialog((p) => ({ ...p, note: e.target.value }))}
+                          rows={2}
+                          className="text-xs"
+                        />
+                      </div>
+                    </div>
+                  );
+                })()}
+
+                <DialogFooter className="p-4 px-6 shrink-0 border-t border-border/60 bg-muted/20 flex flex-row items-center justify-between sm:justify-between w-full">
+                  <Button variant="outline" size="sm" onClick={() => setRegularizeDialog((p) => ({ ...p, open: false }))}>
+                    Cancel
+                  </Button>
+                  <div className="flex items-center gap-2">
+                    <TooltipProvider delayDuration={100}>
+                      <Tooltip>
+                        <TooltipTrigger asChild>
+                          <button
+                            type="button"
+                            className="h-9 w-9 rounded-xl flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-muted border border-border/70 transition-colors cursor-pointer"
+                            aria-label="Summary preview"
+                          >
+                            <Info className="h-4 w-4 text-primary" />
+                          </button>
+                        </TooltipTrigger>
+                        <TooltipContent
+                          side="top"
+                          align="end"
+                          className="z-[70] max-w-xs p-3 space-y-2 text-xs bg-popover text-popover-foreground border border-border shadow-2xl rounded-xl"
+                        >
+                          <div className="flex items-center justify-between font-semibold border-b border-border/60 pb-1.5 gap-2">
+                            <span className="text-foreground">Summary Preview</span>
+                            <Badge variant="outline" className="bg-emerald-500/10 text-emerald-600 border-emerald-500/20 text-[10px] uppercase font-bold">
+                              {regularizeDialog.status}
+                            </Badge>
+                          </div>
+                          <div className="text-xs text-foreground/90 space-y-1">
+                            <div className="flex items-center justify-between">
+                              <span className="text-muted-foreground">Punches:</span>
+                              <span className="font-semibold">
+                                {formatTimeWithAmPm(regularizeDialog.checkIn) || regularizeDialog.checkIn || "—"} to {formatTimeWithAmPm(regularizeDialog.checkOut) || regularizeDialog.checkOut || "—"}
+                              </span>
+                            </div>
+                            <div className="flex items-center justify-between">
+                              <span className="text-muted-foreground">Overtime:</span>
+                              <span className="font-semibold text-emerald-600">+{regularizeDialog.otHours || 0} hrs</span>
+                            </div>
+                          </div>
+                          <div className="text-[10px] text-muted-foreground pt-1.5 border-t border-border/40 leading-relaxed">
+                            ✓ Reflects immediately across Attendance live tables, Dossiers, Mobile App logs, and Payroll Overtime calculations.
+                          </div>
+                        </TooltipContent>
+                      </Tooltip>
+                    </TooltipProvider>
+
+                    <Button
+                      onClick={handleSaveRegularization}
+                      className="bg-primary text-primary-foreground font-semibold gap-1.5"
+                    >
+                      <CheckCircle2 className="h-4 w-4" />
+                      <span>Save Punch & OT</span>
+                    </Button>
+                  </div>
+                </DialogFooter>
+              </DialogContent>
+            </Dialog>
+
+            {/* ========================================================================= */}
+            {/* 7. BIOMETRIC DEVICE REGISTRATION / EDIT MODAL                             */}
+            {/* ========================================================================= */}
+            <Dialog open={isDeviceModalOpen} onOpenChange={setIsDeviceModalOpen}>
+              <DialogContent className="max-w-md rounded-2xl p-6">
+                <DialogHeader>
+                  <DialogTitle className="flex items-center gap-2 text-lg">
+                    <Cpu className="h-5 w-5 text-primary" />
+                    {editingDevice ? "Edit Biometric Terminal" : "Register Biometric Terminal"}
+                  </DialogTitle>
+                  <DialogDescription className="text-xs">
+                    Configure physical BioMax, eSSL, or ZKTeco machines to stream punches directly into DynamoDB.
+                  </DialogDescription>
+                </DialogHeader>
+
+                <div className="space-y-3.5 py-2 text-sm">
+                  <div className="space-y-1.5">
+                    <Label className="text-xs font-semibold">Device Serial Number (SN) *</Label>
+                    <Input
+                      placeholder="e.g. NFZ8235301513 or CLK99201"
+                      value={deviceForm.serialNumber}
+                      onChange={(e) => setDeviceForm((p) => ({ ...p, serialNumber: e.target.value }))}
+                      className="h-9 text-xs font-mono font-bold"
+                    />
+                    <p className="text-[10px] text-muted-foreground">
+                      Found on the back of the device or in Admin Menu → System Info → Device Info.
+                    </p>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <Label className="text-xs font-semibold">Terminal Friendly Name</Label>
+                    <Input
+                      placeholder="e.g. Main Reception BioMax / Factory Gate 1"
+                      value={deviceForm.name}
+                      onChange={(e) => setDeviceForm((p) => ({ ...p, name: e.target.value }))}
+                      className="h-9 text-xs"
+                    />
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-3">
+                    <div className="space-y-1.5">
+                      <Label className="text-xs font-semibold">Assigned Branch</Label>
+                      <Select
+                        value={deviceForm.branchId}
+                        onValueChange={(val) => setDeviceForm((p) => ({ ...p, branchId: val }))}
+                      >
+                        <SelectTrigger className="h-9 text-xs">
+                          <SelectValue placeholder="Branch" />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {(company.branches || [{ id: "br-hq", name: "Head Office" }]).map((b) => (
+                            <SelectItem key={b.id} value={b.id}>
+                              {b.name}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <Label className="text-xs font-semibold">Hardware Status</Label>
+                      <Select
+                        value={deviceForm.status}
+                        onValueChange={(val: any) => setDeviceForm((p) => ({ ...p, status: val }))}
+                      >
+                        <SelectTrigger className="h-9 text-xs">
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="ONLINE">ONLINE (Active)</SelectItem>
+                          <SelectItem value="OFFLINE">OFFLINE (Standby)</SelectItem>
+                        </SelectContent>
+                      </Select>
+                    </div>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <Label className="text-xs font-semibold">Hardware Model</Label>
+                    <Select
+                      value={deviceForm.model}
+                      onValueChange={(val) => setDeviceForm((p) => ({ ...p, model: val }))}
+                    >
+                      <SelectTrigger className="h-9 text-xs">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="BioMax / eSSL ADMS SpeedFace">BioMax / eSSL ADMS SpeedFace</SelectItem>
+                        <SelectItem value="eSSL SilkBio-101TC Face & Finger">eSSL SilkBio-101TC Face & Finger</SelectItem>
+                        <SelectItem value="BioMax N-K50 Fingerprint & RFID">BioMax N-K50 Fingerprint & RFID</SelectItem>
+                        <SelectItem value="ZKTeco uFace800 Multi-Biometric">ZKTeco uFace800 Multi-Biometric</SelectItem>
+                        <SelectItem value="Universal ADMS / iClock Protocol">Universal ADMS / iClock Protocol</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </div>
+                </div>
+
+                <DialogFooter className="gap-2 sm:gap-0">
+                  <Button variant="outline" onClick={() => setIsDeviceModalOpen(false)}>
+                    Cancel
+                  </Button>
+                  <Button onClick={handleSaveDevice} className="bg-primary text-primary-foreground font-semibold gap-1.5">
+                    <Check className="h-4 w-4" />
+                    <span>{editingDevice ? "Save Changes" : "Register Device"}</span>
+                  </Button>
+                </DialogFooter>
+              </DialogContent>
+            </Dialog>
+
+            {/* ========================================================================= */}
+            {/* 8. HARDWARE CONNECTION BRIDGE & DRIVERS MODAL (JSZIP AGENT & ADMS PUSH)   */}
+            {/* ========================================================================= */}
+            <HardwareBridgeModal
+              isOpen={isBridgeModalOpen || isGuideOpen || isAgentGuideOpen}
+              onClose={() => {
+                setIsBridgeModalOpen(false);
+                setIsGuideOpen(false);
+                setIsAgentGuideOpen(false);
+              }}
+              devices={devices}
+              companyName={company.name || "Head Office"}
+            />
+
+            {/* ========================================================================= */}
+            {/* 9. UNIVERSAL CLOUD-NATIVE BIOMETRIC USB INGESTION & MATRIX ENGINE (AWS)    */}
+            {/* ========================================================================= */}
+            <UniversalUsbUploadModal
+              isOpen={isUsbUploadModalOpen}
+              onClose={() => setIsUsbUploadModalOpen(false)}
+              onSuccessSave={() => {
+                handleLiveSync(false);
+              }}
+            />
           </motion.div>
         )}
       </AnimatePresence>
@@ -3893,350 +3891,350 @@ function EmployeeAttendanceDossierModal({
         ) : (
           <>
             {/* Date Range Presets & Filter Ribbon */}
-        <div className="space-y-3 bg-muted/30 p-4 rounded-2xl border border-border">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="text-xs font-semibold text-muted-foreground mr-1">Time Range:</span>
-              <Button
-                size="sm"
-                variant={dateRangePreset === "this_month" ? "default" : "outline"}
-                className="h-8 rounded-lg text-xs"
-                onClick={() => setDateRangePreset("this_month")}
-              >
-                This Month
-              </Button>
-              <Button
-                size="sm"
-                variant={dateRangePreset === "last_month" ? "default" : "outline"}
-                className="h-8 rounded-lg text-xs"
-                onClick={() => setDateRangePreset("last_month")}
-              >
-                Last Month
-              </Button>
-              <Button
-                size="sm"
-                variant={dateRangePreset === "last_3_months" ? "default" : "outline"}
-                className="h-8 rounded-lg text-xs"
-                onClick={() => setDateRangePreset("last_3_months")}
-              >
-                Last 3 Months
-              </Button>
-              <Button
-                size="sm"
-                variant={dateRangePreset === "ytd" ? "default" : "outline"}
-                className="h-8 rounded-lg text-xs"
-                onClick={() => setDateRangePreset("ytd")}
-              >
-                Year to Date
-              </Button>
-              <Button
-                size="sm"
-                variant={dateRangePreset === "custom" ? "default" : "outline"}
-                className="h-8 rounded-lg text-xs"
-                onClick={() => setDateRangePreset("custom")}
-              >
-                Custom Range
-              </Button>
-            </div>
+            <div className="space-y-3 bg-muted/30 p-4 rounded-2xl border border-border">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-xs font-semibold text-muted-foreground mr-1">Time Range:</span>
+                  <Button
+                    size="sm"
+                    variant={dateRangePreset === "this_month" ? "default" : "outline"}
+                    className="h-8 rounded-lg text-xs"
+                    onClick={() => setDateRangePreset("this_month")}
+                  >
+                    This Month
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant={dateRangePreset === "last_month" ? "default" : "outline"}
+                    className="h-8 rounded-lg text-xs"
+                    onClick={() => setDateRangePreset("last_month")}
+                  >
+                    Last Month
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant={dateRangePreset === "last_3_months" ? "default" : "outline"}
+                    className="h-8 rounded-lg text-xs"
+                    onClick={() => setDateRangePreset("last_3_months")}
+                  >
+                    Last 3 Months
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant={dateRangePreset === "ytd" ? "default" : "outline"}
+                    className="h-8 rounded-lg text-xs"
+                    onClick={() => setDateRangePreset("ytd")}
+                  >
+                    Year to Date
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant={dateRangePreset === "custom" ? "default" : "outline"}
+                    className="h-8 rounded-lg text-xs"
+                    onClick={() => setDateRangePreset("custom")}
+                  >
+                    Custom Range
+                  </Button>
+                </div>
 
-            {/* Custom Date Range Pickers */}
-            {dateRangePreset === "custom" && (
-              <div className="flex items-center gap-2 text-xs">
-                <Input
-                  type="date"
-                  value={customStartDate}
-                  onChange={(e) => setCustomStartDate(e.target.value)}
-                  className="h-8 w-auto text-xs"
-                />
-                <span>to</span>
-                <Input
-                  type="date"
-                  value={customEndDate}
-                  onChange={(e) => setCustomEndDate(e.target.value)}
-                  className="h-8 w-auto text-xs"
-                />
+                {/* Custom Date Range Pickers */}
+                {dateRangePreset === "custom" && (
+                  <div className="flex items-center gap-2 text-xs">
+                    <Input
+                      type="date"
+                      value={customStartDate}
+                      onChange={(e) => setCustomStartDate(e.target.value)}
+                      className="h-8 w-auto text-xs"
+                    />
+                    <span>to</span>
+                    <Input
+                      type="date"
+                      value={customEndDate}
+                      onChange={(e) => setCustomEndDate(e.target.value)}
+                      className="h-8 w-auto text-xs"
+                    />
+                  </div>
+                )}
               </div>
-            )}
-          </div>
 
-          {/* Sub Filters */}
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2 border-t border-border/60">
-            <div>
-              <Label className="text-[11px] text-muted-foreground mb-1 block">Status Filter</Label>
-              <Select value={statusFilter} onValueChange={setStatusFilter}>
-                <SelectTrigger
-                  className={cn(
-                    "h-8 text-xs rounded-lg transition-all",
-                    statusFilter !== "all"
-                      ? "bg-primary/15 border-primary/50 text-primary font-semibold ring-1 ring-primary/25 shadow-2xs [&>svg]:text-primary [&>svg]:opacity-100"
-                      : "bg-background"
-                  )}
-                >
-                  <SelectValue placeholder="All Statuses" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="all">All Statuses</SelectItem>
-                  <SelectItem value="present">Present Only</SelectItem>
-                  <SelectItem value="late">Late Check-Ins Only</SelectItem>
-                  <SelectItem value="half-day">Half-Day Only</SelectItem>
-                  <SelectItem value="leave">Leaves Only</SelectItem>
-                  <SelectItem value="absent">Absents Only</SelectItem>
-                </SelectContent>
-              </Select>
+              {/* Sub Filters */}
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2 border-t border-border/60">
+                <div>
+                  <Label className="text-[11px] text-muted-foreground mb-1 block">Status Filter</Label>
+                  <Select value={statusFilter} onValueChange={setStatusFilter}>
+                    <SelectTrigger
+                      className={cn(
+                        "h-8 text-xs rounded-lg transition-all",
+                        statusFilter !== "all"
+                          ? "bg-primary/15 border-primary/50 text-primary font-semibold ring-1 ring-primary/25 shadow-2xs [&>svg]:text-primary [&>svg]:opacity-100"
+                          : "bg-background"
+                      )}
+                    >
+                      <SelectValue placeholder="All Statuses" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="all">All Statuses</SelectItem>
+                      <SelectItem value="present">Present Only</SelectItem>
+                      <SelectItem value="late">Late Check-Ins Only</SelectItem>
+                      <SelectItem value="half-day">Half-Day Only</SelectItem>
+                      <SelectItem value="leave">Leaves Only</SelectItem>
+                      <SelectItem value="absent">Absents Only</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+
+                <div>
+                  <Label className="text-[11px] text-muted-foreground mb-1 block">Punctuality Filter</Label>
+                  <Select value={punctualityFilter} onValueChange={setPunctualityFilter}>
+                    <SelectTrigger
+                      className={cn(
+                        "h-8 text-xs rounded-lg transition-all",
+                        punctualityFilter !== "all"
+                          ? "bg-primary/15 border-primary/50 text-primary font-semibold ring-1 ring-primary/25 shadow-2xs [&>svg]:text-primary [&>svg]:opacity-100"
+                          : "bg-background"
+                      )}
+                    >
+                      <SelectValue placeholder="All Punctuality" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="all">All Arrivals</SelectItem>
+                      <SelectItem value="on_time">On-Time (Before Shift Start)</SelectItem>
+                      <SelectItem value="grace">Within Grace Period</SelectItem>
+                      <SelectItem value="late">Grace Exceeded (Late)</SelectItem>
+                      <SelectItem value="overtime">Overtime Days</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+
+                <div className="flex items-end justify-end">
+                  <span className="text-xs text-muted-foreground">
+                    Showing <strong>{filteredHistory.length}</strong> records ({startDate} to {endDate})
+                  </span>
+                </div>
+              </div>
             </div>
 
-            <div>
-              <Label className="text-[11px] text-muted-foreground mb-1 block">Punctuality Filter</Label>
-              <Select value={punctualityFilter} onValueChange={setPunctualityFilter}>
-                <SelectTrigger
-                  className={cn(
-                    "h-8 text-xs rounded-lg transition-all",
-                    punctualityFilter !== "all"
-                      ? "bg-primary/15 border-primary/50 text-primary font-semibold ring-1 ring-primary/25 shadow-2xs [&>svg]:text-primary [&>svg]:opacity-100"
-                      : "bg-background"
-                  )}
-                >
-                  <SelectValue placeholder="All Punctuality" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="all">All Arrivals</SelectItem>
-                  <SelectItem value="on_time">On-Time (Before Shift Start)</SelectItem>
-                  <SelectItem value="grace">Within Grace Period</SelectItem>
-                  <SelectItem value="late">Grace Exceeded (Late)</SelectItem>
-                  <SelectItem value="overtime">Overtime Days</SelectItem>
-                </SelectContent>
-              </Select>
+            {/* Performance KPI Cards for the Selected Range */}
+            <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-6 gap-3">
+              <Card className="rounded-xl border-border bg-card/60 p-3 shadow-xs">
+                <div className="text-[11px] font-medium text-muted-foreground">Days in Period</div>
+                <div className="text-xl font-bold font-display mt-0.5">{dossierKPIs.totalDays}</div>
+              </Card>
+
+              <Card className="rounded-xl border-emerald-500/20 bg-emerald-500/5 p-3 shadow-xs">
+                <div className="text-[11px] font-medium text-emerald-600">Present Days</div>
+                <div className="text-xl font-bold font-display text-emerald-600 mt-0.5">
+                  {dossierKPIs.presentDays} <span className="text-xs font-normal text-muted-foreground">({dossierKPIs.rate}%)</span>
+                </div>
+              </Card>
+
+              <Card className="rounded-xl border-orange-500/20 bg-orange-500/5 p-3 shadow-xs">
+                <div className="text-[11px] font-medium text-orange-600">Late Arrivals</div>
+                <div className="text-xl font-bold font-display text-orange-600 mt-0.5">{dossierKPIs.lateDays}</div>
+              </Card>
+
+              <Card className="rounded-xl border-amber-500/20 bg-amber-500/5 p-3 shadow-xs">
+                <div className="text-[11px] font-medium text-amber-600">Half-Days</div>
+                <div className="text-xl font-bold font-display text-amber-600 mt-0.5">{dossierKPIs.halfDays}</div>
+              </Card>
+
+              <Card className="rounded-xl border-blue-500/20 bg-blue-500/5 p-3 shadow-xs">
+                <div className="text-[11px] font-medium text-blue-600">Approved Leaves</div>
+                <div className="text-xl font-bold font-display text-blue-600 mt-0.5">{dossierKPIs.leaveDays}</div>
+              </Card>
+
+              <Card className="rounded-xl border-primary/20 bg-primary/5 p-3 shadow-xs">
+                <div className="text-[11px] font-medium text-primary">Hours / OT</div>
+                <div className="text-xl font-bold font-display text-primary mt-0.5">
+                  {dossierKPIs.totalHours}h <span className="text-xs font-normal text-emerald-600">(+{dossierKPIs.totalOT}h)</span>
+                </div>
+              </Card>
             </div>
 
-            <div className="flex items-end justify-end">
-              <span className="text-xs text-muted-foreground">
-                Showing <strong>{filteredHistory.length}</strong> records ({startDate} to {endDate})
-              </span>
-            </div>
-          </div>
-        </div>
+            {/* Detailed History Table */}
+            <div className="rounded-2xl border border-border bg-card overflow-hidden shadow-xs">
+              <div className="overflow-x-auto">
+                <table className="w-full text-xs">
+                  <thead className="bg-muted/50 border-b border-border uppercase tracking-wider text-muted-foreground">
+                    <tr className="text-left">
+                      <th className="p-3 font-semibold">Date & Day</th>
+                      <th className="p-3 font-semibold">Shift Schedule</th>
+                      <th className="p-3 font-semibold">Check-In Punch</th>
+                      <th className="p-3 font-semibold">Check-Out Punch</th>
+                      <th className="p-3 font-semibold">Hours / OT</th>
+                      <th className="p-3 font-semibold">Punctuality Status</th>
+                      <th className="p-3 font-semibold text-right">Inspect</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-border">
+                    {filteredHistory.length === 0 ? (
+                      <tr>
+                        <td colSpan={7} className="p-8 text-center text-muted-foreground">
+                          No attendance records found matching the applied filter criteria.
+                        </td>
+                      </tr>
+                    ) : (
+                      filteredHistory.map(({ dateStr, dayName, scheduled, rec, punctuality }) => (
+                        <tr key={dateStr} className="hover:bg-muted/20 transition-colors">
+                          <td className="p-3">
+                            <div className="font-semibold text-foreground">{dateStr}</div>
+                            <div className="text-[11px] text-muted-foreground">{dayName}</div>
+                          </td>
 
-        {/* Performance KPI Cards for the Selected Range */}
-        <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-6 gap-3">
-          <Card className="rounded-xl border-border bg-card/60 p-3 shadow-xs">
-            <div className="text-[11px] font-medium text-muted-foreground">Days in Period</div>
-            <div className="text-xl font-bold font-display mt-0.5">{dossierKPIs.totalDays}</div>
-          </Card>
-
-          <Card className="rounded-xl border-emerald-500/20 bg-emerald-500/5 p-3 shadow-xs">
-            <div className="text-[11px] font-medium text-emerald-600">Present Days</div>
-            <div className="text-xl font-bold font-display text-emerald-600 mt-0.5">
-              {dossierKPIs.presentDays} <span className="text-xs font-normal text-muted-foreground">({dossierKPIs.rate}%)</span>
-            </div>
-          </Card>
-
-          <Card className="rounded-xl border-orange-500/20 bg-orange-500/5 p-3 shadow-xs">
-            <div className="text-[11px] font-medium text-orange-600">Late Arrivals</div>
-            <div className="text-xl font-bold font-display text-orange-600 mt-0.5">{dossierKPIs.lateDays}</div>
-          </Card>
-
-          <Card className="rounded-xl border-amber-500/20 bg-amber-500/5 p-3 shadow-xs">
-            <div className="text-[11px] font-medium text-amber-600">Half-Days</div>
-            <div className="text-xl font-bold font-display text-amber-600 mt-0.5">{dossierKPIs.halfDays}</div>
-          </Card>
-
-          <Card className="rounded-xl border-blue-500/20 bg-blue-500/5 p-3 shadow-xs">
-            <div className="text-[11px] font-medium text-blue-600">Approved Leaves</div>
-            <div className="text-xl font-bold font-display text-blue-600 mt-0.5">{dossierKPIs.leaveDays}</div>
-          </Card>
-
-          <Card className="rounded-xl border-primary/20 bg-primary/5 p-3 shadow-xs">
-            <div className="text-[11px] font-medium text-primary">Hours / OT</div>
-            <div className="text-xl font-bold font-display text-primary mt-0.5">
-              {dossierKPIs.totalHours}h <span className="text-xs font-normal text-emerald-600">(+{dossierKPIs.totalOT}h)</span>
-            </div>
-          </Card>
-        </div>
-
-        {/* Detailed History Table */}
-        <div className="rounded-2xl border border-border bg-card overflow-hidden shadow-xs">
-          <div className="overflow-x-auto">
-            <table className="w-full text-xs">
-              <thead className="bg-muted/50 border-b border-border uppercase tracking-wider text-muted-foreground">
-                <tr className="text-left">
-                  <th className="p-3 font-semibold">Date & Day</th>
-                  <th className="p-3 font-semibold">Shift Schedule</th>
-                  <th className="p-3 font-semibold">Check-In Punch</th>
-                  <th className="p-3 font-semibold">Check-Out Punch</th>
-                  <th className="p-3 font-semibold">Hours / OT</th>
-                  <th className="p-3 font-semibold">Punctuality Status</th>
-                  <th className="p-3 font-semibold text-right">Inspect</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-border">
-                {filteredHistory.length === 0 ? (
-                  <tr>
-                    <td colSpan={7} className="p-8 text-center text-muted-foreground">
-                      No attendance records found matching the applied filter criteria.
-                    </td>
-                  </tr>
-                ) : (
-                  filteredHistory.map(({ dateStr, dayName, scheduled, rec, punctuality }) => (
-                    <tr key={dateStr} className="hover:bg-muted/20 transition-colors">
-                      <td className="p-3">
-                        <div className="font-semibold text-foreground">{dateStr}</div>
-                        <div className="text-[11px] text-muted-foreground">{dayName}</div>
-                      </td>
-
-                      <td className="p-3">
-                        <div className="font-medium text-foreground">{scheduled.shift.name || "General"}</div>
-                        <div className="text-[11px] text-muted-foreground">
-                          {scheduled.shift.start || "09:00"} - {scheduled.shift.end || "18:00"}
-                        </div>
-                      </td>
-
-                      <td className="p-3">
-                        {rec?.checkIn || rec?.clockIn ? (
-                          <div className="space-y-0.5">
-                            <div className="font-semibold text-sm text-foreground">
-                              <span>{formatTimeWithAmPm(rec.checkIn || rec.clockIn)}</span>
+                          <td className="p-3">
+                            <div className="font-medium text-foreground">{scheduled.shift.name || "General"}</div>
+                            <div className="text-[11px] text-muted-foreground">
+                              {scheduled.shift.start || "09:00"} - {scheduled.shift.end || "18:00"}
                             </div>
-                            <div className="flex items-center gap-1">
-                              {rec.faceVerified && (
-                                <span className="text-[10px] bg-primary/10 text-primary px-1 rounded">Face</span>
-                              )}
-                              {(rec.geofenceVerified || rec.withinGeofence) && (
-                                <span className="text-[10px] bg-emerald-500/10 text-emerald-600 px-1 rounded">GPS</span>
-                              )}
-                              {rec.regularized && (
-                                <span className="text-[10px] bg-amber-500/10 text-amber-600 px-1 rounded">Manual</span>
-                              )}
-                            </div>
-                          </div>
-                        ) : (
-                          <span className="text-muted-foreground">—</span>
-                        )}
-                      </td>
+                          </td>
 
-                      <td className="p-3">
-                        {(() => {
-                          const isMissedOut = Boolean(
-                            rec?.isMissedCheckout ||
-                            (rec?.clockOut === "22:00" && (rec?.isAutoClosed || (rec as any)?.autoCloseReason)) ||
-                            ((!rec?.checkOut && !rec?.clockOut) && (rec?.checkIn || rec?.clockIn) && dateStr < new Date().toISOString().slice(0, 10))
-                          );
-                          const hasValidOut = (rec?.checkOut || rec?.clockOut) && !isMissedOut;
-
-                          if (hasValidOut) {
-                            return (
+                          <td className="p-3">
+                            {rec?.checkIn || rec?.clockIn ? (
                               <div className="space-y-0.5">
                                 <div className="font-semibold text-sm text-foreground">
-                                  {formatTimeWithAmPm(rec?.checkOut || rec?.clockOut)}
+                                  <span>{formatTimeWithAmPm(rec.checkIn || rec.clockIn)}</span>
                                 </div>
                                 <div className="flex items-center gap-1">
-                                  {(rec?.faceVerified || rec?.checkOutPhoto) && (
+                                  {rec.faceVerified && (
                                     <span className="text-[10px] bg-primary/10 text-primary px-1 rounded">Face</span>
+                                  )}
+                                  {(rec.geofenceVerified || rec.withinGeofence) && (
+                                    <span className="text-[10px] bg-emerald-500/10 text-emerald-600 px-1 rounded">GPS</span>
+                                  )}
+                                  {rec.regularized && (
+                                    <span className="text-[10px] bg-amber-500/10 text-amber-600 px-1 rounded">Manual</span>
                                   )}
                                 </div>
                               </div>
-                            );
-                          }
+                            ) : (
+                              <span className="text-muted-foreground">—</span>
+                            )}
+                          </td>
 
-                          if (isMissedOut) {
-                            return (
-                              <div className="space-y-0.5">
-                                <div className="font-semibold text-sm text-muted-foreground">—</div>
-                                <span className="text-[10px] bg-amber-500/10 text-amber-600 px-1.5 py-0.5 rounded border border-amber-500/20 font-medium">
-                                  Missed Out
-                                </span>
-                              </div>
-                            );
-                          }
-
-                          if (rec?.checkIn || rec?.clockIn) {
-                            return (
-                              <div className="inline-flex items-center gap-1.5 text-xs font-medium text-emerald-600 dark:text-emerald-400 select-none">
-                                <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 shrink-0 animate-pulse" />
-                                <span>Working</span>
-                              </div>
-                            );
-                          }
-
-                          return <span className="text-muted-foreground">—</span>;
-                        })()}
-                      </td>
-
-                      <td className="p-3">
-                        {(() => {
-                          const hrs = getRecordHours(rec, scheduled?.shift?.workingHours ?? company.workingHoursPerDay ?? 8);
-                          return (
-                            <>
-                              <div className="font-medium">
-                                {hrs.hoursWorked > 0 ? `${hrs.hoursWorked}h` : "0h"}
-                              </div>
-                              {hrs.otHours > 0 ? (
-                                <div className="text-[11px] text-emerald-600 font-semibold">+{hrs.otHours}h OT</div>
-                              ) : null}
-                            </>
-                          );
-                        })()}
-                      </td>
-
-                      <td className="p-3">
-                        {(() => {
-                          const isAdvanced = typeof window !== "undefined" && localStorage.getItem("swift_attendance_advanced_punctuality") === "true";
-                          return isAdvanced ? (
-                            <>
-                              <Badge variant="outline" className={`px-2 py-0.5 text-xs font-semibold ${punctuality.color}`}>
-                                {punctuality.label}
-                              </Badge>
-                              {rec?.regularizedReason && (
-                                <div className="text-[10px] text-muted-foreground mt-0.5 truncate max-w-[150px]">
-                                  {rec.regularizedReason}
-                                </div>
-                              )}
-                            </>
-                          ) : (
-                            (() => {
-                              const basic = getBasicPunctuality(punctuality);
-                              return (
-                                <Badge variant="outline" className={`px-2 py-0.5 text-xs font-semibold ${basic.color}`}>
-                                  {basic.label}
-                                </Badge>
+                          <td className="p-3">
+                            {(() => {
+                              const isMissedOut = Boolean(
+                                rec?.isMissedCheckout ||
+                                (rec?.clockOut === "22:00" && (rec?.isAutoClosed || (rec as any)?.autoCloseReason)) ||
+                                ((!rec?.checkOut && !rec?.clockOut) && (rec?.checkIn || rec?.clockIn) && dateStr < new Date().toISOString().slice(0, 10))
                               );
-                            })()
-                          );
-                        })()}
-                      </td>
+                              const hasValidOut = (rec?.checkOut || rec?.clockOut) && !isMissedOut;
 
-                      <td className="p-3 text-right">
-                        <div className="flex items-center justify-end gap-1.5">
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            onClick={() => onRegularizePunch?.(employee, dateStr, rec)}
-                            className="h-7 text-xs rounded-lg gap-1 text-amber-600 hover:text-amber-700 hover:bg-amber-500/10 border-amber-500/30"
-                          >
-                            <Edit3 className="h-3 w-3" />
-                            <span>Edit</span>
-                          </Button>
+                              if (hasValidOut) {
+                                return (
+                                  <div className="space-y-0.5">
+                                    <div className="font-semibold text-sm text-foreground">
+                                      {formatTimeWithAmPm(rec?.checkOut || rec?.clockOut)}
+                                    </div>
+                                    <div className="flex items-center gap-1">
+                                      {(rec?.faceVerified || rec?.checkOutPhoto) && (
+                                        <span className="text-[10px] bg-primary/10 text-primary px-1 rounded">Face</span>
+                                      )}
+                                    </div>
+                                  </div>
+                                );
+                              }
 
-                          <Button
-                            size="sm"
-                            variant="ghost"
-                            onClick={() => onInspectPunch(employee, rec, dateStr)}
-                            className="h-7 text-xs rounded-lg gap-1"
-                          >
-                            <Camera className="h-3.5 w-3.5 text-primary" />
-                            <span>Inspect</span>
-                          </Button>
-                        </div>
-                      </td>
-                    </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      </>
-    )}
-  </DialogContent>
+                              if (isMissedOut) {
+                                return (
+                                  <div className="space-y-0.5">
+                                    <div className="font-semibold text-sm text-muted-foreground">—</div>
+                                    <span className="text-[10px] bg-amber-500/10 text-amber-600 px-1.5 py-0.5 rounded border border-amber-500/20 font-medium">
+                                      Missed Out
+                                    </span>
+                                  </div>
+                                );
+                              }
+
+                              if (rec?.checkIn || rec?.clockIn) {
+                                return (
+                                  <div className="inline-flex items-center gap-1.5 text-xs font-medium text-emerald-600 dark:text-emerald-400 select-none">
+                                    <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 shrink-0 animate-pulse" />
+                                    <span>Working</span>
+                                  </div>
+                                );
+                              }
+
+                              return <span className="text-muted-foreground">—</span>;
+                            })()}
+                          </td>
+
+                          <td className="p-3">
+                            {(() => {
+                              const hrs = getRecordHours(rec, scheduled?.shift?.workingHours ?? company.workingHoursPerDay ?? 8);
+                              return (
+                                <>
+                                  <div className="font-medium">
+                                    {hrs.hoursWorked > 0 ? `${hrs.hoursWorked}h` : "0h"}
+                                  </div>
+                                  {hrs.otHours > 0 ? (
+                                    <div className="text-[11px] text-emerald-600 font-semibold">+{hrs.otHours}h OT</div>
+                                  ) : null}
+                                </>
+                              );
+                            })()}
+                          </td>
+
+                          <td className="p-3">
+                            {(() => {
+                              const isAdvanced = typeof window !== "undefined" && localStorage.getItem("swift_attendance_advanced_punctuality") === "true";
+                              return isAdvanced ? (
+                                <>
+                                  <Badge variant="outline" className={`px-2 py-0.5 text-xs font-semibold ${punctuality.color}`}>
+                                    {punctuality.label}
+                                  </Badge>
+                                  {rec?.regularizedReason && (
+                                    <div className="text-[10px] text-muted-foreground mt-0.5 truncate max-w-[150px]">
+                                      {rec.regularizedReason}
+                                    </div>
+                                  )}
+                                </>
+                              ) : (
+                                (() => {
+                                  const basic = getBasicPunctuality(punctuality);
+                                  return (
+                                    <Badge variant="outline" className={`px-2 py-0.5 text-xs font-semibold ${basic.color}`}>
+                                      {basic.label}
+                                    </Badge>
+                                  );
+                                })()
+                              );
+                            })()}
+                          </td>
+
+                          <td className="p-3 text-right">
+                            <div className="flex items-center justify-end gap-1.5">
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                onClick={() => onRegularizePunch?.(employee, dateStr, rec)}
+                                className="h-7 text-xs rounded-lg gap-1 text-amber-600 hover:text-amber-700 hover:bg-amber-500/10 border-amber-500/30"
+                              >
+                                <Edit3 className="h-3 w-3" />
+                                <span>Edit</span>
+                              </Button>
+
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                onClick={() => onInspectPunch(employee, rec, dateStr)}
+                                className="h-7 text-xs rounded-lg gap-1"
+                              >
+                                <Camera className="h-3.5 w-3.5 text-primary" />
+                                <span>Inspect</span>
+                              </Button>
+                            </div>
+                          </td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </>
+        )}
+      </DialogContent>
     </Dialog>
   );
 }

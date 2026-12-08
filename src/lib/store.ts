@@ -1002,6 +1002,10 @@ export type PredefinedRole = {
   modules?: Partial<Record<ModuleKey, ModulePermission>>;
   dashboardView?: DashboardViewType;
   responsibilities?: string[];
+  /** When true (or undefined for non-owners), user only sees employees/data under them in Organization Structure. */
+  restrictToSubordinates?: boolean;
+  /** When true along with restrictToSubordinates, user can also see their own record alongside direct/indirect subordinates. */
+  includeSelfInHierarchy?: boolean;
   isSystemDefault?: boolean;
   createdAt: string;
 };
@@ -2360,6 +2364,61 @@ export function getUpwardHierarchyChain(
   }
 
   return chain;
+}
+
+/**
+ * Returns the Set of employee IDs reporting directly or indirectly under `rootEmployee`
+ * in the Organization Structure tree (`managerId` + `reportingManager` fallback), with cycle detection.
+ * Higher authorities (ancestors) and lateral/unrelated peers are excluded.
+ */
+export function getSubordinateEmployeeIds(
+  rootEmployee: Pick<Employee, "id" | "empCode" | "name"> | null | undefined,
+  employees: Employee[] = [],
+  includeSelf = false
+): Set<string> {
+  const result = new Set<string>();
+  if (!rootEmployee?.id) return result;
+  if (includeSelf) result.add(rootEmployee.id);
+
+  const validEmployees = (employees || []).filter((e) => e && e.id && !isMockEmployee(e));
+  const byId = new Map<string, Employee>(validEmployees.map((e) => [e.id, e]));
+  const byCode = new Map<string, string>();
+  const byName = new Map<string, string>();
+  for (const e of validEmployees) {
+    if (e.empCode) byCode.set(e.empCode.trim().toLowerCase(), e.id);
+    if (e.name) byName.set(e.name.trim().toLowerCase(), e.id);
+  }
+
+  const childrenMap = new Map<string, string[]>();
+  for (const emp of validEmployees) {
+    let parentId: string | undefined =
+      emp.managerId && emp.managerId !== emp.id && byId.has(emp.managerId) ? emp.managerId : undefined;
+    if (!parentId && emp.reportingManager) {
+      const key = emp.reportingManager.trim().toLowerCase();
+      const resolved = byCode.get(key) || byName.get(key);
+      if (resolved && resolved !== emp.id) parentId = resolved;
+    }
+    if (parentId) {
+      const list = childrenMap.get(parentId) || [];
+      list.push(emp.id);
+      childrenMap.set(parentId, list);
+    }
+  }
+
+  const visited = new Set<string>([rootEmployee.id]);
+  const queue: string[] = [rootEmployee.id];
+  while (queue.length > 0) {
+    const currId = queue.shift()!;
+    const children = childrenMap.get(currId) || [];
+    for (const childId of children) {
+      if (visited.has(childId)) continue;
+      visited.add(childId);
+      result.add(childId);
+      queue.push(childId);
+    }
+  }
+
+  return result;
 }
 
 export function buildDefaultEmployeeApprovalSettings(

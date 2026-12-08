@@ -2,6 +2,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import { useMemo, useState, useEffect } from "react";
 import { useStore, safeFetch, isMockEmployee, isFrozenEmployee, isPastEmployee, isMockAttendance, type EarningComponent, type Employee, type Company, type ShiftAssignment } from "@/lib/store";
 import { useAuth } from "@/lib/auth";
+import { useActiveRolePermissions } from "@/lib/roles-permissions";
 import {
   computePayroll,
   computeMonthlyAttendanceSummary,
@@ -449,8 +450,8 @@ export function PayrollPage() {
     setCompany,
     attendance: rawAttendance,
     roster,
-    requests,
-    payrolls,
+    requests: rawRequests,
+    payrolls: rawPayrolls,
     addPayroll,
     applySalaryRevision,
     currentUser,
@@ -459,11 +460,30 @@ export function PayrollPage() {
     verifyPayrollLockPassword,
     docAssets,
     holidays,
-    leaves,
+    leaves: rawLeaves,
   } = useStore();
+  const { canViewEmployeeRecord } = useActiveRolePermissions();
 
-  const employees = useMemo(() => (rawEmployees || []).filter((e) => !isMockEmployee(e) && !isFrozenEmployee(e)), [rawEmployees]);
-  const attendance = useMemo(() => (rawAttendance || []).filter((a) => !isMockAttendance(a)), [rawAttendance]);
+  const employees = useMemo(
+    () => (rawEmployees || []).filter((e) => !isMockEmployee(e) && !isFrozenEmployee(e) && canViewEmployeeRecord(e)),
+    [rawEmployees, canViewEmployeeRecord]
+  );
+  const attendance = useMemo(
+    () => (rawAttendance || []).filter((a) => !isMockAttendance(a) && canViewEmployeeRecord(a)),
+    [rawAttendance, canViewEmployeeRecord]
+  );
+  const payrolls = useMemo(
+    () => (rawPayrolls || []).filter((p) => canViewEmployeeRecord(p)),
+    [rawPayrolls, canViewEmployeeRecord]
+  );
+  const leaves = useMemo(
+    () => (rawLeaves || []).filter((l) => canViewEmployeeRecord(l)),
+    [rawLeaves, canViewEmployeeRecord]
+  );
+  const requests = useMemo(
+    () => (rawRequests || []).filter((r) => canViewEmployeeRecord(r)),
+    [rawRequests, canViewEmployeeRecord]
+  );
 
   // Active Main Tab
   const [mainTab, setMainTab] = useState<"structure" | "run" | "revision">("structure");

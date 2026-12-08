@@ -246,9 +246,13 @@ function EmployeesPage() {
     canViewPayroll,
     canViewDocumentation,
     canViewLeaves,
+    canViewEmployeeRecord,
   } = useActiveRolePermissions();
 
-  const employees = useMemo(() => (rawEmployees || []).filter((e) => !isMockEmployee(e) && !isFrozenEmployee(e)), [rawEmployees]);
+  const employees = useMemo(
+    () => (rawEmployees || []).filter((e) => !isMockEmployee(e) && !isFrozenEmployee(e) && canViewEmployeeRecord(e)),
+    [rawEmployees, canViewEmployeeRecord]
+  );
   const awolSummary = useAwolEvaluator();
 
   useEffect(() => {
@@ -332,10 +336,11 @@ function EmployeesPage() {
   const pastEmployeesList = useMemo(() => {
     return (rawEmployees || []).filter((e) => {
       if (isMockEmployee(e)) return false;
+      if (!canViewEmployeeRecord(e)) return false;
       const s = (e.status || "active").toLowerCase().trim();
       return s === "suspended" || s === "relieved" || s === "releived" || s === "terminated" || s === "inactive" || s === "frozen" || s === "freezed";
     });
-  }, [rawEmployees]);
+  }, [rawEmployees, canViewEmployeeRecord]);
   const overallOnboarding = useMemo(() => calculateOverallOnboarding(activeEmployeesList), [activeEmployeesList]);
 
   const employeesWithCompletion = useMemo(() => {

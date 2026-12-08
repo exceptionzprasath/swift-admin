@@ -157,7 +157,7 @@ export interface KycDocumentRecord {
 
 export default function DigitalDocumentationPage() {
   const { activeTenantId } = useAuth();
-  const { canViewPayroll } = useActiveRolePermissions();
+  const { canViewPayroll, hierarchyRestricted, canViewEmployeeRecord } = useActiveRolePermissions();
   const { company, employees, currentUser, roles, docAssets, updateEmployee, demoMode } = useStore();
   const isRealTenant = !demoMode && !!activeTenantId && !activeTenantId.startsWith("demo-tenant-");
 
@@ -698,17 +698,20 @@ export default function DigitalDocumentationPage() {
 
   // Company Letters scoped to active company tenant
   const companyDocuments = useMemo(() => {
+    const hierarchyFiltered = hierarchyRestricted
+      ? documents.filter((doc) => canViewEmployeeRecord({ employeeId: doc.employeeId, employeeCode: doc.employeeCode }))
+      : documents;
     if (isRealTenant) {
       const empIds = new Set(employees.map((e) => e.id));
       const empCodes = new Set(employees.map((e) => e.empCode));
-      return documents.filter((doc) => {
+      return hierarchyFiltered.filter((doc) => {
         if (doc.tenantId) return doc.tenantId === activeTenantId;
         // If doc has no tenantId, only include if it belongs to an employee of this company
         return empIds.has(doc.employeeId) || empCodes.has(doc.employeeCode);
       });
     }
-    return documents;
-  }, [documents, isRealTenant, activeTenantId, employees]);
+    return hierarchyFiltered;
+  }, [documents, isRealTenant, activeTenantId, employees, hierarchyRestricted, canViewEmployeeRecord]);
 
   const activeDetailDoc = useMemo(() => {
     return companyDocuments.find((d) => d.id === selectedDocId) || companyDocuments[0] || null;
@@ -743,11 +746,12 @@ export default function DigitalDocumentationPage() {
 
   // Real company employees for active tenant (falling back to mock profiles ONLY in standalone demo mode)
   const allEmployeesList = useMemo(() => {
+    const scopedEmployees = employees.filter((e) => canViewEmployeeRecord(e));
     if (isRealTenant) {
-      return employees;
+      return scopedEmployees;
     }
     if (employees.length > 0) {
-      return employees;
+      return scopedEmployees;
     }
     const DEMO_EMPLOYEES: Partial<Employee>[] = [
       {
@@ -1918,6 +1922,7 @@ export default function DigitalDocumentationPage() {
 
   const sendFilteredEmployees = useMemo(() => {
     return employees.filter((e) => {
+      if (!canViewEmployeeRecord(e)) return false;
       if (sendDeptFilter !== "ALL" && e.department !== sendDeptFilter) return false;
       if (!sendEmpSearch.trim()) return true;
       const q = sendEmpSearch.toLowerCase();
@@ -1929,7 +1934,7 @@ export default function DigitalDocumentationPage() {
         (e.email && e.email.toLowerCase().includes(q))
       );
     });
-  }, [employees, sendDeptFilter, sendEmpSearch]);
+  }, [employees, sendDeptFilter, sendEmpSearch, canViewEmployeeRecord]);
 
   function handleToggleSendEmployee(empId: string) {
     if (sendSelectionMode === "single") {

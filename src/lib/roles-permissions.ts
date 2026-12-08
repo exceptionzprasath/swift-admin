@@ -1,7 +1,7 @@
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
 import { useMemo } from "react";
-import { useStore, type PredefinedRole } from "./store";
+import { useStore, getSubordinateEmployeeIds, type PredefinedRole, type Employee } from "./store";
 import { useAuth } from "./auth";
 
 export type ModuleKey =
@@ -467,6 +467,98 @@ export function useActiveRolePermissions() {
 
   const activeRole = previewRole || employeeRole || (isSuperAdminOrOwner ? null : roles[0] || null);
 
+  // Enforce downward Organization Structure data visibility for non-owner logins (and during role preview)
+  const isRoleScoped = !isSuperAdminOrOwner || Boolean(previewRole);
+  const hierarchyRestricted = isRoleScoped && activeRole?.restrictToSubordinates !== false;
+  const includeSelfInHierarchy = Boolean(activeRole?.includeSelfInHierarchy);
+
+  const hierarchyRootEmployee: Employee | null = useMemo(() => {
+    if (!hierarchyRestricted) return null;
+    if (previewRole) {
+      if (currentEmp) return currentEmp;
+      return (
+        employees.find(
+          (e) =>
+            e.roleId === previewRole.id ||
+            (e.roleName && e.roleName.toLowerCase() === previewRole.name.toLowerCase()) ||
+            (previewRole.isSystemDefault && e.designation?.toLowerCase() === previewRole.name.toLowerCase())
+        ) || null
+      );
+    }
+    return currentEmp;
+  }, [hierarchyRestricted, previewRole, currentEmp, employees]);
+
+  const { visibleEmployeeIds, visibleEmployeeCodes, visibleEmployeeNames } = useMemo(() => {
+    if (!hierarchyRestricted) {
+      return {
+        visibleEmployeeIds: null as Set<string> | null,
+        visibleEmployeeCodes: null as Set<string> | null,
+        visibleEmployeeNames: null as Set<string> | null,
+      };
+    }
+    const ids = getSubordinateEmployeeIds(hierarchyRootEmployee, employees, includeSelfInHierarchy);
+    const codes = new Set<string>();
+    const names = new Set<string>();
+    for (const e of employees) {
+      if (ids.has(e.id)) {
+        if (e.empCode) codes.add(e.empCode.trim().toLowerCase());
+        if (e.name) names.add(e.name.trim().toLowerCase());
+      }
+    }
+    return {
+      visibleEmployeeIds: ids,
+      visibleEmployeeCodes: codes,
+      visibleEmployeeNames: names,
+    };
+  }, [hierarchyRestricted, hierarchyRootEmployee, employees, includeSelfInHierarchy]);
+
+  const canViewEmployeeRecord = useMemo(() => {
+    return (
+      target:
+        | string
+        | {
+            id?: string;
+            employeeId?: string;
+            empId?: string;
+            empCode?: string;
+            employeeCode?: string;
+            name?: string;
+            employeeName?: string;
+          }
+        | null
+        | undefined
+    ): boolean => {
+      if (!hierarchyRestricted || !visibleEmployeeIds) return true;
+      if (!target) return false;
+      if (typeof target === "string") {
+        const norm = target.trim().toLowerCase();
+        return (
+          visibleEmployeeIds.has(target) ||
+          Boolean(visibleEmployeeCodes?.has(norm)) ||
+          Boolean(visibleEmployeeNames?.has(norm))
+        );
+      }
+      const isLinkedRecord =
+        "employeeId" in target ||
+        "empId" in target ||
+        "employeeCode" in target ||
+        "employeeName" in target;
+      const empId = isLinkedRecord ? target.employeeId || target.empId : target.id;
+      if (empId) {
+        if (visibleEmployeeIds.has(empId) || visibleEmployeeCodes?.has(empId.trim().toLowerCase())) {
+          return true;
+        }
+      }
+      const empCode = target.employeeCode || target.empCode;
+      if (empCode && visibleEmployeeCodes?.has(empCode.trim().toLowerCase())) return true;
+      if (!empId && !empCode) {
+        const empName = isLinkedRecord ? target.employeeName : target.name;
+        if (empName && visibleEmployeeNames?.has(empName.trim().toLowerCase())) return true;
+      }
+      return false;
+    };
+  }, [hierarchyRestricted, visibleEmployeeIds, visibleEmployeeCodes, visibleEmployeeNames]);
+
   const activePermissions = useMemo(() => {
     if (isSuperAdminOrOwner && !previewRole) {
       return null; // Full unrestricted access for workspace owners unless previewing a role
@@ -542,5 +634,10 @@ export function useActiveRolePermissions() {
     canViewVault,
     canViewRoles,
     canViewSettings,
+    hierarchyRestricted,
+    includeSelfInHierarchy,
+    hierarchyRootEmployee,
+    visibleEmployeeIds,
+    canViewEmployeeRecord,
   };
 }

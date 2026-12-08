@@ -76,8 +76,8 @@ export function PastEmployeesPage({
   onSwitchToActive?: () => void;
 } = {}) {
   const navigate = useNavigate();
-  const { employees, company, updateEmployee, deleteEmployee } = useStore();
-  const { canViewEmployees } = useActiveRolePermissions();
+  const { employees: rawEmployees, company, updateEmployee, deleteEmployee } = useStore();
+  const { canViewEmployees, canViewEmployeeRecord } = useActiveRolePermissions();
 
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedStatus, setSelectedStatus] = useState<"all" | "freezed" | "suspended" | "relieved" | "terminated">("all");
@@ -90,11 +90,12 @@ export function PastEmployeesPage({
 
   // Past employees are those with status suspended, relieved, terminated, or frozen
   const pastEmployees = useMemo(() => {
-    return employees.filter((e) => {
+    return (rawEmployees || []).filter((e) => {
+      if (!canViewEmployeeRecord(e)) return false;
       const s = (e.status || "active").toLowerCase().trim();
       return s === "suspended" || s === "relieved" || s === "releived" || s === "terminated" || s === "inactive" || s === "frozen" || s === "freezed";
     });
-  }, [employees]);
+  }, [rawEmployees, canViewEmployeeRecord]);
 
   // Counts for tabs & KPI cards
   const kpis = useMemo(() => {

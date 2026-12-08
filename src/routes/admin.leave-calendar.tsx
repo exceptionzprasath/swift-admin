@@ -2,6 +2,7 @@ import { cn } from "@/lib/utils";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useState, useMemo, useRef, useEffect } from "react";
 import { useStore, CompanyHoliday, HolidayType, LeaveType, PeriodicLeavePolicy } from "@/lib/store";
+import { useActiveRolePermissions } from "@/lib/roles-permissions";
 import {
   CalendarDays, ChevronLeft, ChevronRight, Download, Upload, Plus,
   Search, Building2, CheckCircle2,
@@ -159,11 +160,16 @@ export function LeaveCalendarPage({ isEmbedded = false }: { isEmbedded?: boolean
     company,
     setCompany,
     saveAllCompanySettings,
-    employees,
+    employees: rawEmployees,
     updateEmployee,
     evaluateEarnedLeaveAccrual,
     processYearEndLeaveRollover,
   } = useStore();
+  const { canViewEmployeeRecord } = useActiveRolePermissions();
+  const employees = useMemo(
+    () => (rawEmployees || []).filter((e) => canViewEmployeeRecord(e)),
+    [rawEmployees, canViewEmployeeRecord]
+  );
 
   const navigate = useNavigate();
 
