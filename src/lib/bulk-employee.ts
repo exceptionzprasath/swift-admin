@@ -219,6 +219,7 @@ export function downloadBulkEmployeesExcel(
     // 2. Employment & Salary
     "Work Email",
     "Phone Number",
+    "WhatsApp Number",
     "Password",
     "Department",
     "Designation",
@@ -316,6 +317,7 @@ export function downloadBulkEmployeesExcel(
       e.emergencyPhone2 || e.emergencyContact || "—",
       e.email || "—",
       e.phone || "—",
+      e.whatsappNumber || e.phone || "—",
       e.password || "demo123",
       e.department || "—",
       e.designation || "—",
@@ -445,6 +447,7 @@ export function downloadBulkEmployeesExcel(
     "Full Name",
     "Work Email",
     "Phone Number",
+    "WhatsApp Number",
     "Password",
     "Department",
     "Designation",
@@ -465,6 +468,7 @@ export function downloadBulkEmployeesExcel(
     e.name || "—",
     e.email || "—",
     e.phone || "—",
+    e.whatsappNumber || e.phone || "—",
     e.password || "demo123",
     e.department || "—",
     e.designation || "—",
@@ -735,6 +739,7 @@ export function downloadBulkEmployeesExcel(
     "Full Name",
     "Work Email",
     "Phone Number",
+    "WhatsApp Number",
     "Password",
     "Department",
     "Designation",
@@ -748,6 +753,7 @@ export function downloadBulkEmployeesExcel(
     e.name || "—",
     e.email || "—",
     e.phone || "—",
+    e.whatsappNumber || e.phone || "—",
     e.password || "demo123",
     e.department || "—",
     e.designation || "—",
@@ -777,6 +783,7 @@ export const BULK_TEMPLATE_HEADERS = [
   "Work Email",
   "Personal Email",
   "Phone Number",
+  "WhatsApp Number",
   "Gender (male/female/other)",
   "Date of Birth (YYYY-MM-DD)",
   "Blood Group (A+/A-/B+/B-/AB+/AB-/O+/O-)",
@@ -859,6 +866,7 @@ export const SAMPLE_EMPLOYEE_ROWS: any[][] = [
     "aarav.sharma@example.com",
     "aarav.personal@gmail.com",
     "9876543210",
+    "9876543210",
     "male",
     "1994-06-15",
     "O+",
@@ -926,6 +934,7 @@ export const SAMPLE_EMPLOYEE_ROWS: any[][] = [
     "regular",
     "priya.iyer@example.com",
     "priya.iyer@gmail.com",
+    "9876543211",
     "9876543211",
     "female",
     "1992-09-20",
@@ -1013,6 +1022,7 @@ export function downloadEmployeeTemplate(companyName = "SWIFT") {
     ["Work Email", "Official work email address", "aarav@company.com", "Mandatory"],
     ["Personal Email", "Alternate/Personal email", "aarav.personal@gmail.com", "Optional"],
     ["Phone Number", "10-digit mobile number", "9876543210", "Mandatory"],
+    ["WhatsApp Number", "10-digit mobile or with country code (91XXXXXXXXXX)", "9876543210", "Optional (defaults to Phone Number if blank)"],
     ["Gender", "male / female / other", "male", "Default: male"],
     ["Date of Birth", "YYYY-MM-DD or Excel date", "1994-06-15", "Optional"],
     ["Blood Group", "A+, A-, B+, B-, AB+, AB-, O+, O-", "O+", "Optional"],
@@ -1210,6 +1220,7 @@ export function parseEmployeeCsvText(
     const personalEmail = getVal(["personalemail", "personalmail", "alternateemail", "email2"]) || undefined;
     const password = getVal(["password", "pass"]) || generateEmployeePassword();
     const phone = getVal(["phonenumber", "phone", "mobile", "mobilenumber", "contactnumber", "cell"]) || "9876543210";
+    const whatsappNumber = getVal(["whatsappnumber", "whatsapp", "whatsappphone", "wanumber", "waphone"]) || phone;
     const department = getVal(["department", "dept", "division", "team"]) || "Engineering";
     const designation = getVal(["designation", "jobtitle", "title", "position"]) || "Software Engineer";
 
@@ -1436,6 +1447,7 @@ export function parseEmployeeCsvText(
       about: personalEmail,
       password,
       phone,
+      whatsappNumber,
       department,
       designation,
       employmentType,

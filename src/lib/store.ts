@@ -816,6 +816,7 @@ export type Employee = {
   name: string;
   email: string;
   phone: string;
+  whatsappNumber?: string;
   department: string;
   designation: string;
   doj: string;
@@ -4807,18 +4808,32 @@ export const useStore = create<State>()(
           }));
         }
 
-        // If attendance regularization request is approved, apply updates to attendance records
-        if (newStatus === "Approved" && (targetReq.category === "attendance" || (targetReq as any).category === "att-regularization" || targetReq.workflowId?.includes("missing-punch") || targetReq.workflowId?.includes("att-"))) {
+        // If attendance regularization request is approved, automatically mark PRESENT in attendance records.
+        // If rejected, do not alter attendance (stays absent/unmarked).
+        const isAttReg =
+          targetReq.category === "attendance" ||
+          (targetReq as any).category === "att-regularization" ||
+          targetReq.workflowId?.includes("missing-punch") ||
+          targetReq.workflowId?.includes("att-") ||
+          (targetReq.type || "").toLowerCase().includes("regulariz") ||
+          (targetReq.type || "").toLowerCase().includes("missing punch");
+
+        if (newStatus === "Approved" && isAttReg) {
           const attDate = targetReq.date || targetReq.metadata?.date || targetReq.metadata?.punchDate || now.slice(0, 10);
           const attEmpId = targetReq.employeeId;
-          const targetStatus = (targetReq.metadata?.targetStatus || targetReq.metadata?.status || "present") as any;
-          const checkIn = targetReq.metadata?.checkIn || targetReq.metadata?.inTime;
-          const checkOut = targetReq.metadata?.checkOut || targetReq.metadata?.outTime;
+          const rawTargetStatus = String(targetReq.metadata?.targetStatus || "").trim().toLowerCase();
+          const finalStatus: AttendanceRecord["status"] =
+            rawTargetStatus === "half-day" || rawTargetStatus === "half_day" ? "half-day" : "present";
+          const empObj = get().employees.find((e) => e.id === attEmpId || (targetReq.empCode && e.empCode === targetReq.empCode));
+          const checkIn = targetReq.metadata?.checkIn || targetReq.metadata?.inTime || empObj?.shiftStart || "09:00";
+          const checkOut = targetReq.metadata?.checkOut || targetReq.metadata?.outTime || empObj?.shiftEnd || "18:00";
 
           set((s) => {
             const existingIdx = s.attendance.findIndex((a) => (a.employeeId === attEmpId || (targetReq.empCode && a.empCode === targetReq.empCode)) && a.date === attDate);
             const nextAtt = [...s.attendance];
             const existingRec = existingIdx >= 0 ? nextAtt[existingIdx] : undefined;
+            const resolvedIn = existingRec?.checkIn || existingRec?.clockIn || checkIn;
+            const resolvedOut = existingRec?.checkOut || existingRec?.clockOut || checkOut;
             const updatedRec: AttendanceRecord = {
               ...(existingRec || {}),
               id: existingRec?.id || `att-${attEmpId}-${attDate}`,
@@ -4827,16 +4842,24 @@ export const useStore = create<State>()(
               empCode: targetReq.empCode || existingRec?.empCode,
               department: targetReq.department || existingRec?.department,
               date: attDate,
-              status: targetStatus === "late" ? "present" : targetStatus,
-              checkIn: checkIn || existingRec?.checkIn,
-              checkOut: checkOut || existingRec?.checkOut,
-              clockIn: checkIn || existingRec?.clockIn,
-              clockOut: checkOut || existingRec?.clockOut,
+              status: finalStatus,
+              checkIn: resolvedIn,
+              checkOut: resolvedOut,
+              clockIn: resolvedIn,
+              clockOut: resolvedOut,
               regularized: true,
               regularizedBy: actorName || "Admin",
               regularizedReason: `Approved Request: ${targetReq.workflowName || targetReq.type || "Attendance Regularization"}${comment ? ": " + comment : ""}`,
               updatedAt: now,
             };
+            delete (updatedRec as any).isMarkedAbsent;
+            delete (updatedRec as any).markedAbsent;
+            delete (updatedRec as any).isMissedCheckout;
+            delete (updatedRec as any).isMissedCheckIn;
+            delete (updatedRec as any).isAutoClosed;
+            delete (updatedRec as any).autoCloseReason;
+            delete (updatedRec as any).absentReason;
+
             if (existingIdx >= 0) {
               nextAtt[existingIdx] = updatedRec;
             } else {

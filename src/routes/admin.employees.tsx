@@ -145,6 +145,7 @@ const empty: Omit<Employee, "id"> = {
   name: "",
   email: "",
   phone: "",
+  whatsappNumber: "",
   department: "Engineering",
   designation: "",
   doj: new Date().toISOString().slice(0, 10),
@@ -2187,6 +2188,29 @@ function RegistrationWizard({ onDone, draftId }: { onDone: () => void; draftId?:
                       onChange={(v) => setForm({ ...form, phone: v })}
                       error={duplicatesResult.byField.phone?.message}
                     />
+                    <div className="space-y-1.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <Label className="text-xs font-medium">WhatsApp Number</Label>
+                        {form.phone?.trim() && form.whatsappNumber !== form.phone && (
+                          <button
+                            type="button"
+                            onClick={() => setForm({ ...form, whatsappNumber: form.phone })}
+                            className="text-[11px] font-semibold text-primary hover:underline"
+                          >
+                            Same as Phone
+                          </button>
+                        )}
+                      </div>
+                      <Input
+                        type="tel"
+                        placeholder="10-digit WhatsApp no. or 91XXXXXXXXXX"
+                        value={form.whatsappNumber || ""}
+                        onChange={(e) => setForm({ ...form, whatsappNumber: e.target.value })}
+                      />
+                      <p className="text-[10px] text-muted-foreground">
+                        Used for automated WhatsApp alerts (Attendance, Late Arrival, Missed Punch). Defaults to Phone if left blank.
+                      </p>
+                    </div>
                     <Field label="Date of Birth" type="date" value={form.dob || ""} onChange={(v) => setForm({ ...form, dob: v })} />
                     <div>
                       <Label>Gender</Label>
@@ -2721,7 +2745,7 @@ function RegistrationWizard({ onDone, draftId }: { onDone: () => void; draftId?:
                           </Badge>
                         </div>
                         <p className="text-[11px] text-muted-foreground mt-0.5">
-                          When disabled, the Leave &amp; Permission application action will be locked in the employee mobile app.
+                          When disabled, paid leaves and permissions are restricted in the employee mobile app — the employee can apply for Loss of Pay (LOP) only.
                         </p>
                       </div>
                       <Checkbox
@@ -3315,6 +3339,7 @@ function RegistrationWizard({ onDone, draftId }: { onDone: () => void; draftId?:
                       <div className="grid grid-cols-2 gap-2 mt-3 text-xs text-muted-foreground">
                         <div>📧 {form.email || "—"}</div>
                         <div>📞 {form.phone || "—"}</div>
+                        <div>💬 WA: {form.whatsappNumber || form.phone || "—"}</div>
                         {canViewPayroll && <div>💰 Basic {inr(form.basic)}</div>}
                         <div>📅 DOJ {form.doj}</div>
                         <div>
@@ -6263,6 +6288,29 @@ function EditEmployeeDialog({ employee, open, onClose }: { employee: Employee | 
                     )}
                   </div>
                   <div>
+                    <div className="flex items-center justify-between gap-2">
+                      <Label className="text-xs">WhatsApp Number</Label>
+                      {form.phone?.trim() && form.whatsappNumber !== form.phone && (
+                        <button
+                          type="button"
+                          onClick={() => setForm({ ...form, whatsappNumber: form.phone })}
+                          className="text-[10px] font-semibold text-primary hover:underline"
+                        >
+                          Same as Phone
+                        </button>
+                      )}
+                    </div>
+                    <Input
+                      type="tel"
+                      placeholder="e.g. 9876543210 or 919876543210"
+                      value={form.whatsappNumber || ""}
+                      onChange={(e) => setForm({ ...form, whatsappNumber: e.target.value })}
+                    />
+                    <p className="text-[10px] text-muted-foreground mt-0.5">
+                      Automated WhatsApp alerts deliver to this number (falls back to Phone if empty).
+                    </p>
+                  </div>
+                  <div>
                     <EmploymentTypeSelect
                       label="Employment Type"
                       value={form.employmentType || "Regular"}
@@ -6431,7 +6479,7 @@ function EditEmployeeDialog({ employee, open, onClose }: { employee: Employee | 
                       <Badge variant="outline" className="text-[9px] bg-primary/10 text-primary">Mobile App Control</Badge>
                     </div>
                     <p className="text-[11px] text-muted-foreground mt-0.5">
-                      When unchecked, leave application submission is disabled on the employee's mobile device.
+                      When disabled, paid leaves and permissions are restricted in the employee mobile app — the employee can apply for Loss of Pay (LOP) only.
                     </p>
                   </div>
                   <Checkbox
