@@ -1038,6 +1038,9 @@ export function PayrollPage() {
         totalLateMinutes,
         permissionMinutesUsedForLate,
         lateConvertedHalfDays,
+        bridgedHolidayDates = [],
+        bridgedPaidLeaveDays = 0,
+        bridgedLopLeaveDays = 0,
       } = attSummary;
       const awolEval = awolSummary.byEmployeeId[emp.id];
       const unexcusedAbsentDays = awolEval?.exceedsLimit ? awolEval.consecutiveAwolDays : 0;
@@ -1077,7 +1080,7 @@ export function PayrollPage() {
               if (diffM <= 0) diffM += 24 * 60;
               workedH = Math.round((diffM / 60) * 10) / 10;
               const stdH = company.workingHoursPerDay || 9;
-              if (a.otHours === undefined || a.otHours === null) {
+              if (company.firstInLastOutEnabled || a.otHours === undefined || a.otHours === null) {
                 dayOt = workedH > stdH ? Math.round((workedH - stdH) * 10) / 10 : 0;
               }
             }
@@ -1117,7 +1120,9 @@ export function PayrollPage() {
         (l: any) =>
           (l.employeeId === emp.id || (emp.empCode && l.empCode === emp.empCode)) &&
           (l.status || "").toLowerCase() === "approved" &&
-          (l.type || "").toLowerCase() !== "lop"
+          !String(l.type || "").toLowerCase().includes("lop") &&
+          !String(l.type || "").toLowerCase().includes("loss of pay") &&
+          !String(l.type || "").toLowerCase().includes("unpaid")
       );
 
       // Compute Week Offs (from Shift 7-day working schedule / Roster), Holidays (branch-aware),
@@ -1127,6 +1132,10 @@ export function PayrollPage() {
         company,
         roster,
         holidays,
+        leaves,
+        bridgedHolidayDates,
+        bridgedPaidLeaveDays,
+        bridgedLopLeaveDays,
         monthStr: selectedMonth,
         customRange: isCustomDateRange ? { start: customStartDate, end: customEndDate } : undefined,
         rawPresentDays,
@@ -1299,6 +1308,9 @@ export function PayrollPage() {
         holidayDays,
         totalHolidayDays,
         effectiveHolidayCredit,
+        bridgedHolidayDates,
+        bridgedPaidLeaveDays,
+        bridgedLopLeaveDays,
         rawOtHours,
         otStatus,
         isOtApproved,
@@ -1339,6 +1351,7 @@ export function PayrollPage() {
       company,
       roster,
       holidays,
+      leaves,
       monthStr: selectedMonth,
       customRange: isCustomDateRange ? { start: customStartDate, end: customEndDate } : undefined,
       rawPresentDays: editingRecord.daysWorked,
@@ -2720,6 +2733,34 @@ export function PayrollPage() {
                     </td>
                   </tr>
 
+                  <tr className={`transition-colors ${company.firstInLastOutEnabled ? "hover:bg-muted/20" : "opacity-60 bg-muted/10"}`}>
+                    <td className="px-5 py-3.5 pl-8 font-medium text-foreground">
+                      <div className="flex items-center gap-3">
+                        <Switch
+                          checked={company.firstInLastOutEnabled === true}
+                          onCheckedChange={(checked) => setCompany({ firstInLastOutEnabled: checked })}
+                        />
+                        <div>
+                          <div className="flex items-center gap-1.5">
+                            <span className="text-xs font-semibold">First Punch IN &amp; Last Punch OUT Only</span>
+                            <Badge variant="secondary" className="text-[9px] px-1 py-0 font-mono">Biometric &amp; Geofence</Badge>
+                          </div>
+                          <div className="text-[10px] text-muted-foreground font-normal mt-0.5">
+                            If &gt;2 punches are recorded in a day, only First IN and Last OUT count toward attendance, work timing &amp; payroll (intermediate punches ignored)
+                          </div>
+                        </div>
+                      </div>
+                    </td>
+                    <td className="px-5 py-3.5">
+                      <span className="text-xs font-medium text-muted-foreground">
+                        {company.firstInLastOutEnabled ? "First IN → Last OUT (Ignore Intermediate)" : "Standard Punch Pairing"}
+                      </span>
+                    </td>
+                    <td className="px-5 py-3.5 text-right font-semibold text-primary">
+                      {company.firstInLastOutEnabled ? "Enabled" : <span className="text-xs text-muted-foreground">Disabled</span>}
+                    </td>
+                  </tr>
+
                   {/* STATUTORY & DEDUCTIONS HEADER */}
                   <tr className="bg-muted/30 font-bold text-[11px] uppercase tracking-wider text-muted-foreground">
                     <td colSpan={3} className="px-5 py-2.5">
@@ -3694,7 +3735,7 @@ export function PayrollPage() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-border/60">
-                  {monthlyRegister.map(({ emp, rawEmp, paidDays, rawPresentDays, restDayWorkDays, daysLeave, unexcusedAbsentDays, awolEval, totalLateDays, totalLateMinutes, permissionMinutesUsedForLate, lateConvertedHalfDays, weekOffDays, weekOffEnabled, rosterWeekOffDays, includeWeekOffSalary, effectiveWeekOffCredit, includeHolidaySalary, holidayDays, totalHolidayDays, effectiveHolidayCredit, expectedWorkingDays, rawOtHours, otStatus, isOtApproved, otApprovedHours, otHours, dailyOtRecords, comp, hasOverride, overrideData }) => (
+                  {monthlyRegister.map(({ emp, rawEmp, paidDays, rawPresentDays, restDayWorkDays, daysLeave, unexcusedAbsentDays, awolEval, totalLateDays, totalLateMinutes, permissionMinutesUsedForLate, lateConvertedHalfDays, weekOffDays, weekOffEnabled, rosterWeekOffDays, includeWeekOffSalary, effectiveWeekOffCredit, includeHolidaySalary, holidayDays, totalHolidayDays, effectiveHolidayCredit, bridgedHolidayDates = [], bridgedPaidLeaveDays = 0, bridgedLopLeaveDays = 0, expectedWorkingDays, rawOtHours, otStatus, isOtApproved, otApprovedHours, otHours, dailyOtRecords, comp, hasOverride, overrideData }) => (
                     <tr key={emp.id} className="hover:bg-muted/20 transition-colors">
                       {/* Employee */}
                       <td className="px-4 py-3">
@@ -3786,6 +3827,18 @@ export function PayrollPage() {
                           <div className="text-[10px] text-amber-600 dark:text-amber-400 font-medium mt-0.5 flex items-center gap-1">
                             <span className="w-1.5 h-1.5 rounded-full bg-amber-500 inline-block" />
                             <span>+{effectiveHolidayCredit} Holiday{effectiveHolidayCredit === 1 ? "" : "s"} Paid</span>
+                          </div>
+                        )}
+                        {bridgedHolidayDates.length > 0 && (
+                          <div
+                            className="text-[10px] text-purple-600 dark:text-purple-400 font-medium mt-0.5 flex items-center gap-1"
+                            title={`Bridged Holiday dates counted as leave: ${bridgedHolidayDates.join(", ")}`}
+                          >
+                            <span className="w-1.5 h-1.5 rounded-full bg-purple-500 inline-block" />
+                            <span>
+                              {bridgedHolidayDates.length} Bridged Hol →{" "}
+                              {bridgedLopLeaveDays > 0 ? `${bridgedLopLeaveDays}d LOP` : `${bridgedPaidLeaveDays}d Leave`}
+                            </span>
                           </div>
                         )}
                         {isCustomDateRange ? (
@@ -4569,6 +4622,7 @@ export function PayrollPage() {
                         company,
                         roster,
                         holidays,
+                        leaves,
                         monthStr: selectedMonth,
                         customRange: isCustomDateRange ? { start: customStartDate, end: customEndDate } : undefined,
                         rawPresentDays: editingRecord.daysWorked,
@@ -5495,6 +5549,7 @@ export function PayrollPage() {
                             company,
                             roster,
                             holidays,
+                            leaves,
                             monthStr: selectedMonth,
                             customRange: isCustomDateRange ? { start: customStartDate, end: customEndDate } : undefined,
                             rawPresentDays: editingRecord.daysWorked,
@@ -5748,6 +5803,7 @@ export function PayrollPage() {
                           company,
                           roster,
                           holidays,
+                          leaves,
                           monthStr: selectedMonth,
                           customRange: isCustomDateRange ? { start: customStartDate, end: customEndDate } : undefined,
                           rawPresentDays: editingRecord.daysWorked,
@@ -6042,6 +6098,7 @@ export function PayrollPage() {
         attendance={attendance}
         roster={roster}
         holidays={holidays}
+        leaves={leaves}
         requests={requests}
         monthlyOverrides={monthlyOverrides}
         defaultMonth={selectedMonth}
@@ -6073,6 +6130,7 @@ function WageRegisterDownloadDialog({
   attendance,
   roster,
   holidays,
+  leaves,
   requests,
   monthlyOverrides,
   defaultMonth,
@@ -6084,6 +6142,7 @@ function WageRegisterDownloadDialog({
   attendance: any[];
   roster: any[];
   holidays?: any[];
+  leaves?: any[];
   requests: any[];
   monthlyOverrides: Record<string, any>;
   defaultMonth: string;
@@ -6134,6 +6193,7 @@ function WageRegisterDownloadDialog({
         attendance,
         roster,
         holidays,
+        leaves,
         requests,
         monthlyOverrides,
         selectedMonth,

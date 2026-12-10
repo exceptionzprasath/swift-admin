@@ -1,6 +1,7 @@
 import * as XLSX from "xlsx";
 import type { Company, Employee, AttendanceRecord } from "./store";
 import { computePayroll, computeMonthlyAttendanceSummary, computePeriodPayDaysBreakdown } from "./payroll";
+import { isLopLeaveType } from "./holiday-leave";
 
 function autoFitColumns(rows: any[][]): { wch: number }[] {
   if (!rows || rows.length === 0) return [];
@@ -54,6 +55,7 @@ export interface WageRegisterExportParams {
   attendance: AttendanceRecord[];
   roster?: any[];
   holidays?: any[];
+  leaves?: any[];
   requests?: any[];
   monthlyOverrides?: Record<string, any>;
   selectedMonth: string; // e.g. "2026-09"
@@ -68,6 +70,7 @@ export function downloadWageRegisterExcel({
   attendance,
   roster = [],
   holidays = [],
+  leaves = [],
   requests = [],
   monthlyOverrides = {},
   selectedMonth,
@@ -187,9 +190,17 @@ export function downloadWageRegisterExcel({
     const permanentAddress = emp.addressLine2 || emp.addressLine1 || emp.address || emp.city || "—";
 
     // Attendance computation for employee in selectedMonth
-    const attSummary = computeMonthlyAttendanceSummary(attendance, emp, selectedMonth);
+    const attSummary = computeMonthlyAttendanceSummary(attendance, emp, selectedMonth, undefined, company, leaves, roster, holidays);
     const empAtt = attSummary.monthAtt;
-    const { daysPresent, daysHalf, daysLeave, rawPresentDays: workedDays } = attSummary;
+    const {
+      daysPresent,
+      daysHalf,
+      daysLeave,
+      rawPresentDays: workedDays,
+      bridgedHolidayDates = [],
+      bridgedPaidLeaveDays = 0,
+      bridgedLopLeaveDays = 0,
+    } = attSummary;
 
     // Check for late punch hours
     const latePunchMinutes = empAtt.reduce((sum, a) => sum + (Number(a.lateBy) || 0), 0);
@@ -211,15 +222,26 @@ export function downloadWageRegisterExcel({
     const overrideKey = `${selectedMonth}_${emp.id}`;
     const ov = monthlyOverrides[overrideKey] || {};
 
+    const hasPaidLeaveInMonth = (leaves || []).some(
+      (l: any) =>
+        (l.employeeId === emp.id || (emp.empCode && l.empCode === emp.empCode)) &&
+        String(l.status || "").toLowerCase() === "approved" &&
+        !isLopLeaveType(l.type || l.leaveCategory)
+    );
+
     const payDaysBreakdown = computePeriodPayDaysBreakdown({
       emp,
       company,
       roster,
       holidays,
+      leaves,
+      bridgedHolidayDates,
+      bridgedPaidLeaveDays,
+      bridgedLopLeaveDays,
       monthStr: selectedMonth,
       rawPresentDays: workedDays,
       daysLeave,
-      hasApprovedPaidLeave: daysLeave > 0,
+      hasApprovedPaidLeave: daysLeave > 0 && hasPaidLeaveInMonth,
       ov,
     });
 

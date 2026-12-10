@@ -28,6 +28,7 @@ import {
 } from "./assets";
 import { type ThemePaletteId, applyThemePalette } from "./palettes";
 import type { ModuleKey, ModulePermission, DashboardViewType } from "./roles-permissions";
+import { getEffectiveLeaveDaysForRequest } from "./holiday-leave";
 export type { ModuleKey, ModulePermission, DashboardViewType };
 
 
@@ -697,6 +698,10 @@ export type Company = {
   elEncashmentMinBalanceRequired?: number; // default: 0
   /** Configurable Periodic CL & SL Leave Policies */
   leavePolicies?: LeavePoliciesConfig;
+  /** When enabled, leave taken between two consecutive holidays also counts both holidays as leave */
+  sandwichHolidayLeaveEnabled?: boolean;
+  /** When true along with sandwichHolidayLeaveEnabled, Weekly Offs (Sun / Roster Off) also count as holidays */
+  sandwichIncludeWeekOffs?: boolean;
   earnings: EarningComponent[];
   deductions: DeductionComponent[];
   pfRules: { enabled: boolean; employeePct: number; employerPct: number; ceiling: number };
@@ -722,6 +727,8 @@ export type Company = {
   includeSundaySalary?: boolean;
   /** Whether to include declared company/branch Holidays as paid days in monthly salary calculation */
   includeHolidaySalary?: boolean;
+  /** When enabled, >2 daily punches (Biometric/Geofence) use only First Punch (IN) and Last Punch (OUT), ignoring intermediate punches */
+  firstInLastOutEnabled?: boolean;
   /** Custom company designations configured for this tenant */
   designations?: string[];
   /** Custom company departments configured for this tenant */
@@ -1147,6 +1154,8 @@ export type AttendanceRecord = {
   photoDataUrl?: string;
   checkInPhoto?: string;
   checkOutPhoto?: string;
+  /** Raw chronological punch history for days with multiple biometric or geofence punches */
+  punches?: Array<string | { time: string; type?: string; source?: string }>;
   branchId?: string;
   branchName?: string;
   shiftId?: string;
@@ -1366,6 +1375,9 @@ export type LeaveRequest = {
   startDate?: string;
   endDate?: string;
   days?: number | string;
+  baseDays?: number | string;
+  bridgedHolidayDates?: string[];
+  bridgedHolidayCount?: number;
   reason: string;
   status: "pending" | "approved" | "rejected" | "Pending" | "Approved" | "Rejected";
   appliedAt?: string;
@@ -1799,6 +1811,9 @@ const defaultCompany: Company = {
   elEncashmentCalculationBase: "basic_plus_da",
   elEncashmentMinBalanceRequired: 0,
   leavePolicies: DEFAULT_LEAVE_POLICIES,
+  sandwichHolidayLeaveEnabled: false,
+  sandwichIncludeWeekOffs: false,
+  firstInLastOutEnabled: false,
   permissionTypes: [
     { id: "perm-gen", name: "Standard Permission", maxHours: 2, period: "month", maxRequestsPerMonth: 2, paid: true },
   ],
@@ -4044,31 +4059,49 @@ export const useStore = create<State>()(
       },
       addLeave: (l) => {
         const st = get();
-        // Balance guard: find matching leave type and check remaining entitlement.
-        // Pending + approved requests both count against the balance.
-        const matchedType = st.company.leaveTypes.find((lt) =>
-          l.type?.toLowerCase().includes(lt.name.toLowerCase().split(" ")[0])
+        const emp = st.employees.find(
+          (e) =>
+            e.id === l.employeeId ||
+            (e.empCode && e.empCode === l.employeeId) ||
+            (e.name && l.employeeName && e.name.toLowerCase() === l.employeeName.toLowerCase())
         );
-        if (matchedType) {
-          const bal = getLeaveBalance(matchedType, st.leaves, l.employeeId);
-          const requesting = typeof l.days === "string" ? parseFloat(l.days) : (l.days ?? 1);
-          const safeRequesting = isNaN(requesting) ? 1 : requesting;
-          if (bal.remaining < safeRequesting) {
-            // Return a rejected item — do NOT persist to DB or update state
-            return {
-              ...l,
-              id: l.id || crypto.randomUUID(),
-              status: "rejected" as const,
-              rejectedReason: `Insufficient leave balance. Remaining: ${bal.remaining} ${bal.unit}, requested: ${safeRequesting} ${bal.unit}.`,
-              appliedAt: l.appliedAt || new Date().toISOString(),
-            } as LeaveRequest;
-          }
-        }
-        const item: LeaveRequest = {
+        const draftItem: LeaveRequest = {
           ...l,
           id: l.id || crypto.randomUUID(),
           status: l.status || "pending",
           appliedAt: l.appliedAt || new Date().toISOString(),
+        };
+        const bridgedInfo = getEffectiveLeaveDaysForRequest(draftItem, {
+          company: st.company,
+          emp,
+          leaves: st.leaves,
+          holidays: st.holidays,
+          roster: st.roster,
+          includePending: true,
+        });
+        // Balance guard: find matching leave type and check remaining entitlement.
+        // Pending + approved requests both count against the balance.
+        const isLop = (l.type || "").toLowerCase().includes("lop") || (l.type || "").toLowerCase().includes("loss");
+        const matchedType = st.company.leaveTypes.find((lt) =>
+          l.type?.toLowerCase().includes(lt.name.toLowerCase().split(" ")[0])
+        );
+        if (matchedType && !isLop) {
+          const bal = getLeaveBalance(matchedType, st.leaves, l.employeeId);
+          if (bal.remaining < bridgedInfo.effectiveDays) {
+            // Return a rejected item — do NOT persist to DB or update state
+            return {
+              ...draftItem,
+              status: "rejected" as const,
+              rejectedReason: `Insufficient leave balance. Remaining: ${bal.remaining} ${bal.unit}, requested: ${bridgedInfo.effectiveDays} ${bal.unit}${bridgedInfo.bridgedCount > 0 ? ` (includes ${bridgedInfo.bridgedCount} bridged holiday(s))` : ""}.`,
+            } as LeaveRequest;
+          }
+        }
+        const item: LeaveRequest = {
+          ...draftItem,
+          baseDays: bridgedInfo.baseDays,
+          bridgedHolidayDates: bridgedInfo.bridgedHolidayDates.length > 0 ? bridgedInfo.bridgedHolidayDates : undefined,
+          bridgedHolidayCount: bridgedInfo.bridgedCount > 0 ? bridgedInfo.bridgedCount : undefined,
+          days: bridgedInfo.bridgedCount > 0 ? bridgedInfo.effectiveDays : draftItem.days ?? bridgedInfo.baseDays,
         };
         set((s) => ({ leaves: [item, ...s.leaves] }));
         const tenantId = useAuth.getState().activeTenantId;
@@ -4593,6 +4626,19 @@ export const useStore = create<State>()(
             };
           });
 
+          const stNow = get();
+          const emp = stNow.employees.find(
+            (e) => e.id === targetLeave.employeeId || (e.empCode && e.empCode === targetLeave.employeeId) || (e.name && e.name.toLowerCase() === targetLeave.employeeName?.toLowerCase())
+          );
+          const bridgedInfo = getEffectiveLeaveDaysForRequest(targetLeave, {
+            company: stNow.company,
+            emp,
+            leaves: stNow.leaves,
+            holidays: stNow.holidays,
+            roster: stNow.roster,
+            includePending: false,
+          });
+
           const updatedLeave: LeaveRequest = {
             ...targetLeave,
             status: "Approved",
@@ -4602,9 +4648,13 @@ export const useStore = create<State>()(
             actedByRole: actorRole,
             approverComment: comment || "Approved & Closed directly",
             approvalSteps: updatedSteps,
+            baseDays: bridgedInfo.baseDays,
+            bridgedHolidayDates: bridgedInfo.bridgedHolidayDates.length > 0 ? bridgedInfo.bridgedHolidayDates : undefined,
+            bridgedHolidayCount: bridgedInfo.bridgedCount > 0 ? bridgedInfo.bridgedCount : undefined,
+            days: bridgedInfo.bridgedCount > 0 ? bridgedInfo.effectiveDays : targetLeave.days,
           };
 
-          // Deduct leave balance from employee record upon approval
+          // Deduct leave balance from employee record upon approval (including bridged holidays if enabled)
           let updatedTargetEmp: Employee | null = null;
           const typeStr = String(targetLeave.type || "").toUpperCase();
           if (!typeStr.includes("LOP") && !typeStr.includes("LOSS") && !typeStr.includes("PERMISSION") && !typeStr.includes("SHORT")) {
@@ -4620,10 +4670,7 @@ export const useStore = create<State>()(
               if (match) leaveKey = match[1].trim().toUpperCase();
             }
 
-            const numDays = parseFloat(String(targetLeave.days || "1").replace(/[^\d.]/g, "")) || 1;
-            const emp = get().employees.find(
-              (e) => e.id === targetLeave.employeeId || (e.empCode && e.empCode === targetLeave.employeeId) || (e.name && e.name.toLowerCase() === targetLeave.employeeName?.toLowerCase())
-            );
+            const numDays = bridgedInfo.effectiveDays;
 
             if (emp && numDays > 0) {
               const currentBal = emp.leaveBalances?.[leaveKey] ?? (leaveKey === "CL" ? 12 : leaveKey === "SL" ? 8 : 15);
@@ -4699,7 +4746,7 @@ export const useStore = create<State>()(
           return step;
         });
 
-        const updatedLeave: LeaveRequest = {
+        let updatedLeave: LeaveRequest = {
           ...targetLeave,
           status: finalStatus as any,
           currentLevel: nextLevel,
@@ -4710,9 +4757,29 @@ export const useStore = create<State>()(
           approvalSteps: updatedSteps,
         };
 
-        // If final level reached and approved, deduct leave balance from employee record
+        // If final level reached and approved, deduct leave balance from employee record (including bridged holidays if enabled)
         let updatedTargetEmp: Employee | null = null;
         if (finalStatus === "Approved") {
+          const stNow = get();
+          const emp = stNow.employees.find(
+            (e) => e.id === targetLeave.employeeId || (e.empCode && e.empCode === targetLeave.employeeId) || (e.name && e.name.toLowerCase() === targetLeave.employeeName?.toLowerCase())
+          );
+          const bridgedInfo = getEffectiveLeaveDaysForRequest(updatedLeave, {
+            company: stNow.company,
+            emp,
+            leaves: stNow.leaves,
+            holidays: stNow.holidays,
+            roster: stNow.roster,
+            includePending: false,
+          });
+          updatedLeave = {
+            ...updatedLeave,
+            baseDays: bridgedInfo.baseDays,
+            bridgedHolidayDates: bridgedInfo.bridgedHolidayDates.length > 0 ? bridgedInfo.bridgedHolidayDates : undefined,
+            bridgedHolidayCount: bridgedInfo.bridgedCount > 0 ? bridgedInfo.bridgedCount : undefined,
+            days: bridgedInfo.bridgedCount > 0 ? bridgedInfo.effectiveDays : updatedLeave.days,
+          };
+
           const typeStr = String(targetLeave.type || "").toUpperCase();
           if (!typeStr.includes("LOP") && !typeStr.includes("LOSS") && !typeStr.includes("PERMISSION") && !typeStr.includes("SHORT")) {
             let leaveKey = "CL";
@@ -4727,10 +4794,7 @@ export const useStore = create<State>()(
               if (match) leaveKey = match[1].trim().toUpperCase();
             }
 
-            const numDays = parseFloat(String(targetLeave.days || "1").replace(/[^\d.]/g, "")) || 1;
-            const emp = get().employees.find(
-              (e) => e.id === targetLeave.employeeId || (e.empCode && e.empCode === targetLeave.employeeId) || (e.name && e.name.toLowerCase() === targetLeave.employeeName?.toLowerCase())
-            );
+            const numDays = bridgedInfo.effectiveDays;
 
             if (emp && numDays > 0) {
               const currentBal = emp.leaveBalances?.[leaveKey] ?? (leaveKey === "CL" ? 12 : leaveKey === "SL" ? 8 : 15);

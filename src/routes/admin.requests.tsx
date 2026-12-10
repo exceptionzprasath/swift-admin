@@ -12,6 +12,7 @@ import {
 import { useAuth } from "@/lib/auth";
 import { useActiveRolePermissions } from "@/lib/roles-permissions";
 import { getNormalizedRequests, type NormalizedRequest } from "@/lib/requests-normalizer";
+import { getEffectiveLeaveDaysForRequest } from "@/lib/holiday-leave";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -94,6 +95,8 @@ function UnifiedRequestsHubPage() {
     grievances = [],
     attendance = [],
     employees: rawEmployees = [],
+    holidays = [],
+    roster = [],
     company,
     addRequest,
     actOnUnifiedRequest,
@@ -1126,7 +1129,26 @@ function UnifiedRequestsHubPage() {
                             </div>
                           ) : (
                             <div className="space-y-0.5 text-xs">
-                              <div className="font-semibold text-foreground">{item.amountOrDays || "—"}</div>
+                              <div className="font-semibold text-foreground">
+                                {(() => {
+                                  if (item.sourceType !== "leave" || !company?.sandwichHolidayLeaveEnabled) {
+                                    return item.amountOrDays || "—";
+                                  }
+                                  const emp = employees.find((e) => e.id === item.employeeId || e.empCode === item.employeeId);
+                                  const info = getEffectiveLeaveDaysForRequest(item.originalItem, {
+                                    company,
+                                    emp,
+                                    leaves,
+                                    holidays,
+                                    roster,
+                                    includePending: true,
+                                  });
+                                  if (info.bridgedCount > 0) {
+                                    return `${info.effectiveDays} Days (${info.baseDays}d + ${info.bridgedCount} Hol)`;
+                                  }
+                                  return item.amountOrDays || "—";
+                                })()}
+                              </div>
                               <div className="text-[11px] text-muted-foreground">{item.dateStr}</div>
                             </div>
                           )}
@@ -1326,7 +1348,24 @@ function UnifiedRequestsHubPage() {
                   <div>
                     <span className="text-muted-foreground block font-medium">Amount / Days:</span>
                     <span className="font-bold text-primary text-sm mt-0.5 block">
-                      {inspectItem.amountOrDays || "Standard"}
+                      {(() => {
+                        if (inspectItem.sourceType !== "leave" || !company?.sandwichHolidayLeaveEnabled) {
+                          return inspectItem.amountOrDays || "Standard";
+                        }
+                        const emp = employees.find((e) => e.id === inspectItem.employeeId || e.empCode === inspectItem.employeeId);
+                        const info = getEffectiveLeaveDaysForRequest(inspectItem.originalItem, {
+                          company,
+                          emp,
+                          leaves,
+                          holidays,
+                          roster,
+                          includePending: true,
+                        });
+                        if (info.bridgedCount > 0) {
+                          return `${info.effectiveDays} Days (${info.baseDays}d Leave + ${info.bridgedCount} Bridged Holiday${info.bridgedCount > 1 ? "s" : ""})`;
+                        }
+                        return inspectItem.amountOrDays || "Standard";
+                      })()}
                     </span>
                   </div>
                   <div>

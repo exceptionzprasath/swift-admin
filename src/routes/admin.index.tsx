@@ -1,6 +1,7 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useState, useMemo, useEffect } from "react";
 import { useStore, isMockEmployee, isFrozenEmployee, isActiveEmployee } from "@/lib/store";
+import { evaluateBridgedHolidayLeaves } from "@/lib/holiday-leave";
 import { useAuth } from "@/lib/auth";
 import { computePayroll, inr } from "@/lib/payroll";
 import { getNormalizedRequests, type NormalizedRequest } from "@/lib/requests-normalizer";
@@ -89,6 +90,8 @@ function Dashboard() {
     requests = [],
     grievances = [],
     notices = [],
+    holidays = [],
+    roster = [],
     loadCompanyState,
     actOnUnifiedRequest,
     actOnLeaveApprovalStep,
@@ -282,8 +285,22 @@ function Dashboard() {
       let statusText = "Not Clocked In";
       let badgeStyle = "bg-rose-500/10 text-rose-600 dark:text-rose-400 border-rose-500/20";
 
+      const bridgedLeave = !leave && company?.sandwichHolidayLeaveEnabled
+        ? evaluateBridgedHolidayLeaves({
+            company,
+            emp,
+            leaves,
+            holidays,
+            roster,
+            includePending: false,
+          }).bridgedDates.get(today)
+        : null;
+
       if (leave) {
         statusText = `On Leave (${leave.type || "Approved"})`;
+        badgeStyle = "bg-blue-500/10 text-blue-600 dark:text-blue-400 border-blue-500/20";
+      } else if (bridgedLeave) {
+        statusText = `On Leave (${bridgedLeave.leaveType || "Bridged Holiday"})`;
         badgeStyle = "bg-blue-500/10 text-blue-600 dark:text-blue-400 border-blue-500/20";
       } else if (att?.status === "absent") {
         statusText = "Marked Absent";

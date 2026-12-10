@@ -56,6 +56,8 @@ export const RestDayWorkApprovalHub: React.FC<RestDayWorkApprovalHubProps> = ({
   const [activeSubTab, setActiveSubTab] = useState<"approvals" | "permissions">("approvals");
   const [statusFilter, setStatusFilter] = useState<"all" | "pending" | "approved" | "rejected">("all");
   const [searchQuery, setSearchQuery] = useState("");
+  const [dateFilterFrom, setDateFilterFrom] = useState("");
+  const [dateFilterTo, setDateFilterTo] = useState("");
   const [customHoursMap, setCustomHoursMap] = useState<Record<string, number>>({});
 
   // Permissions view states
@@ -198,6 +200,8 @@ export const RestDayWorkApprovalHub: React.FC<RestDayWorkApprovalHubProps> = ({
   const filteredRecords = useMemo(() => {
     return restDayRecords.filter((item) => {
       if (statusFilter !== "all" && item.status !== statusFilter) return false;
+      if (dateFilterFrom && item.dateStr < dateFilterFrom) return false;
+      if (dateFilterTo && item.dateStr > dateFilterTo) return false;
       if (searchQuery.trim()) {
         const q = searchQuery.toLowerCase();
         const matchName = (item.emp.name || "").toLowerCase().includes(q);
@@ -208,7 +212,7 @@ export const RestDayWorkApprovalHub: React.FC<RestDayWorkApprovalHubProps> = ({
       }
       return true;
     });
-  }, [restDayRecords, statusFilter, searchQuery]);
+  }, [restDayRecords, statusFilter, searchQuery, dateFilterFrom, dateFilterTo]);
 
   const counts = useMemo(() => {
     let pending = 0;
@@ -441,12 +445,56 @@ export const RestDayWorkApprovalHub: React.FC<RestDayWorkApprovalHubProps> = ({
             </SelectContent>
           </Select>
 
-          {(statusFilter !== "all" || searchQuery.trim()) && (
+          <div
+            className={cn(
+              "flex flex-wrap items-center gap-1.5 border rounded-lg px-2.5 min-h-[2.25rem] py-1 transition-all",
+              dateFilterFrom || dateFilterTo
+                ? "bg-primary/15 border-primary/50 text-primary font-semibold ring-1 ring-primary/25 shadow-2xs"
+                : "bg-background border-border"
+            )}
+          >
+            <CalendarDays className="h-3.5 w-3.5 text-primary shrink-0" />
+            <span className="text-[11px] font-semibold text-muted-foreground whitespace-nowrap">From:</span>
+            <input
+              type="date"
+              value={dateFilterFrom}
+              max={dateFilterTo || undefined}
+              onChange={(e) => setDateFilterFrom(e.target.value)}
+              className="bg-transparent text-xs text-foreground focus:outline-none cursor-pointer"
+              title="Filter rest day work from date"
+            />
+            <span className="text-[11px] font-semibold text-muted-foreground whitespace-nowrap pl-1">To:</span>
+            <input
+              type="date"
+              value={dateFilterTo}
+              min={dateFilterFrom || undefined}
+              onChange={(e) => setDateFilterTo(e.target.value)}
+              className="bg-transparent text-xs text-foreground focus:outline-none cursor-pointer"
+              title="Filter rest day work to date"
+            />
+            {(dateFilterFrom || dateFilterTo) && (
+              <button
+                type="button"
+                onClick={() => {
+                  setDateFilterFrom("");
+                  setDateFilterTo("");
+                }}
+                className="text-muted-foreground hover:text-foreground cursor-pointer ml-1"
+                title="Clear date range"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            )}
+          </div>
+
+          {(statusFilter !== "all" || searchQuery.trim() || dateFilterFrom || dateFilterTo) && (
             <button
               type="button"
               onClick={() => {
                 setStatusFilter("all");
                 setSearchQuery("");
+                setDateFilterFrom("");
+                setDateFilterTo("");
               }}
               className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-destructive font-medium px-2 py-1 rounded-md hover:bg-destructive/10 transition-colors cursor-pointer animate-in fade-in"
               title="Reset all filters"

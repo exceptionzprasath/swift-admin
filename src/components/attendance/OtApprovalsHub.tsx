@@ -7,6 +7,7 @@ import {
   type ShiftType,
 } from "@/lib/store";
 import { useAuth } from "@/lib/auth";
+import { resolveEffectiveRecordPunches } from "@/lib/punch-utils";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
@@ -113,17 +114,27 @@ export const OtApprovalsHub: React.FC<OtApprovalsHubProps> = ({
   // Main Sub-Tab: "overtime" vs "rest-day"
   const [subTab, setSubTab] = useState<"overtime" | "rest-day">("overtime");
 
-  // Selected Month (Format: "YYYY-MM")
+  // Period Mode: "month" vs "custom" range
+  const [periodMode, setPeriodMode] = useState<"month" | "custom">("month");
   const [selectedMonth, setSelectedMonth] = useState<string>(() => {
     const now = new Date();
     return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
+  });
+  const [rangeFromDate, setRangeFromDate] = useState<string>(() => {
+    const now = new Date();
+    return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-01`;
+  });
+  const [rangeToDate, setRangeToDate] = useState<string>(() => {
+    const now = new Date();
+    return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
   });
 
   // Filters for Overtime Sub-Tab
   const [searchQuery, setSearchQuery] = useState("");
   const [departmentFilter, setDepartmentFilter] = useState("all");
   const [statusFilter, setStatusFilter] = useState<"all" | "pending" | "approved" | "rejected">("all");
-  const [dateFilter, setDateFilter] = useState("");
+  const [dateFilterFrom, setDateFilterFrom] = useState("");
+  const [dateFilterTo, setDateFilterTo] = useState("");
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
 
   // Per-record custom edited hours state: map of attendanceId -> hours
@@ -156,23 +167,49 @@ export const OtApprovalsHub: React.FC<OtApprovalsHubProps> = ({
       const fixedGross = emp.fixedSalary ?? emp.basic ?? emp.salary ?? 0;
       const hourlyRate = fixedGross > 0 ? fixedGross / (wd * stdH) : 0;
 
-      // Filter attendance records in selectedMonth
+      // Filter attendance records in active period (monthly or custom From/To date range)
       const monthAtt = (attendance || []).filter((a) => {
         if (!a || !a.date) return false;
         const matchesEmp =
           a.employeeId === emp.id ||
           (emp.empCode && (a.empCode === emp.empCode || a.employeeId === emp.empCode)) ||
           (a.employeeName && emp.name && a.employeeName.trim().toLowerCase() === emp.name.trim().toLowerCase());
-        return matchesEmp && a.date.startsWith(selectedMonth);
+        if (!matchesEmp) return false;
+        if (periodMode === "custom") {
+          if (rangeFromDate && a.date < rangeFromDate) return false;
+          if (rangeToDate && a.date > rangeToDate) return false;
+          return true;
+        }
+        return a.date.startsWith(selectedMonth);
       });
 
+      const dayMap = new Map<string, AttendanceRecord[]>();
       monthAtt.forEach((a) => {
+        const arr = dayMap.get(a.date) || [];
+        arr.push(a);
+        dayMap.set(a.date, arr);
+      });
+
+      const normalizedMonthAtt = Array.from(dayMap.values()).map((dayRecs) => {
+        const base = dayRecs[0];
+        if (!company.firstInLastOutEnabled) return base;
+        const resolved = resolveEffectiveRecordPunches(base, company, dayRecs);
+        return {
+          ...base,
+          checkIn: resolved.inTime ?? base.checkIn,
+          clockIn: resolved.inTime ?? base.clockIn,
+          checkOut: resolved.outTime ?? base.checkOut,
+          clockOut: resolved.outTime ?? base.clockOut,
+        };
+      });
+
+      normalizedMonthAtt.forEach((a) => {
         let dayOt = 0;
         let workedH = 0;
         const inTime = a.checkIn || a.clockIn;
         const outTime = a.checkOut || a.clockOut;
 
-        if (a.otHours !== undefined && a.otHours !== null) {
+        if (!company.firstInLastOutEnabled && a.otHours !== undefined && a.otHours !== null) {
           dayOt = Number(a.otHours) || 0;
         }
 
@@ -195,14 +232,14 @@ export const OtApprovalsHub: React.FC<OtApprovalsHubProps> = ({
               let diffM = outM - inM;
               if (diffM <= 0) diffM += 24 * 60;
               workedH = Math.round((diffM / 60) * 10) / 10;
-              if (a.otHours === undefined || a.otHours === null) {
+              if (company.firstInLastOutEnabled || a.otHours === undefined || a.otHours === null) {
                 dayOt = workedH > stdH ? Math.round((workedH - stdH) * 10) / 10 : 0;
               }
             }
           } catch {}
         } else if (a.hoursWorked) {
           workedH = Number(a.hoursWorked) || 0;
-          if (a.otHours === undefined || a.otHours === null) {
+          if (company.firstInLastOutEnabled || a.otHours === undefined || a.otHours === null) {
             dayOt = workedH > stdH ? Math.round((workedH - stdH) * 10) / 10 : 0;
           }
         }
@@ -275,7 +312,7 @@ export const OtApprovalsHub: React.FC<OtApprovalsHubProps> = ({
       if (cmpDate !== 0) return cmpDate;
       return a.emp.name.localeCompare(b.emp.name);
     });
-  }, [employees, attendance, company, selectedMonth, customHoursMap, getScheduledShiftForDate]);
+  }, [employees, attendance, company, selectedMonth, periodMode, rangeFromDate, rangeToDate, customHoursMap, getScheduledShiftForDate]);
 
   // Filtered Date-wise OT Records
   const filteredRecords = useMemo(() => {
@@ -290,10 +327,11 @@ export const OtApprovalsHub: React.FC<OtApprovalsHubProps> = ({
       }
       if (departmentFilter !== "all" && item.emp.department !== departmentFilter) return false;
       if (statusFilter !== "all" && item.status !== statusFilter) return false;
-      if (dateFilter && item.dateStr !== dateFilter) return false;
+      if (dateFilterFrom && item.dateStr < dateFilterFrom) return false;
+      if (dateFilterTo && item.dateStr > dateFilterTo) return false;
       return true;
     });
-  }, [dateWiseOtRecords, searchQuery, departmentFilter, statusFilter, dateFilter]);
+  }, [dateWiseOtRecords, searchQuery, departmentFilter, statusFilter, dateFilterFrom, dateFilterTo]);
 
   // KPI Summary Counts
   const otCounts = useMemo(() => {
@@ -350,6 +388,7 @@ export const OtApprovalsHub: React.FC<OtApprovalsHubProps> = ({
 
   const handleThisMonth = () => {
     const now = new Date();
+    setPeriodMode("month");
     setSelectedMonth(`${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`);
   };
 
@@ -494,40 +533,85 @@ export const OtApprovalsHub: React.FC<OtApprovalsHubProps> = ({
           </button>
         </div>
 
-        {/* Month Selector for OT Requests */}
+        {/* Month / Custom Date Range Selector for OT Requests */}
         {subTab === "overtime" && (
-          <div className="flex items-center gap-1.5">
-            <div className="flex items-center bg-background border border-border rounded-xl p-0.5 shadow-2xs">
-              <Button
-                variant="ghost"
-                size="icon"
-                onClick={handlePrevMonth}
-                className="h-7 w-7 rounded-lg text-muted-foreground hover:text-foreground cursor-pointer"
-                title="Previous Month"
-              >
-                <ChevronLeft className="h-3.5 w-3.5" />
-              </Button>
-              <span className="text-xs font-bold px-2.5 min-w-[125px] text-center text-foreground">
-                {monthDisplayName}
-              </span>
-              <Button
-                variant="ghost"
-                size="icon"
-                onClick={handleNextMonth}
-                className="h-7 w-7 rounded-lg text-muted-foreground hover:text-foreground cursor-pointer"
-                title="Next Month"
-              >
-                <ChevronRight className="h-3.5 w-3.5" />
-              </Button>
-            </div>
+          <div className="flex flex-wrap items-center gap-1.5">
+            {periodMode === "month" ? (
+              <div className="flex items-center bg-background border border-border rounded-xl p-0.5 shadow-2xs">
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  onClick={handlePrevMonth}
+                  className="h-7 w-7 rounded-lg text-muted-foreground hover:text-foreground cursor-pointer"
+                  title="Previous Month"
+                >
+                  <ChevronLeft className="h-3.5 w-3.5" />
+                </Button>
+                <span className="text-xs font-bold px-2.5 min-w-[125px] text-center text-foreground">
+                  {monthDisplayName}
+                </span>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  onClick={handleNextMonth}
+                  className="h-7 w-7 rounded-lg text-muted-foreground hover:text-foreground cursor-pointer"
+                  title="Next Month"
+                >
+                  <ChevronRight className="h-3.5 w-3.5" />
+                </Button>
+              </div>
+            ) : (
+              <div className="flex flex-wrap items-center gap-1.5 bg-background border border-primary/40 rounded-xl px-2.5 h-8 shadow-2xs ring-1 ring-primary/15">
+                <CalendarIcon className="h-3.5 w-3.5 text-primary shrink-0" />
+                <span className="text-[11px] font-semibold text-muted-foreground">From:</span>
+                <input
+                  type="date"
+                  value={rangeFromDate}
+                  max={rangeToDate || undefined}
+                  onChange={(e) => setRangeFromDate(e.target.value)}
+                  className="bg-transparent text-xs font-semibold text-foreground focus:outline-none cursor-pointer"
+                  title="Custom start date"
+                />
+                <span className="text-xs text-muted-foreground font-bold px-0.5">→</span>
+                <span className="text-[11px] font-semibold text-muted-foreground">To:</span>
+                <input
+                  type="date"
+                  value={rangeToDate}
+                  min={rangeFromDate || undefined}
+                  onChange={(e) => setRangeToDate(e.target.value)}
+                  className="bg-transparent text-xs font-semibold text-foreground focus:outline-none cursor-pointer"
+                  title="Custom end date"
+                />
+              </div>
+            )}
 
             <Button
-              variant="outline"
+              variant={periodMode === "month" ? "default" : "outline"}
               size="sm"
               onClick={handleThisMonth}
-              className="h-8 px-2.5 text-xs font-semibold rounded-xl text-primary border-primary/30 hover:bg-primary/5 cursor-pointer"
+              className={cn(
+                "h-8 px-2.5 text-xs font-semibold rounded-xl cursor-pointer",
+                periodMode === "month"
+                  ? "bg-primary/10 text-primary hover:bg-primary/20 border border-primary/30 shadow-none"
+                  : "text-primary border-primary/30 hover:bg-primary/5"
+              )}
             >
               This Month
+            </Button>
+
+            <Button
+              variant={periodMode === "custom" ? "default" : "outline"}
+              size="sm"
+              onClick={() => setPeriodMode((prev) => (prev === "custom" ? "month" : "custom"))}
+              className={cn(
+                "h-8 px-2.5 text-xs font-semibold rounded-xl gap-1 cursor-pointer",
+                periodMode === "custom"
+                  ? "bg-primary text-primary-foreground shadow-xs"
+                  : "text-foreground border-border hover:bg-muted/60"
+              )}
+            >
+              <CalendarIcon className="h-3.5 w-3.5" />
+              <span>Custom Range</span>
             </Button>
           </div>
         )}
@@ -663,25 +747,39 @@ export const OtApprovalsHub: React.FC<OtApprovalsHubProps> = ({
                 </SelectContent>
               </Select>
 
-              {/* Specific Date Filter */}
+              {/* Custom Date Range Filter (From & To Date) */}
               <div className={cn(
-                "flex items-center gap-1.5 border rounded-xl px-2.5 h-8 shadow-2xs transition-all",
-                dateFilter ? "bg-primary/15 border-primary/50 text-primary font-semibold ring-1 ring-primary/25" : "bg-background border-border"
+                "flex flex-wrap items-center gap-1.5 border rounded-xl px-2.5 min-h-[2rem] py-1 shadow-2xs transition-all",
+                (dateFilterFrom || dateFilterTo) ? "bg-primary/15 border-primary/50 text-primary font-semibold ring-1 ring-primary/25" : "bg-background border-border"
               )}>
                 <CalendarIcon className="h-3.5 w-3.5 text-primary shrink-0" />
-                <span className="text-[11px] font-semibold text-muted-foreground whitespace-nowrap">Filter Date:</span>
+                <span className="text-[11px] font-semibold text-muted-foreground whitespace-nowrap">From:</span>
                 <input
                   type="date"
-                  value={dateFilter}
-                  onChange={(e) => setDateFilter(e.target.value)}
+                  value={dateFilterFrom}
+                  max={dateFilterTo || undefined}
+                  onChange={(e) => setDateFilterFrom(e.target.value)}
                   className="bg-transparent text-xs text-foreground focus:outline-none cursor-pointer"
-                  title="Filter OT by specific date"
+                  title="Filter OT records from this date"
                 />
-                {dateFilter && (
+                <span className="text-[11px] font-semibold text-muted-foreground whitespace-nowrap pl-1">To:</span>
+                <input
+                  type="date"
+                  value={dateFilterTo}
+                  min={dateFilterFrom || undefined}
+                  onChange={(e) => setDateFilterTo(e.target.value)}
+                  className="bg-transparent text-xs text-foreground focus:outline-none cursor-pointer"
+                  title="Filter OT records up to this date"
+                />
+                {(dateFilterFrom || dateFilterTo) && (
                   <button
                     type="button"
-                    onClick={() => setDateFilter("")}
+                    onClick={() => {
+                      setDateFilterFrom("");
+                      setDateFilterTo("");
+                    }}
                     className="text-muted-foreground hover:text-foreground cursor-pointer ml-1"
+                    title="Clear date filter"
                   >
                     <X className="h-3 w-3" />
                   </button>
@@ -710,14 +808,15 @@ export const OtApprovalsHub: React.FC<OtApprovalsHubProps> = ({
 
             <div className="flex items-center gap-2">
               {/* Reset Filters */}
-              {(searchQuery.trim() || departmentFilter !== "all" || statusFilter !== "all" || dateFilter) && (
+              {(searchQuery.trim() || departmentFilter !== "all" || statusFilter !== "all" || dateFilterFrom || dateFilterTo) && (
                 <button
                   type="button"
                   onClick={() => {
                     setSearchQuery("");
                     setDepartmentFilter("all");
                     setStatusFilter("all");
-                    setDateFilter("");
+                    setDateFilterFrom("");
+                    setDateFilterTo("");
                   }}
                   className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-destructive font-semibold px-2 py-1 rounded-lg hover:bg-destructive/10 transition-colors cursor-pointer"
                 >
@@ -824,8 +923,10 @@ export const OtApprovalsHub: React.FC<OtApprovalsHubProps> = ({
                           <Clock className="h-8 w-8 text-muted-foreground/40 stroke-1" />
                           <p className="font-semibold text-sm text-foreground">No overtime records found</p>
                           <p className="text-xs text-muted-foreground max-w-sm">
-                            {dateFilter
-                              ? `No overtime logged on ${dateFilter}. Try clearing the date filter.`
+                            {dateFilterFrom || dateFilterTo
+                              ? `No overtime logged between ${dateFilterFrom || "start"} and ${dateFilterTo || "end"}. Try clearing the date filter.`
+                              : periodMode === "custom"
+                              ? `No employees have logged overtime between ${rangeFromDate || "start"} and ${rangeToDate || "end"}.`
                               : `No employees have logged overtime for ${monthDisplayName}.`}
                           </p>
                         </div>

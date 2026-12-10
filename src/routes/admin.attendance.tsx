@@ -7,6 +7,7 @@ import { CommonAttendancePage } from "./admin.common-attendance";
 import { EmployeeLeaveEncashmentView } from "@/components/payroll/EmployeeLeaveEncashmentView";
 import { cn } from "@/lib/utils";
 import { useStore, isMockEmployee, isFrozenEmployee, isActiveEmployee, getEmployeeBranchIds, isLeavePolicyEnabled, isShiftWorkingDay, type AttendanceRecord, type Employee, type ShiftType, type Device } from "@/lib/store";
+import { evaluateBridgedHolidayLeaves } from "@/lib/holiday-leave";
 import { useAuth } from "@/lib/auth";
 import { useActiveRolePermissions } from "@/lib/roles-permissions";
 import { Button } from "@/components/ui/button";
@@ -37,6 +38,7 @@ import {
   DropdownMenuSeparator,
 } from "@/components/ui/dropdown-menu";
 import { Checkbox } from "@/components/ui/checkbox";
+import { Switch } from "@/components/ui/switch";
 import {
   CheckCircle2,
   XCircle,
@@ -108,6 +110,7 @@ import { MonthlyStaffMatrixHub, getExportAttendanceStatus } from "@/components/a
 import { AwolAlertBanner } from "@/components/attendance/AwolAlertBanner";
 import { OtApprovalsHub } from "@/components/attendance/OtApprovalsHub";
 import { evaluateMonthlyLatePunches } from "@/lib/late-punch";
+import { resolveEffectiveRecordPunches } from "@/lib/punch-utils";
 import { UniversalUsbUploadModal } from "@/components/biometric/UniversalUsbUploadModal";
 
 // Utility: Parse time string in 12h, 24h, or with seconds into total minutes of the day
@@ -216,6 +219,26 @@ export interface EffectiveRecordHours {
   hoursWorked: number;
   otHours: number;
   isActive?: boolean;
+}
+
+function normalizeDayRecordForFirstLast(
+  dayRecords: AttendanceRecord[],
+  company?: { firstInLastOutEnabled?: boolean } | null
+): (AttendanceRecord & { _ignoredIntermediatePunches?: number }) | undefined {
+  if (!dayRecords || dayRecords.length === 0) return undefined;
+  const baseRec = dayRecords[0];
+  if (!company?.firstInLastOutEnabled) return baseRec;
+  const resolved = resolveEffectiveRecordPunches(baseRec, company, dayRecords);
+  if (!resolved.inTime && !resolved.outTime) return baseRec;
+  return {
+    ...baseRec,
+    checkIn: resolved.inTime ?? baseRec.checkIn,
+    clockIn: resolved.inTime ?? baseRec.clockIn,
+    checkOut: resolved.outTime ?? baseRec.checkOut,
+    clockOut: resolved.outTime ?? baseRec.clockOut,
+    punches: resolved.punches,
+    _ignoredIntermediatePunches: resolved.ignoredIntermediateCount,
+  };
 }
 
 // Helper: get effective hours and OT for a record (calculates dynamically from real punch timestamps)
@@ -388,6 +411,8 @@ function AttendancePage() {
     addLeave,
     deleteLeave,
     company,
+    setCompany,
+    saveAllCompanySettings,
     leaves,
     holidays,
     roster,
@@ -830,6 +855,34 @@ function AttendancePage() {
 
       const hasRestPunch = Boolean(rec?.checkIn || rec?.clockIn || (rec as any)?.inTime);
 
+      // Consecutive Holiday Leave Rule (Sandwich Policy): if employee took leave between two holidays,
+      // both flanking holidays are counted as Leave / LOP instead of Holiday (unless physically worked).
+      if (!hasRestPunch && company?.sandwichHolidayLeaveEnabled) {
+        const bridgedEval = evaluateBridgedHolidayLeaves({
+          company,
+          emp,
+          leaves,
+          holidays,
+          roster,
+          includePending: false,
+        });
+        const bridgedInfo = bridgedEval.bridgedDates.get(dateStr);
+        if (bridgedInfo) {
+          if (bridgedInfo.isLop) {
+            return {
+              status: "informed_leave",
+              label: "LOP (Bridged Holiday)",
+              color: "bg-[#FB8B24]/10 text-[#d46d11] border-[#FB8B24]/30",
+            };
+          }
+          return {
+            status: "leave",
+            label: `${bridgedInfo.leaveType || "Leave"} (Bridged Holiday)`,
+            color: "bg-[#55286F]/10 text-[#55286F] border-[#55286F]/25",
+          };
+        }
+      }
+
       if (scheduled.isHoliday && !hasRestPunch) {
         return { status: "holiday", label: `Holiday: ${scheduled.holidayName || ""}`, color: "bg-purple-500/10 text-purple-500 border-purple-500/20" };
       }
@@ -1121,9 +1174,12 @@ function AttendancePage() {
   // Daily Rows with Real-time Resolution
   const dailyRows = useMemo(() => {
     return activeEmployees.map((emp) => {
-      const rec = attendance.find(
-        (a) => (a.employeeId === emp.id || a.employeeName === emp.name) && a.date === selectedDate
+      const dayRecords = attendance.filter(
+        (a) =>
+          (a.employeeId === emp.id || (emp.empCode && a.empCode === emp.empCode) || a.employeeName === emp.name) &&
+          a.date === selectedDate
       );
+      const rec = normalizeDayRecordForFirstLast(dayRecords, company);
       const scheduled = getScheduledShiftForDate(emp, selectedDate);
       const punctuality = evaluatePunctuality(rec, scheduled, emp, selectedDate);
       const empBranchIds = getEmployeeBranchIds(emp);
@@ -1137,7 +1193,7 @@ function AttendancePage() {
         branch,
       };
     });
-  }, [activeEmployees, attendance, selectedDate, getScheduledShiftForDate, evaluatePunctuality, branches]);
+  }, [activeEmployees, attendance, selectedDate, company, getScheduledShiftForDate, evaluatePunctuality, branches]);
 
   // Filtered Daily Rows
   const filteredDailyRows = useMemo(() => {
@@ -1925,6 +1981,36 @@ function AttendancePage() {
 
               {/* Live Controls & Actions */}
               <div className="flex flex-wrap items-center gap-2.5">
+                {/* First IN & Last OUT Multi-Punch Toggle */}
+                <div
+                  className={cn(
+                    "flex items-center gap-2 px-2.5 py-1 rounded-lg border text-xs transition-colors",
+                    company.firstInLastOutEnabled
+                      ? "bg-primary/10 border-primary/40 text-primary"
+                      : "bg-muted/40 border-border text-muted-foreground"
+                  )}
+                  title="When enabled, if an employee records >2 punches/day (Biometric or Geofence), only First IN and Last OUT count toward attendance, work hours & payroll."
+                >
+                  <Switch
+                    checked={Boolean(company.firstInLastOutEnabled)}
+                    onCheckedChange={async (checked) => {
+                      setCompany({ firstInLastOutEnabled: checked });
+                      try {
+                        await saveAllCompanySettings();
+                        toast.success(
+                          checked
+                            ? "First IN & Last OUT mode enabled (intermediate punches ignored across Attendance & Payroll)."
+                            : "First IN & Last OUT mode disabled (standard punch pairing restored)."
+                        );
+                      } catch {
+                        toast.error("Failed to save First IN & Last OUT setting.");
+                      }
+                    }}
+                    aria-label="Toggle First IN and Last OUT attendance calculation"
+                  />
+                  <span className="font-semibold whitespace-nowrap">First IN / Last OUT</span>
+                </div>
+
                 {/* Last Sync Indicator */}
                 <div className="text-xs text-muted-foreground bg-muted/40 px-2.5 py-1.5 rounded-lg border border-border">
                   <span>Last sync at <span className="font-medium text-foreground">{lastSyncedTime}</span></span>
@@ -2555,6 +2641,14 @@ function AttendancePage() {
 
                                         {/* Biometric Check-Out Pill */}
                                         <div className="flex flex-wrap items-center gap-1">
+                                          {(rec as any)?._ignoredIntermediatePunches > 0 && (
+                                            <span
+                                              className="inline-flex items-center gap-1 text-[10px] bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 px-1.5 py-0.5 rounded border border-indigo-500/20 font-medium"
+                                              title={`Recorded ${(rec as any).punches?.join(" → ")} · Only First IN & Last OUT counted`}
+                                            >
+                                              {(rec as any)._ignoredIntermediatePunches} mid-punch ignored
+                                            </span>
+                                          )}
                                           {(rec?.faceVerified || rec?.checkOutPhoto) && (
                                             <button
                                               type="button"
@@ -3642,9 +3736,12 @@ function EmployeeAttendanceDossierModal({
   // Build Full Chronological History for this Employee
   const employeeHistory = useMemo(() => {
     return daysInRange.map((dateStr) => {
-      const rec = attendance.find(
-        (a) => (a.employeeId === employee.id || a.employeeName === employee.name) && a.date === dateStr
+      const dayRecords = attendance.filter(
+        (a) =>
+          (a.employeeId === employee.id || (employee.empCode && a.empCode === employee.empCode) || a.employeeName === employee.name) &&
+          a.date === dateStr
       );
+      const rec = normalizeDayRecordForFirstLast(dayRecords, company);
       const scheduled = getScheduledShiftForDate(employee, dateStr);
       const punctuality = evaluatePunctuality(rec, scheduled, employee, dateStr);
 
@@ -3656,7 +3753,7 @@ function EmployeeAttendanceDossierModal({
         punctuality,
       };
     });
-  }, [daysInRange, attendance, employee, getScheduledShiftForDate, evaluatePunctuality]);
+  }, [daysInRange, attendance, employee, company, getScheduledShiftForDate, evaluatePunctuality]);
 
   // Filtered History
   const filteredHistory = useMemo(() => {

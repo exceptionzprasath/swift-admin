@@ -1,6 +1,7 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useState, useEffect, useRef, useMemo } from "react";
 import { useStore, isActiveEmployee, type Employee, type AttendanceRecord, safeFetch } from "@/lib/store";
+import { extractSortedPunchTimes } from "@/lib/punch-utils";
 import { useAuth } from "@/lib/auth";
 import { useActiveRolePermissions } from "@/lib/roles-permissions";
 import { Button } from "@/components/ui/button";
@@ -572,6 +573,32 @@ export function CommonAttendancePage({ isEmbedded = false }: { isEmbedded?: bool
 
       const punctualityData = computePunctualityAndStatus(now, employeeShift, existingRecord, isCheckIn);
 
+      const priorPunches = extractSortedPunchTimes(existingRecord);
+      const mergedPunches = extractSortedPunchTimes({
+        punches: [...priorPunches, timeStr],
+      });
+      const useFirstLast = Boolean(company?.firstInLastOutEnabled) && mergedPunches.length >= 2;
+      const finalCheckIn = useFirstLast
+        ? mergedPunches[0]
+        : (isCheckIn && !existingRecord?.clockIn ? timeStr : (existingRecord?.clockIn || timeStr));
+      const finalCheckOut = useFirstLast
+        ? mergedPunches[mergedPunches.length - 1]
+        : (!isCheckIn ? timeStr : existingRecord?.clockOut);
+
+      let computedHours = !isCheckIn ? punctualityData.hoursWorked : (existingRecord?.hoursWorked || 0);
+      let computedOt = !isCheckIn ? punctualityData.otHours : (existingRecord?.otHours || 0);
+      if (useFirstLast && finalCheckIn && finalCheckOut) {
+        const parseHm = (s: string) => {
+          const [hh, mm] = s.split(":").map(Number);
+          return (hh || 0) * 60 + (mm || 0);
+        };
+        let diff = parseHm(finalCheckOut) - parseHm(finalCheckIn);
+        if (diff <= 0) diff += 1440;
+        const stdHrs = Number(employeeShift?.workingHours ?? company?.workingHoursPerDay ?? 9) || 9;
+        computedHours = Math.round((diff / 60) * 10) / 10;
+        computedOt = computedHours > stdHrs ? Math.round((computedHours - stdHrs) * 10) / 10 : 0;
+      }
+
       const updatedRecord: AttendanceRecord = {
         id: existingRecord?.id || crypto.randomUUID(),
         tenantId,
@@ -580,26 +607,27 @@ export function CommonAttendancePage({ isEmbedded = false }: { isEmbedded?: bool
         empCode: targetEmp.empCode || targetEmp.id,
         department: targetEmp.department || "General",
         date: todayStr,
-        clockIn: isCheckIn ? timeStr : (existingRecord?.clockIn || timeStr),
-        checkIn: isCheckIn ? timeStr : (existingRecord?.checkIn || timeStr),
-        clockOut: !isCheckIn ? timeStr : existingRecord?.clockOut,
-        checkOut: !isCheckIn ? timeStr : existingRecord?.checkOut,
-        checkInPhoto: isCheckIn ? s3Url : existingRecord?.checkInPhoto,
-        checkOutPhoto: !isCheckIn ? s3Url : existingRecord?.checkOutPhoto,
+        clockIn: finalCheckIn,
+        checkIn: finalCheckIn,
+        clockOut: finalCheckOut,
+        checkOut: finalCheckOut,
+        punches: mergedPunches,
+        checkInPhoto: isCheckIn && !existingRecord?.checkInPhoto ? s3Url : existingRecord?.checkInPhoto,
+        checkOutPhoto: (!isCheckIn || useFirstLast) ? s3Url : existingRecord?.checkOutPhoto,
         photoDataUrl: s3Url,
         faceVerified: true,
         geofenceVerified: true,
         similarity: similarityScore,
         source: "COMMON_KIOSK",
-        status: isCheckIn ? punctualityData.computedStatus : (existingRecord?.status || "present"),
-        punctuality: isCheckIn ? punctualityData.punctualityTag : (existingRecord?.punctuality || "on-time"),
-        lateBy: isCheckIn ? punctualityData.lateByMinutes : existingRecord?.lateBy,
+        status: isCheckIn && !existingRecord ? punctualityData.computedStatus : (existingRecord?.status || "present"),
+        punctuality: isCheckIn && !existingRecord ? punctualityData.punctualityTag : (existingRecord?.punctuality || "on-time"),
+        lateBy: isCheckIn && !existingRecord ? punctualityData.lateByMinutes : existingRecord?.lateBy,
         shiftId: employeeShift?.id,
         shiftName: employeeShift?.name,
         shiftStart: employeeShift?.start,
         shiftEnd: employeeShift?.end,
-        hoursWorked: !isCheckIn ? punctualityData.hoursWorked : (existingRecord?.hoursWorked || 0),
-        otHours: !isCheckIn ? punctualityData.otHours : (existingRecord?.otHours || 0),
+        hoursWorked: computedHours,
+        otHours: computedOt,
         updatedAt: now.toISOString(),
       };
 

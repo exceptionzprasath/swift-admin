@@ -176,6 +176,7 @@ export function LeaveCalendarPage({ isEmbedded = false }: { isEmbedded?: boolean
   const [activeTab, setActiveTab] = useState<"holidays" | "employee-balances" | "leave-policy" | "permission-policy" | "awol-control">("holidays");
   const [savingLeavePolicy, setSavingLeavePolicy] = useState(false);
   const [savingELPolicy, setSavingELPolicy] = useState(false);
+  const [savingSandwichPolicy, setSavingSandwichPolicy] = useState(false);
   const [rolloverConfirmOpen, setRolloverConfirmOpen] = useState(false);
   const [confirmAutoTerminateOpen, setConfirmAutoTerminateOpen] = useState(false);
   const [renewalModalOpen, setRenewalModalOpen] = useState(false);
@@ -1859,6 +1860,115 @@ export function LeaveCalendarPage({ isEmbedded = false }: { isEmbedded?: boolean
                 <span>Add Custom Leave</span>
               </Button>
             </div>
+          </div>
+
+          {/* SECTION: Holiday-Bridging (Sandwich) Leave Rule */}
+          <div
+            className={`rounded-2xl border p-6 space-y-4 shadow-2xs transition-all ${
+              company.sandwichHolidayLeaveEnabled
+                ? "border-amber-500/40 bg-amber-500/[0.04]"
+                : "border-border/60 bg-muted/15"
+            }`}
+          >
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="space-y-1">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <h3 className="text-base font-bold text-foreground tracking-tight">
+                    Consecutive Holiday Leave Rule
+                  </h3>
+                  <Badge variant="outline" className="font-mono text-[10px] font-bold px-1.5 py-0">
+                    BRIDGED / SANDWICH
+                  </Badge>
+                  <span
+                    className={`text-[10px] font-semibold px-2 py-0.5 rounded-full border ${
+                      company.sandwichHolidayLeaveEnabled
+                        ? "bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border-emerald-500/30"
+                        : "bg-slate-500/10 text-muted-foreground border-border"
+                    }`}
+                  >
+                    {company.sandwichHolidayLeaveEnabled ? "Enabled" : "Disabled"}
+                  </span>
+                </div>
+                <p className="text-xs text-muted-foreground max-w-3xl leading-relaxed">
+                  Employees taking leave between two consecutive holidays will have both flanking holidays counted as leave across Leave Balances, Approvals, Attendance, Mobile App, and Payroll calculations.
+                </p>
+              </div>
+
+              <div className="flex items-center gap-2 flex-wrap shrink-0">
+                <div className="flex items-center gap-2 px-2.5 py-1 rounded-xl border border-border/70 bg-background/80">
+                  <span className="text-[11px] font-semibold text-muted-foreground">
+                    {company.sandwichHolidayLeaveEnabled ? "Enabled" : "Disabled"}
+                  </span>
+                  <Switch
+                    checked={Boolean(company.sandwichHolidayLeaveEnabled)}
+                    onCheckedChange={async (checked) => {
+                      setCompany({ sandwichHolidayLeaveEnabled: checked });
+                      setSavingSandwichPolicy(true);
+                      try {
+                        await saveAllCompanySettings();
+                        toast.success(
+                          checked
+                            ? "Consecutive Holiday Leave Rule enabled across Leaves, Attendance & Payroll!"
+                            : "Consecutive Holiday Leave Rule disabled."
+                        );
+                      } catch (e: any) {
+                        toast.error("Failed to save holiday rule: " + (e?.message || e));
+                      } finally {
+                        setSavingSandwichPolicy(false);
+                      }
+                    }}
+                    aria-label="Toggle Consecutive Holiday Leave Rule"
+                  />
+                </div>
+
+                <Button
+                  type="button"
+                  disabled={savingSandwichPolicy}
+                  onClick={async () => {
+                    setSavingSandwichPolicy(true);
+                    try {
+                      await saveAllCompanySettings();
+                      toast.success("Consecutive Holiday Leave Rule saved!");
+                    } catch (e: any) {
+                      toast.error("Failed to save holiday rule: " + (e?.message || e));
+                    } finally {
+                      setSavingSandwichPolicy(false);
+                    }
+                  }}
+                  className="text-xs h-8 rounded-xl font-semibold gap-1.5 bg-primary text-primary-foreground shadow-xs px-4"
+                >
+                  {savingSandwichPolicy ? (
+                    <RefreshCw className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Check className="h-3.5 w-3.5" />
+                  )}
+                  <span>{savingSandwichPolicy ? "Saving..." : "Save Policy"}</span>
+                </Button>
+              </div>
+            </div>
+
+            {company.sandwichHolidayLeaveEnabled && (
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-3 border-t border-amber-500/20">
+                <div className="space-y-0.5">
+                  <div className="text-xs font-semibold text-foreground">
+                    Also include Weekly Offs (Sundays / Roster Offs) as holidays in bridging checks
+                  </div>
+                  <div className="text-[11px] text-muted-foreground">
+                    When disabled, only declared Office / Public Holidays count; when enabled, a Weekly Off paired with a Holiday or another Weekly Off is also treated as a holiday boundary.
+                  </div>
+                </div>
+                <Switch
+                  checked={Boolean(company.sandwichIncludeWeekOffs)}
+                  onCheckedChange={async (checked) => {
+                    setCompany({ sandwichIncludeWeekOffs: checked });
+                    try {
+                      await saveAllCompanySettings();
+                    } catch {}
+                  }}
+                  aria-label="Include Weekly Offs in Consecutive Holiday Leave Rule"
+                />
+              </div>
+            )}
           </div>
 
           {/* SECTION: Standard Policies */}

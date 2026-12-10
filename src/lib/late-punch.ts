@@ -6,6 +6,7 @@ import type {
   LeaveRequest,
   ShiftAssignment,
 } from "./store";
+import { resolveEffectiveRecordPunches } from "./punch-utils";
 
 export interface DailyLateEvaluation {
   date: string;
@@ -174,8 +175,13 @@ export function evaluateMonthlyLatePunches(
     return true;
   });
 
+  const dayRecordsMap = new Map<string, AttendanceRecord[]>();
   const dateMap = new Map<string, AttendanceRecord>();
   for (const rec of rawAtt) {
+    const arr = dayRecordsMap.get(rec.date) || [];
+    arr.push(rec);
+    dayRecordsMap.set(rec.date, arr);
+
     const existing = dateMap.get(rec.date);
     if (!existing) {
       dateMap.set(rec.date, rec);
@@ -223,8 +229,9 @@ export function evaluateMonthlyLatePunches(
       continue;
     }
 
-    const checkIn = rec.checkIn || rec.clockIn || (rec as any).inTime;
-    const checkOut = rec.checkOut || rec.clockOut || (rec as any).outTime;
+    const resolvedPunches = resolveEffectiveRecordPunches(rec, company, dayRecordsMap.get(dateStr));
+    const checkIn = resolvedPunches.inTime || rec.checkIn || rec.clockIn || (rec as any).inTime;
+    const checkOut = resolvedPunches.outTime || rec.checkOut || rec.clockOut || (rec as any).outTime;
     const hasIn = Boolean(checkIn);
     const hasOut = Boolean(checkOut && checkOut !== "--:--" && checkOut !== "-");
     const isPastDate = dateStr < todayStr;

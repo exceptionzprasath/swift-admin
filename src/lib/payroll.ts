@@ -1,5 +1,14 @@
 import { isShiftWorkingDay, type Company, type Employee, type EarningComponent, type DeductionComponent, type SalaryStructure } from "./store";
 import { evaluateMonthlyLatePunches } from "./late-punch";
+import { resolveEffectiveRecordPunches } from "./punch-utils";
+import {
+  evaluateBridgedHolidayLeaves,
+  expandLeaveDateRange,
+  isHalfDayLeave,
+  isLopLeaveType,
+  isPermissionLeave,
+  matchesEmployeeRecord,
+} from "./holiday-leave";
 
 export type DeductionCalculationMode = "flat" | "pctOfGross" | "pctOfBasic";
 
@@ -772,6 +781,9 @@ export interface MonthlyAttendanceSummary {
   permissionMinutesUsedForLate: number;
   lateConvertedHalfDays: number;
   restDayWorkDays: number;
+  bridgedHolidayDates?: string[];
+  bridgedPaidLeaveDays?: number;
+  bridgedLopLeaveDays?: number;
 }
 
 /**
@@ -946,6 +958,14 @@ export function computeMonthlyAttendanceSummary(
     return "ignore";
   };
 
+  // Group raw records by date so multi-punch days (Biometric/Geofence) can resolve First-IN & Last-OUT cleanly
+  const byDateGroups = new Map<string, any[]>();
+  rawAtt.forEach((rec) => {
+    const arr = byDateGroups.get(rec.date) || [];
+    arr.push(rec);
+    byDateGroups.set(rec.date, arr);
+  });
+
   // Deduplicate by date for each employee (priority: present > half-day > leave > informed_leave > absent)
   const dateMap = new Map<string, any>();
   rawAtt.forEach((rec) => {
@@ -967,16 +987,125 @@ export function computeMonthlyAttendanceSummary(
     }
   });
 
+  if (company?.firstInLastOutEnabled) {
+    byDateGroups.forEach((dayRecs, dateStr) => {
+      const base = dateMap.get(dateStr);
+      if (!base) return;
+      const resolved = resolveEffectiveRecordPunches(base, company, dayRecs);
+      if (resolved.inTime || resolved.outTime) {
+        const stdHours = Number(empShiftForAtt?.workingHours ?? company?.workingHoursPerDay ?? 9) || 9;
+        const inM = resolved.inTime ? parseTimeMins(resolved.inTime) : -1;
+        const outM = resolved.outTime ? parseTimeMins(resolved.outTime) : -1;
+        let recomputedHours = base.hoursWorked;
+        let recomputedOt = base.otHours;
+        if (inM >= 0 && outM >= 0) {
+          let diff = outM - inM;
+          if (diff <= 0) diff += 1440;
+          recomputedHours = Math.round((diff / 60) * 10) / 10;
+          recomputedOt = recomputedHours > stdHours ? Math.round((recomputedHours - stdHours) * 10) / 10 : 0;
+        }
+        const promotedStatus =
+          resolved.usedFirstInLastOut &&
+          !base.regularized &&
+          base.status !== "leave" &&
+          base.status !== "informed_leave" &&
+          base.status !== "il" &&
+          recomputedHours >= 5
+            ? "present"
+            : base.status;
+        dateMap.set(dateStr, {
+          ...base,
+          status: promotedStatus,
+          checkIn: resolved.inTime ?? base.checkIn,
+          clockIn: resolved.inTime ?? base.clockIn,
+          checkOut: resolved.outTime ?? base.checkOut,
+          clockOut: resolved.outTime ?? base.clockOut,
+          hoursWorked: recomputedHours,
+          otHours: recomputedOt,
+          punches: resolved.punches,
+        });
+      }
+    });
+  }
+
   const monthAtt = Array.from(dateMap.values());
 
   const daysPresent = monthAtt.filter((a) => resolveEffectiveStatus(a) === "present").length;
   const daysHalf = monthAtt.filter((a) => resolveEffectiveStatus(a) === "half-day").length;
 
   // Paid leave only (deducted from balance or standard paid leave bank)
-  const daysLeave = monthAtt.filter((a) => resolveEffectiveStatus(a) === "leave").length;
+  let daysLeave = monthAtt.filter((a) => resolveEffectiveStatus(a) === "leave").length;
 
   // Informed Leave / Loss of Pay (approved absence with prior permission, amber, 0.0 paid days)
-  const informedLopDays = monthAtt.filter((a) => resolveEffectiveStatus(a) === "informed_leave").length;
+  let informedLopDays = monthAtt.filter((a) => resolveEffectiveStatus(a) === "informed_leave").length;
+
+  // Apply Consecutive Holiday Leave Rule (Sandwich Policy) & approved full-day leaves when enabled
+  const bridgedHolidayDates: string[] = [];
+  let bridgedPaidLeaveDays = 0;
+  let bridgedLopLeaveDays = 0;
+
+  if (company?.sandwichHolidayLeaveEnabled) {
+    const periodSet = new Set(getPayrollPeriodDates(selectedMonth, customRange));
+    const isWorkedOnDate = (rec: any) => {
+      if (!rec) return false;
+      const st = resolveEffectiveStatus(rec);
+      return st === "present" || st === "half-day";
+    };
+
+    // Include approved full-day leaves in this period that have no attendance row yet
+    const matchedApprovedLeaves = (leaves || []).filter(
+      (l) =>
+        matchesEmployeeRecord(emp, l) &&
+        String(l.status || "").trim().toLowerCase() === "approved" &&
+        !isPermissionLeave(l) &&
+        !isHalfDayLeave(l)
+    );
+    const countedLeaveDates = new Set<string>();
+    for (const l of matchedApprovedLeaves) {
+      const isLop = isLopLeaveType(l.type || l.leaveCategory);
+      for (const d of expandLeaveDateRange(l)) {
+        if (!periodSet.has(d) || countedLeaveDates.has(d)) continue;
+        const isHol = (holidays || []).some((h: any) => h.date === d && h.status !== "inactive");
+        if (isHol || isDateShiftOrRosterWeekOff(d)) continue;
+        const existingRec = dateMap.get(d);
+        if (existingRec && resolveEffectiveStatus(existingRec) !== "absent" && resolveEffectiveStatus(existingRec) !== "ignore") {
+          continue;
+        }
+        countedLeaveDates.add(d);
+        if (isLop) informedLopDays += 1;
+        else daysLeave += 1;
+      }
+    }
+
+    // Count both flanking / bridged holidays as Paid Leave or LOP Leave
+    const bridgedEval = evaluateBridgedHolidayLeaves({
+      company,
+      emp: emp as any,
+      leaves,
+      holidays,
+      roster,
+      includePending: false,
+    });
+    bridgedEval.bridgedDates.forEach((info, d) => {
+      if (!periodSet.has(d)) return;
+      const existingRec = dateMap.get(d);
+      if (isWorkedOnDate(existingRec)) return;
+      if (
+        existingRec &&
+        (resolveEffectiveStatus(existingRec) === "leave" || resolveEffectiveStatus(existingRec) === "informed_leave")
+      ) {
+        return;
+      }
+      bridgedHolidayDates.push(d);
+      if (info.isLop) {
+        bridgedLopLeaveDays += 1;
+        informedLopDays += 1;
+      } else {
+        bridgedPaidLeaveDays += 1;
+        daysLeave += 1;
+      }
+    });
+  }
 
   // Unexcused Absent (uninformed absence, red, 0.0 paid days)
   const unexcusedAbsentDays = monthAtt.filter((a) => resolveEffectiveStatus(a) === "absent").length;
@@ -1015,6 +1144,9 @@ export function computeMonthlyAttendanceSummary(
     permissionMinutesUsedForLate: lateSummary.permissionMinutesUsedForLate,
     lateConvertedHalfDays: lateSummary.lateConvertedHalfDays,
     restDayWorkDays,
+    bridgedHolidayDates,
+    bridgedPaidLeaveDays,
+    bridgedLopLeaveDays,
   };
 }
 
@@ -1157,6 +1289,10 @@ export function computePeriodPayDaysBreakdown(opts: {
   company: Company;
   roster?: any[];
   holidays?: any[];
+  leaves?: any[];
+  bridgedHolidayDates?: string[];
+  bridgedPaidLeaveDays?: number;
+  bridgedLopLeaveDays?: number;
   monthStr: string;
   customRange?: { start?: string; end?: string };
   rawPresentDays: number;
@@ -1173,12 +1309,50 @@ export function computePeriodPayDaysBreakdown(opts: {
     holidayDays?: number;
   };
 }): PeriodPayDaysBreakdown {
-  const { emp, company, roster, holidays, monthStr, customRange, rawPresentDays, daysLeave, hasApprovedPaidLeave, ov = {} } = opts;
+  const { emp, company, roster, holidays, leaves, monthStr, customRange, rawPresentDays, daysLeave, hasApprovedPaidLeave, ov = {} } = opts;
   const periodDates = getPayrollPeriodDates(monthStr, customRange);
+  const periodSet = new Set(periodDates);
   const totalPeriodDays = Math.max(1, periodDates.length);
 
   const weekOffDateSet = getEmployeeWeekOffDates(emp, company, roster, monthStr, customRange);
   const holidayDateSet = getApplicableHolidayDates(emp, holidays, monthStr, customRange);
+
+  let effectiveBridgedDates: string[] = Array.isArray(opts.bridgedHolidayDates) ? opts.bridgedHolidayDates : [];
+  let effectiveBridgedPaid = opts.bridgedPaidLeaveDays ?? 0;
+  let effectiveBridgedLop = opts.bridgedLopLeaveDays ?? 0;
+
+  if (company?.sandwichHolidayLeaveEnabled) {
+    if (effectiveBridgedDates.length === 0 && Array.isArray(leaves) && leaves.length > 0) {
+      const bridgedEval = evaluateBridgedHolidayLeaves({
+        company,
+        emp: emp as any,
+        leaves,
+        holidays,
+        roster,
+        includePending: false,
+      });
+      const derivedDates: string[] = [];
+      let derivedPaid = 0;
+      let derivedLop = 0;
+      bridgedEval.bridgedDates.forEach((info, d) => {
+        if (!periodSet.has(d)) return;
+        derivedDates.push(d);
+        if (info.isLop) derivedLop += 1;
+        else derivedPaid += 1;
+      });
+      effectiveBridgedDates = derivedDates;
+      if (opts.bridgedPaidLeaveDays === undefined) effectiveBridgedPaid = derivedPaid;
+      if (opts.bridgedLopLeaveDays === undefined) effectiveBridgedLop = derivedLop;
+    }
+
+    // Holidays counted as leave must NOT also receive free Holiday Pay credits
+    effectiveBridgedDates.forEach((d) => {
+      holidayDateSet.delete(d);
+      if (company.sandwichIncludeWeekOffs) {
+        weekOffDateSet.delete(d);
+      }
+    });
+  }
 
   const rosterWeekOffDays = weekOffDateSet.size;
   const totalHolidayDays = holidayDateSet.size;
@@ -1220,10 +1394,19 @@ export function computePeriodPayDaysBreakdown(opts: {
   const effectiveWeekOffCredit = includeWeekOffSalary && isWorkingOrOnLeave ? weekOffDays : 0;
   const effectiveHolidayCredit = includeHolidaySalary && isWorkingOrOnLeave ? holidayDays : 0;
 
+  const paidLeaveCredit = includeHolidaySalary
+    ? daysLeave
+    : Math.max(0, daysLeave - effectiveBridgedPaid);
+
   const baseDaysWorked =
     ov.daysWorkedCustom && ov.daysWorked !== undefined
       ? ov.daysWorked
-      : rawPresentDays + (hasApprovedPaidLeave ? daysLeave : 0);
+      : Math.max(
+          0,
+          rawPresentDays +
+            (hasApprovedPaidLeave ? paidLeaveCredit : 0) -
+            (includeHolidaySalary ? 0 : effectiveBridgedLop)
+        );
 
   const paidDays = baseDaysWorked + effectiveWeekOffCredit + effectiveHolidayCredit;
 
