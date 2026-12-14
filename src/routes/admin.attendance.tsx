@@ -100,6 +100,7 @@ import {
   UploadCloud,
   ScanFace,
   X,
+  History,
 } from "lucide-react";
 import { toast } from "sonner";
 import { HardwareBridgeModal } from "@/components/biometric/HardwareBridgeModal";
@@ -110,7 +111,7 @@ import { MonthlyStaffMatrixHub, getExportAttendanceStatus } from "@/components/a
 import { AwolAlertBanner } from "@/components/attendance/AwolAlertBanner";
 import { OtApprovalsHub } from "@/components/attendance/OtApprovalsHub";
 import { evaluateMonthlyLatePunches } from "@/lib/late-punch";
-import { resolveEffectiveRecordPunches } from "@/lib/punch-utils";
+import { resolveEffectiveRecordPunches, extractSortedPunchTimes, parsePunchTimeMinutes, computeSafePunchDurationAndOt, isSyntheticAutoCloseOut } from "@/lib/punch-utils";
 import { UniversalUsbUploadModal } from "@/components/biometric/UniversalUsbUploadModal";
 
 // Utility: Parse time string in 12h, 24h, or with seconds into total minutes of the day
@@ -193,26 +194,10 @@ function formatTimeWithAmPm(timeStr?: string): string {
 function computeWorkedHours(
   checkIn?: string,
   checkOut?: string,
-  standardHours: number = 9
+  standardHours: number = 8,
+  isOvernightShift: boolean = false
 ): { hoursWorked: number; otHours: number } {
-  if (!checkIn || !checkOut) return { hoursWorked: 0, otHours: 0 };
-  try {
-    const inMins = parseTimeMinutes(checkIn);
-    const outMins = parseTimeMinutes(checkOut);
-    if (inMins < 0 || outMins < 0) return { hoursWorked: 0, otHours: 0 };
-
-    let diffMins = outMins - inMins;
-    if (diffMins <= 0) {
-      // Crossed midnight
-      diffMins += 24 * 60;
-    }
-
-    const hoursWorked = Math.round((diffMins / 60) * 10) / 10;
-    const otHours = hoursWorked > standardHours ? Math.round((hoursWorked - standardHours) * 10) / 10 : 0;
-    return { hoursWorked, otHours };
-  } catch {
-    return { hoursWorked: 0, otHours: 0 };
-  }
+  return computeSafePunchDurationAndOt(checkIn, checkOut, standardHours, isOvernightShift);
 }
 
 export interface EffectiveRecordHours {
@@ -247,65 +232,75 @@ function getRecordHours(
     date?: string;
     hoursWorked?: number;
     otHours?: number;
+    otStatus?: "pending" | "approved" | "rejected";
+    otApprovedHours?: number;
     checkIn?: string;
     checkOut?: string;
     clockIn?: string;
     clockOut?: string;
     isMissedCheckout?: boolean;
     isAutoClosed?: boolean;
+    autoCloseReason?: string;
     status?: string;
     regularized?: boolean;
   },
-  standardHours: number = 8
+  standardHours: number = 8,
+  isOvernightShift: boolean = false
 ): EffectiveRecordHours {
-  if (!rec || rec.status === "absent" || rec.status === "leave") {
+  if (!rec) return { hoursWorked: 0, otHours: 0 };
+
+  const statusLower = (rec.status || "").toLowerCase().trim();
+  if (statusLower === "absent" || statusLower === "leave" || statusLower === "informed_leave" || statusLower === "il") {
     return { hoursWorked: 0, otHours: 0 };
   }
 
-  const isSynthetic22 =
-    (rec.clockOut === "22:00" || rec.checkOut === "22:00") &&
-    Boolean(rec.isAutoClosed || rec.isMissedCheckout);
+  const now = new Date();
+  const todayStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+  const isSynthetic22 = isSyntheticAutoCloseOut(rec);
   const inTime = rec.checkIn || rec.clockIn || (rec as any).inTime;
-  const outTime = isSynthetic22 ? undefined : (rec.checkOut || rec.clockOut);
+  const rawOut = rec.checkOut || rec.clockOut || (rec as any).outTime;
+  const outTime = isSynthetic22 ? undefined : rawOut;
+  const isPastMissedOut = Boolean(inTime && !outTime && rec.date && rec.date < todayStr && !rec.regularized);
 
-  // 1. If both inTime and outTime are present, ALWAYS calculate real hours from actual punches
-  if (inTime && outTime) {
-    const computed = computeWorkedHours(inTime, outTime, standardHours);
-    if (computed.hoursWorked > 0) {
-      // If admin regularized with an explicit OT override, honor the regularized OT
-      const effectiveOt = (rec.regularized && rec.otHours !== undefined) ? rec.otHours : computed.otHours;
-      return { hoursWorked: computed.hoursWorked, otHours: effectiveOt };
-    }
+  if (isSynthetic22 || rec.isMissedCheckout || isPastMissedOut) {
+    return { hoursWorked: 0, otHours: 0 };
   }
 
-  // 2. If status is half-day
-  if (rec.status === "halfday" || rec.status === "half-day") {
+  // 1. If both inTime and outTime are present, calculate real hours from actual punches
+  if (inTime && outTime) {
+    const computed = computeWorkedHours(inTime, outTime, standardHours, isOvernightShift);
+    let effectiveOt = computed.otHours;
+    if (rec.otStatus === "rejected") {
+      effectiveOt = 0;
+    } else if (rec.otStatus === "approved" && rec.otApprovedHours !== undefined) {
+      effectiveOt = Number(rec.otApprovedHours) || 0;
+    } else if (rec.regularized && rec.otHours !== undefined) {
+      effectiveOt = Number(rec.otHours) || 0;
+    }
+    return { hoursWorked: computed.hoursWorked, otHours: effectiveOt };
+  }
+
+  // 2. Active on-duty session today (clocked in without checkout yet — works for present, late, AND halfday!)
+  if (inTime && !outTime && rec.date === todayStr) {
+    const nowTime = `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
+    const liveComputed = computeWorkedHours(inTime, nowTime, standardHours, isOvernightShift);
+    return { hoursWorked: liveComputed.hoursWorked, otHours: liveComputed.otHours, isActive: true };
+  }
+
+  // 3. Explicit manual Half-Day status WITHOUT punch timestamps
+  if (!inTime && !outTime && (statusLower === "halfday" || statusLower === "half-day")) {
     return { hoursWorked: Math.round((standardHours / 2) * 10) / 10, otHours: 0 };
   }
 
-  // 3. If employee is currently active on duty (clocked in today without checkout yet)
-  if (inTime && !outTime && rec.status === "present") {
-    try {
-      const todayStr = new Date().toISOString().slice(0, 10);
-      if (rec.date === todayStr) {
-        const now = new Date();
-        const nowTime = `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
-        const liveComputed = computeWorkedHours(inTime, nowTime, standardHours);
-        if (liveComputed.hoursWorked > 0) {
-          return { hoursWorked: liveComputed.hoursWorked, otHours: liveComputed.otHours, isActive: true };
-        }
-      }
-    } catch { }
-  }
-
-  // 4. If record is regularized with an explicit hoursWorked
-  if (rec.regularized && rec.hoursWorked != null && rec.hoursWorked > 0) {
-    return { hoursWorked: rec.hoursWorked, otHours: rec.otHours || 0 };
-  }
-
-  // 5. If record has stored hoursWorked and neither standard 8 default nor conflicting with punches
+  // 4. Explicit stored/regularized hoursWorked when punches are absent
   if (rec.hoursWorked != null && rec.hoursWorked > 0 && !inTime && !outTime) {
-    return { hoursWorked: rec.hoursWorked, otHours: rec.otHours || 0 };
+    const fallbackOt =
+      rec.otStatus === "rejected"
+        ? 0
+        : rec.otStatus === "approved" && rec.otApprovedHours !== undefined
+        ? Number(rec.otApprovedHours) || 0
+        : rec.otHours || 0;
+    return { hoursWorked: rec.hoursWorked, otHours: fallbackOt };
   }
 
   return { hoursWorked: 0, otHours: 0 };
@@ -406,14 +401,14 @@ export const Route = createFileRoute("/admin/attendance")({
 function AttendancePage() {
   const {
     employees: rawEmployees,
-    attendance,
+    attendance: rawAttendance,
     upsertAttendance,
     addLeave,
     deleteLeave,
     company,
     setCompany,
     saveAllCompanySettings,
-    leaves,
+    leaves: rawLeaves,
     holidays,
     roster,
     devices = [],
@@ -422,11 +417,46 @@ function AttendancePage() {
     deleteDevice,
     loadCompanyState,
   } = useStore();
-  const { activeTenantId } = useAuth();
-  const { canViewEmployeeRecord } = useActiveRolePermissions();
+  const { user, activeTenantId } = useAuth();
+  const {
+    isSuperAdminOrOwner,
+    previewRole,
+    canAccessModule,
+    canWriteModule,
+    canViewAttendance,
+    canViewLeaves,
+    canViewShiftRoster,
+    canViewPayroll,
+    canViewEmployeeRecord,
+  } = useActiveRolePermissions();
+
+  const canWriteAttendance = canWriteModule("attendance");
+  const canShowLeaveTab = canViewLeaves;
+  const canShowRosterTab = canViewShiftRoster;
+  const canShowKioskTab =
+    (isSuperAdminOrOwner && !previewRole) ||
+    Boolean(user?.isKiosk || user?.roleId === "role-kiosk") ||
+    (!user?.isEmployeeLogin && canWriteAttendance);
+  const canShowOtApprovalsTab =
+    isSuperAdminOrOwner ||
+    (!user?.isEmployeeLogin && canWriteAttendance) ||
+    (canWriteAttendance && canViewPayroll);
+  const canShowHardwareTab =
+    isSuperAdminOrOwner ||
+    (!user?.isEmployeeLogin && canWriteAttendance) ||
+    (canWriteAttendance && canAccessModule("settings"));
+
   const employees = useMemo(
     () => (rawEmployees || []).filter((e) => isActiveEmployee(e) && canViewEmployeeRecord(e)),
     [rawEmployees, canViewEmployeeRecord]
+  );
+  const attendance = useMemo(
+    () => (rawAttendance || []).filter((a) => canViewEmployeeRecord(a)),
+    [rawAttendance, canViewEmployeeRecord]
+  );
+  const leaves = useMemo(
+    () => (rawLeaves || []).filter((l) => canViewEmployeeRecord(l)),
+    [rawLeaves, canViewEmployeeRecord]
   );
 
   const [activeNavTab, setActiveNavTab] = useState<
@@ -490,6 +520,18 @@ function AttendancePage() {
     }).length;
   }, [attendance]);
 
+  useEffect(() => {
+    if (activeNavTab === "leave-calendar" && !canShowLeaveTab) {
+      setActiveNavTab("attendance");
+    } else if (activeNavTab === "shift-roster" && !canShowRosterTab) {
+      setActiveNavTab("attendance");
+    } else if (activeNavTab === "kiosk" && !canShowKioskTab) {
+      setActiveNavTab("attendance");
+    } else if (activeNavTab === "ot-approvals" && !canShowOtApprovalsTab) {
+      setActiveNavTab("attendance");
+    }
+  }, [activeNavTab, canShowLeaveTab, canShowRosterTab, canShowKioskTab, canShowOtApprovalsTab]);
+
   // Primary Selected Date for Daily View
   const [selectedDate, setSelectedDate] = useState<string>(
     new Date().toISOString().slice(0, 10)
@@ -512,6 +554,13 @@ function AttendancePage() {
   useEffect(() => {
     setSelectedEmployeeIds([]);
   }, [selectedDate]);
+
+  useEffect(() => {
+    if (!canWriteAttendance) {
+      setShowBatchSelection(false);
+      setSelectedEmployeeIds([]);
+    }
+  }, [canWriteAttendance]);
 
   const toggleAdvancedPunctuality = (enabled?: boolean) => {
     setShowAdvancedPunctuality((prev) => {
@@ -630,6 +679,13 @@ function AttendancePage() {
     date: string;
   } | null>(null);
   const [inspectPhotoTab, setInspectPhotoTab] = useState<"checkIn" | "checkOut">("checkIn");
+
+  // Day Punch History & Working Hours Modal State
+  const [historyRecord, setHistoryRecord] = useState<{
+    emp: Employee;
+    rec?: AttendanceRecord;
+    date: string;
+  } | null>(null);
 
   // Manual Punch Regularization Dialog State
   const [regularizeDialog, setRegularizeDialog] = useState<{
@@ -1758,115 +1814,123 @@ function AttendancePage() {
             </span>
           </button>
 
-          <button
-            type="button"
-            onClick={() => handleNavTabChange("leave-calendar")}
-            className={cn(
-              "relative px-4 sm:px-5 py-2 text-xs sm:text-sm font-medium rounded-full transition-colors flex items-center gap-2 select-none cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-ring",
-              activeNavTab === "leave-calendar"
-                ? "text-primary-foreground font-semibold"
-                : "text-muted-foreground hover:text-foreground"
-            )}
-          >
-            {activeNavTab === "leave-calendar" && (
-              <motion.div
-                layoutId="attendanceSectionActivePill"
-                className="absolute inset-0 bg-primary rounded-full shadow-sm"
-                transition={{ type: "spring", stiffness: 450, damping: 32 }}
-              />
-            )}
-            <span className="relative z-10 flex items-center gap-2">
-              <CalendarDays className="h-4 w-4 shrink-0" />
-              <span>Leave Management</span>
-            </span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => handleNavTabChange("shift-roster")}
-            className={cn(
-              "relative px-4 sm:px-5 py-2 text-xs sm:text-sm font-medium rounded-full transition-colors flex items-center gap-2 select-none cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-ring",
-              activeNavTab === "shift-roster"
-                ? "text-primary-foreground font-semibold"
-                : "text-muted-foreground hover:text-foreground"
-            )}
-          >
-            {activeNavTab === "shift-roster" && (
-              <motion.div
-                layoutId="attendanceSectionActivePill"
-                className="absolute inset-0 bg-primary rounded-full shadow-sm"
-                transition={{ type: "spring", stiffness: 450, damping: 32 }}
-              />
-            )}
-            <span className="relative z-10 flex items-center gap-2">
-              <Clock className="h-4 w-4 shrink-0" />
-              <span>Shift Roster</span>
-            </span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => handleNavTabChange("kiosk")}
-            className={cn(
-              "relative px-4 sm:px-5 py-2 text-xs sm:text-sm font-medium rounded-full transition-colors flex items-center gap-2 select-none cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-ring",
-              activeNavTab === "kiosk"
-                ? "text-primary-foreground font-semibold"
-                : "text-muted-foreground hover:text-foreground"
-            )}
-          >
-            {activeNavTab === "kiosk" && (
-              <motion.div
-                layoutId="attendanceSectionActivePill"
-                className="absolute inset-0 bg-primary rounded-full shadow-sm"
-                transition={{ type: "spring", stiffness: 450, damping: 32 }}
-              />
-            )}
-            <span className="relative z-10 flex items-center gap-2">
-              <ScanFace className="h-4 w-4 shrink-0" />
-              <span>Attendance Kiosk</span>
-            </span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => handleNavTabChange("ot-approvals")}
-            className={cn(
-              "relative px-4 sm:px-5 py-2 text-xs sm:text-sm font-medium rounded-full transition-colors flex items-center gap-2 select-none cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-ring",
-              activeNavTab === "ot-approvals"
-                ? "text-primary-foreground font-semibold"
-                : "text-muted-foreground hover:text-foreground"
-            )}
-          >
-            {activeNavTab === "ot-approvals" && (
-              <motion.div
-                layoutId="attendanceSectionActivePill"
-                className="absolute inset-0 bg-primary rounded-full shadow-sm"
-                transition={{ type: "spring", stiffness: 450, damping: 32 }}
-              />
-            )}
-            <span className="relative z-10 flex items-center gap-2">
-              <Timer className="h-4 w-4 shrink-0" />
-              <span>OT Approvals</span>
-              {pendingOtRestCount > 0 && (
-                <Badge
-                  variant="secondary"
-                  className={cn(
-                    "ml-0.5 px-1.5 py-0 text-[10px] font-bold rounded-full",
-                    activeNavTab === "ot-approvals"
-                      ? "bg-white/20 text-white"
-                      : "bg-amber-500/20 text-amber-700 dark:text-amber-300 border border-amber-500/30"
-                  )}
-                >
-                  {pendingOtRestCount}
-                </Badge>
+          {canShowLeaveTab && (
+            <button
+              type="button"
+              onClick={() => handleNavTabChange("leave-calendar")}
+              className={cn(
+                "relative px-4 sm:px-5 py-2 text-xs sm:text-sm font-medium rounded-full transition-colors flex items-center gap-2 select-none cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                activeNavTab === "leave-calendar"
+                  ? "text-primary-foreground font-semibold"
+                  : "text-muted-foreground hover:text-foreground"
               )}
-            </span>
-          </button>
+            >
+              {activeNavTab === "leave-calendar" && (
+                <motion.div
+                  layoutId="attendanceSectionActivePill"
+                  className="absolute inset-0 bg-primary rounded-full shadow-sm"
+                  transition={{ type: "spring", stiffness: 450, damping: 32 }}
+                />
+              )}
+              <span className="relative z-10 flex items-center gap-2">
+                <CalendarDays className="h-4 w-4 shrink-0" />
+                <span>Leave Management</span>
+              </span>
+            </button>
+          )}
+
+          {canShowRosterTab && (
+            <button
+              type="button"
+              onClick={() => handleNavTabChange("shift-roster")}
+              className={cn(
+                "relative px-4 sm:px-5 py-2 text-xs sm:text-sm font-medium rounded-full transition-colors flex items-center gap-2 select-none cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                activeNavTab === "shift-roster"
+                  ? "text-primary-foreground font-semibold"
+                  : "text-muted-foreground hover:text-foreground"
+              )}
+            >
+              {activeNavTab === "shift-roster" && (
+                <motion.div
+                  layoutId="attendanceSectionActivePill"
+                  className="absolute inset-0 bg-primary rounded-full shadow-sm"
+                  transition={{ type: "spring", stiffness: 450, damping: 32 }}
+                />
+              )}
+              <span className="relative z-10 flex items-center gap-2">
+                <Clock className="h-4 w-4 shrink-0" />
+                <span>Shift Roster</span>
+              </span>
+            </button>
+          )}
+
+          {canShowKioskTab && (
+            <button
+              type="button"
+              onClick={() => handleNavTabChange("kiosk")}
+              className={cn(
+                "relative px-4 sm:px-5 py-2 text-xs sm:text-sm font-medium rounded-full transition-colors flex items-center gap-2 select-none cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                activeNavTab === "kiosk"
+                  ? "text-primary-foreground font-semibold"
+                  : "text-muted-foreground hover:text-foreground"
+              )}
+            >
+              {activeNavTab === "kiosk" && (
+                <motion.div
+                  layoutId="attendanceSectionActivePill"
+                  className="absolute inset-0 bg-primary rounded-full shadow-sm"
+                  transition={{ type: "spring", stiffness: 450, damping: 32 }}
+                />
+              )}
+              <span className="relative z-10 flex items-center gap-2">
+                <ScanFace className="h-4 w-4 shrink-0" />
+                <span>Attendance Kiosk</span>
+              </span>
+            </button>
+          )}
+
+          {canShowOtApprovalsTab && (
+            <button
+              type="button"
+              onClick={() => handleNavTabChange("ot-approvals")}
+              className={cn(
+                "relative px-4 sm:px-5 py-2 text-xs sm:text-sm font-medium rounded-full transition-colors flex items-center gap-2 select-none cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                activeNavTab === "ot-approvals"
+                  ? "text-primary-foreground font-semibold"
+                  : "text-muted-foreground hover:text-foreground"
+              )}
+            >
+              {activeNavTab === "ot-approvals" && (
+                <motion.div
+                  layoutId="attendanceSectionActivePill"
+                  className="absolute inset-0 bg-primary rounded-full shadow-sm"
+                  transition={{ type: "spring", stiffness: 450, damping: 32 }}
+                />
+              )}
+              <span className="relative z-10 flex items-center gap-2">
+                <Timer className="h-4 w-4 shrink-0" />
+                <span>OT Approvals</span>
+                {pendingOtRestCount > 0 && (
+                  <Badge
+                    variant="secondary"
+                    className={cn(
+                      "ml-0.5 px-1.5 py-0 text-[10px] font-bold rounded-full",
+                      activeNavTab === "ot-approvals"
+                        ? "bg-white/20 text-white"
+                        : "bg-amber-500/20 text-amber-700 dark:text-amber-300 border border-amber-500/30"
+                    )}
+                  >
+                    {pendingOtRestCount}
+                  </Badge>
+                )}
+              </span>
+            </button>
+          )}
         </div>
       </div>
 
       <AnimatePresence mode="wait">
-        {activeNavTab === "leave-calendar" ? (
+        {activeNavTab === "leave-calendar" && canShowLeaveTab ? (
           <motion.div
             key="leave-calendar-tab"
             initial={{ opacity: 0, y: 6 }}
@@ -1876,7 +1940,7 @@ function AttendancePage() {
           >
             <LeaveCalendarPage isEmbedded />
           </motion.div>
-        ) : activeNavTab === "shift-roster" ? (
+        ) : activeNavTab === "shift-roster" && canShowRosterTab ? (
           <motion.div
             key="shift-roster-tab"
             initial={{ opacity: 0, y: 6 }}
@@ -1886,7 +1950,7 @@ function AttendancePage() {
           >
             <ShiftRosterPage isEmbedded />
           </motion.div>
-        ) : activeNavTab === "kiosk" ? (
+        ) : activeNavTab === "kiosk" && canShowKioskTab ? (
           <motion.div
             key="kiosk-tab"
             initial={{ opacity: 0, y: 6 }}
@@ -1896,7 +1960,7 @@ function AttendancePage() {
           >
             <CommonAttendancePage isEmbedded />
           </motion.div>
-        ) : activeNavTab === "ot-approvals" ? (
+        ) : activeNavTab === "ot-approvals" && canShowOtApprovalsTab ? (
           <motion.div
             key="ot-approvals-tab"
             initial={{ opacity: 0, y: 6 }}
@@ -1982,34 +2046,36 @@ function AttendancePage() {
               {/* Live Controls & Actions */}
               <div className="flex flex-wrap items-center gap-2.5">
                 {/* First IN & Last OUT Multi-Punch Toggle */}
-                <div
-                  className={cn(
-                    "flex items-center gap-2 px-2.5 py-1 rounded-lg border text-xs transition-colors",
-                    company.firstInLastOutEnabled
-                      ? "bg-primary/10 border-primary/40 text-primary"
-                      : "bg-muted/40 border-border text-muted-foreground"
-                  )}
-                  title="When enabled, if an employee records >2 punches/day (Biometric or Geofence), only First IN and Last OUT count toward attendance, work hours & payroll."
-                >
-                  <Switch
-                    checked={Boolean(company.firstInLastOutEnabled)}
-                    onCheckedChange={async (checked) => {
-                      setCompany({ firstInLastOutEnabled: checked });
-                      try {
-                        await saveAllCompanySettings();
-                        toast.success(
-                          checked
-                            ? "First IN & Last OUT mode enabled (intermediate punches ignored across Attendance & Payroll)."
-                            : "First IN & Last OUT mode disabled (standard punch pairing restored)."
-                        );
-                      } catch {
-                        toast.error("Failed to save First IN & Last OUT setting.");
-                      }
-                    }}
-                    aria-label="Toggle First IN and Last OUT attendance calculation"
-                  />
-                  <span className="font-semibold whitespace-nowrap">First IN / Last OUT</span>
-                </div>
+                {canWriteAttendance && (
+                  <div
+                    className={cn(
+                      "flex items-center gap-2 px-2.5 py-1 rounded-lg border text-xs transition-colors",
+                      company.firstInLastOutEnabled
+                        ? "bg-primary/10 border-primary/40 text-primary"
+                        : "bg-muted/40 border-border text-muted-foreground"
+                    )}
+                    title="When enabled, if an employee records >2 punches/day (Biometric or Geofence), only First IN and Last OUT count toward attendance, work hours & payroll."
+                  >
+                    <Switch
+                      checked={Boolean(company.firstInLastOutEnabled)}
+                      onCheckedChange={async (checked) => {
+                        setCompany({ firstInLastOutEnabled: checked });
+                        try {
+                          await saveAllCompanySettings();
+                          toast.success(
+                            checked
+                              ? "First IN & Last OUT mode enabled (intermediate punches ignored across Attendance & Payroll)."
+                              : "First IN & Last OUT mode disabled (standard punch pairing restored)."
+                          );
+                        } catch {
+                          toast.error("Failed to save First IN & Last OUT setting.");
+                        }
+                      }}
+                      aria-label="Toggle First IN and Last OUT attendance calculation"
+                    />
+                    <span className="font-semibold whitespace-nowrap">First IN / Last OUT</span>
+                  </div>
+                )}
 
                 {/* Last Sync Indicator */}
                 <div className="text-xs text-muted-foreground bg-muted/40 px-2.5 py-1.5 rounded-lg border border-border">
@@ -2017,15 +2083,17 @@ function AttendancePage() {
                 </div>
 
                 {/* Upload USB Biometric Logs */}
-                <Button
-                  size="sm"
-                  variant="outline"
-                  onClick={() => setIsUsbUploadModalOpen(true)}
-                  className="gap-1.5 h-8 rounded-lg shadow-xs border-primary/40 hover:bg-primary/5 text-primary font-medium text-xs"
-                >
-                  <UploadCloud className="h-3 w-3 text-primary" />
-                  <span>Upload USB Logs</span>
-                </Button>
+                {canWriteAttendance && (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => setIsUsbUploadModalOpen(true)}
+                    className="gap-1.5 h-8 rounded-lg shadow-xs border-primary/40 hover:bg-primary/5 text-primary font-medium text-xs"
+                  >
+                    <UploadCloud className="h-3 w-3 text-primary" />
+                    <span>Upload USB Logs</span>
+                  </Button>
+                )}
 
                 {/* Export Report */}
                 <Button
@@ -2114,15 +2182,17 @@ function AttendancePage() {
                     <CalendarIcon className="h-3.5 w-3.5" />
                     Monthly Staff Matrix
                   </TabsTrigger>
-                  <TabsTrigger value="devices" className="rounded-lg gap-1.5 text-xs font-medium">
-                    <Cpu className="h-3.5 w-3.5" />
-                    Biometric Hardware Terminals
-                    {devices.length > 0 && (
-                      <Badge variant="secondary" className="ml-1 px-1.5 py-0 text-[10px] bg-primary/10 text-primary">
-                        {devices.length}
-                      </Badge>
-                    )}
-                  </TabsTrigger>
+                  {canShowHardwareTab && (
+                    <TabsTrigger value="devices" className="rounded-lg gap-1.5 text-xs font-medium">
+                      <Cpu className="h-3.5 w-3.5" />
+                      Biometric Hardware Terminals
+                      {devices.length > 0 && (
+                        <Badge variant="secondary" className="ml-1 px-1.5 py-0 text-[10px] bg-primary/10 text-primary">
+                          {devices.length}
+                        </Badge>
+                      )}
+                    </TabsTrigger>
+                  )}
                 </TabsList>
               </div>
 
@@ -2444,25 +2514,35 @@ function AttendancePage() {
                             </ContextMenuContent>
                           </ContextMenu>
                           <th
-                            className="p-3.5 font-semibold text-right cursor-pointer select-none hover:bg-muted/70 transition-colors group"
+                            className={cn(
+                              "p-3.5 font-semibold text-right select-none transition-colors group",
+                              canWriteAttendance && "cursor-pointer hover:bg-muted/70"
+                            )}
                             onClick={() => {
+                              if (!canWriteAttendance) return;
                               setShowBatchSelection((prev) => {
                                 const next = !prev;
                                 if (!next) setSelectedEmployeeIds([]);
                                 return next;
                               });
                             }}
-                            title={showBatchSelection ? "Click to exit multi-select mode" : "Click to select multiple employees and quick mark"}
+                            title={
+                              !canWriteAttendance
+                                ? "Actions"
+                                : showBatchSelection
+                                ? "Click to exit multi-select mode"
+                                : "Click to select multiple employees and quick mark"
+                            }
                           >
                             <div className="inline-flex items-center gap-1.5 justify-end">
                               <span>Actions</span>
-                              {showBatchSelection ? (
+                              {canWriteAttendance && (showBatchSelection ? (
                                 <Badge variant="outline" className="text-[10px] px-1.5 py-0 bg-primary/10 text-primary border-primary/30 font-semibold">
                                   Multi-Select
                                 </Badge>
                               ) : (
                                 <CheckCheck className="h-3.5 w-3.5 text-muted-foreground/60 group-hover:text-primary transition-colors" />
-                              )}
+                              ))}
                             </div>
                           </th>
                         </tr>
@@ -2696,16 +2776,30 @@ function AttendancePage() {
                               {/* Work Hours & OT */}
                               <td className="p-3.5" onClick={(e) => e.stopPropagation()}>
                                 {(() => {
-                                  const hrs = getRecordHours(rec, scheduled.shift.workingHours ?? company.workingHoursPerDay ?? 8);
+                                  const sStartM = parseTimeMinutes(scheduled.shift.start);
+                                  const sEndM = parseTimeMinutes(scheduled.shift.end);
+                                  const isOvernight = sStartM >= 0 && sEndM >= 0 && sEndM < sStartM;
+                                  const hrs = getRecordHours(
+                                    rec,
+                                    scheduled.shift.workingHours ?? company.workingHoursPerDay ?? 8,
+                                    isOvernight
+                                  );
                                   return (
                                     <div className="space-y-0.5">
-                                      <div className="font-medium text-xs text-foreground">
-                                        {hrs.hoursWorked > 0 ? `${hrs.hoursWorked} hrs` : "0.0 hrs"}
+                                      <div className="font-medium text-xs text-foreground flex items-center gap-1.5">
+                                        <span>{hrs.hoursWorked > 0 ? `${hrs.hoursWorked} hrs` : "0.0 hrs"}</span>
+                                        {hrs.isActive && (
+                                          <span className="text-[10px] px-1.5 py-0 rounded bg-emerald-500/10 text-emerald-600 border border-emerald-500/20 font-semibold">
+                                            Live
+                                          </span>
+                                        )}
                                       </div>
                                       {hrs.otHours > 0 ? (
                                         <div className="text-[11px] text-emerald-600 font-semibold">
-                                          +{hrs.otHours}h OT
+                                          +{hrs.otHours}h OT{rec?.otStatus === "approved" ? " (Approved)" : ""}
                                         </div>
+                                      ) : rec?.otStatus === "rejected" ? (
+                                        <div className="text-[11px] text-muted-foreground line-through">OT Declined</div>
                                       ) : (
                                         <div className="text-[11px] text-muted-foreground">0 OT</div>
                                       )}
@@ -2754,6 +2848,23 @@ function AttendancePage() {
                                     </Tooltip>
                                   </TooltipProvider>
 
+                                  {/* View Day Punch History & Total Hours Worked */}
+                                  <TooltipProvider>
+                                    <Tooltip>
+                                      <TooltipTrigger asChild>
+                                        <Button
+                                          size="sm"
+                                          variant="outline"
+                                          onClick={() => setHistoryRecord({ emp, rec, date: selectedDate })}
+                                          className="h-8 w-8 p-0 rounded-lg text-teal-600 hover:text-teal-700 hover:bg-teal-500/10 border-teal-500/30"
+                                        >
+                                          <History className="h-4 w-4" />
+                                        </Button>
+                                      </TooltipTrigger>
+                                      <TooltipContent>Day Punch History & Hours Worked</TooltipContent>
+                                    </Tooltip>
+                                  </TooltipProvider>
+
                                   {/* Inspect Biometrics & GPS */}
                                   <TooltipProvider>
                                     <Tooltip>
@@ -2772,75 +2883,79 @@ function AttendancePage() {
                                   </TooltipProvider>
 
                                   {/* Edit Check-In, Check-Out & OT */}
-                                  <TooltipProvider>
-                                    <Tooltip>
-                                      <TooltipTrigger asChild>
-                                        <Button
-                                          size="sm"
-                                          variant="outline"
-                                          onClick={() => handleOpenRegularize(emp, selectedDate, rec)}
-                                          className="h-8 w-8 p-0 rounded-lg text-amber-600 hover:text-amber-700 hover:bg-amber-500/10 border-amber-500/30"
-                                        >
-                                          <Edit3 className="h-4 w-4" />
-                                        </Button>
-                                      </TooltipTrigger>
-                                      <TooltipContent>Edit Check-In, Out & OT Manually</TooltipContent>
-                                    </Tooltip>
-                                  </TooltipProvider>
+                                  {canWriteAttendance && (
+                                    <TooltipProvider>
+                                      <Tooltip>
+                                        <TooltipTrigger asChild>
+                                          <Button
+                                            size="sm"
+                                            variant="outline"
+                                            onClick={() => handleOpenRegularize(emp, selectedDate, rec)}
+                                            className="h-8 w-8 p-0 rounded-lg text-amber-600 hover:text-amber-700 hover:bg-amber-500/10 border-amber-500/30"
+                                          >
+                                            <Edit3 className="h-4 w-4" />
+                                          </Button>
+                                        </TooltipTrigger>
+                                        <TooltipContent>Edit Check-In, Out & OT Manually</TooltipContent>
+                                      </Tooltip>
+                                    </TooltipProvider>
+                                  )}
 
                                   {/* Quick Mark Dropdown */}
-                                  <DropdownMenu>
-                                    <DropdownMenuTrigger asChild>
-                                      <Button
-                                        variant="outline"
-                                        size="sm"
-                                        className="h-8 w-24 px-2 text-xs rounded-lg flex items-center justify-between font-normal text-muted-foreground hover:text-foreground cursor-pointer"
-                                      >
-                                        <span className="truncate">Quick Mark</span>
-                                        <ChevronDown className="h-3 w-3 opacity-50 shrink-0 ml-1" />
-                                      </Button>
-                                    </DropdownMenuTrigger>
-                                    <DropdownMenuContent align="end" className="w-44 rounded-xl shadow-lg">
-                                      <DropdownMenuItem
-                                        onClick={() => handleOpenRegularize(emp, selectedDate, rec)}
-                                        className="font-semibold text-amber-600 cursor-pointer"
-                                      >
-                                        ✏️ Edit Punch & OT...
-                                      </DropdownMenuItem>
-                                      <DropdownMenuSeparator />
-                                      <DropdownMenuItem
-                                        onClick={() => handleQuickMark(emp.id, "present")}
-                                        className="cursor-pointer font-medium text-emerald-600 focus:text-emerald-700"
-                                      >
-                                        <CheckCircle2 className="h-3.5 w-3.5 mr-2 text-emerald-600" />
-                                        Approve / Mark Present
-                                      </DropdownMenuItem>
-                                      <DropdownMenuItem
-                                        onClick={() => handleQuickMark(emp.id, "late")}
-                                        className="cursor-pointer"
-                                      >
-                                        Mark Late
-                                      </DropdownMenuItem>
-                                      <DropdownMenuItem
-                                        onClick={() => handleQuickMark(emp.id, "half-day")}
-                                        className="cursor-pointer"
-                                      >
-                                        Mark Half-Day
-                                      </DropdownMenuItem>
-                                      <DropdownMenuItem
-                                        onClick={() => handleQuickMark(emp.id, "leave")}
-                                        className="cursor-pointer"
-                                      >
-                                        Mark Leave
-                                      </DropdownMenuItem>
-                                      <DropdownMenuItem
-                                        onClick={() => handleQuickMark(emp.id, "absent")}
-                                        className="cursor-pointer text-destructive focus:text-destructive"
-                                      >
-                                        Mark Absent
-                                      </DropdownMenuItem>
-                                    </DropdownMenuContent>
-                                  </DropdownMenu>
+                                  {canWriteAttendance && (
+                                    <DropdownMenu>
+                                      <DropdownMenuTrigger asChild>
+                                        <Button
+                                          variant="outline"
+                                          size="sm"
+                                          className="h-8 w-24 px-2 text-xs rounded-lg flex items-center justify-between font-normal text-muted-foreground hover:text-foreground cursor-pointer"
+                                        >
+                                          <span className="truncate">Quick Mark</span>
+                                          <ChevronDown className="h-3 w-3 opacity-50 shrink-0 ml-1" />
+                                        </Button>
+                                      </DropdownMenuTrigger>
+                                      <DropdownMenuContent align="end" className="w-44 rounded-xl shadow-lg">
+                                        <DropdownMenuItem
+                                          onClick={() => handleOpenRegularize(emp, selectedDate, rec)}
+                                          className="font-semibold text-amber-600 cursor-pointer"
+                                        >
+                                          ✏️ Edit Punch & OT...
+                                        </DropdownMenuItem>
+                                        <DropdownMenuSeparator />
+                                        <DropdownMenuItem
+                                          onClick={() => handleQuickMark(emp.id, "present")}
+                                          className="cursor-pointer font-medium text-emerald-600 focus:text-emerald-700"
+                                        >
+                                          <CheckCircle2 className="h-3.5 w-3.5 mr-2 text-emerald-600" />
+                                          Approve / Mark Present
+                                        </DropdownMenuItem>
+                                        <DropdownMenuItem
+                                          onClick={() => handleQuickMark(emp.id, "late")}
+                                          className="cursor-pointer"
+                                        >
+                                          Mark Late
+                                        </DropdownMenuItem>
+                                        <DropdownMenuItem
+                                          onClick={() => handleQuickMark(emp.id, "half-day")}
+                                          className="cursor-pointer"
+                                        >
+                                          Mark Half-Day
+                                        </DropdownMenuItem>
+                                        <DropdownMenuItem
+                                          onClick={() => handleQuickMark(emp.id, "leave")}
+                                          className="cursor-pointer"
+                                        >
+                                          Mark Leave
+                                        </DropdownMenuItem>
+                                        <DropdownMenuItem
+                                          onClick={() => handleQuickMark(emp.id, "absent")}
+                                          className="cursor-pointer text-destructive focus:text-destructive"
+                                        >
+                                          Mark Absent
+                                        </DropdownMenuItem>
+                                      </DropdownMenuContent>
+                                    </DropdownMenu>
+                                  )}
                                 </div>
                               </td>
                             </tr>
@@ -2859,9 +2974,12 @@ function AttendancePage() {
                     setSelectedDate(data.date);
                     setInspectRecord(data);
                   }}
-                  onRegularizePunch={(emp, date, rec) => {
-                    handleOpenRegularize(emp, date, rec);
+                  onViewHistory={(data) => {
+                    setHistoryRecord(data);
                   }}
+                  onRegularizePunch={canWriteAttendance ? (emp, date, rec) => {
+                    handleOpenRegularize(emp, date, rec);
+                  } : undefined}
                   onOpenDossier={(emp) => {
                     setDossierEmployee(emp);
                   }}
@@ -2872,7 +2990,8 @@ function AttendancePage() {
               </TabsContent>
 
               {/* TAB 3: BIOMETRIC HARDWARE TERMINALS & ADMS HUB */}
-              <TabsContent value="devices" className="space-y-4 m-0">
+              {canShowHardwareTab && (
+                <TabsContent value="devices" className="space-y-4 m-0">
                 {/* Sub-view switcher for Terminals vs Staff Directory vs Live Feed */}
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-border pb-2.5">
                   <div className="flex flex-wrap items-center gap-1.5 bg-muted/60 p-1 rounded-xl">
@@ -2952,6 +3071,7 @@ function AttendancePage() {
                   />
                 )}
               </TabsContent>
+              )}
             </Tabs>
 
             {/* ========================================================================= */}
@@ -2972,7 +3092,7 @@ function AttendancePage() {
                 getScheduledShiftForDate={getScheduledShiftForDate}
                 evaluatePunctuality={evaluatePunctuality}
                 onInspectPunch={(emp, rec, date) => setInspectRecord({ emp, rec, date })}
-                onRegularizePunch={(emp, date, rec) => handleOpenRegularize(emp, date, rec)}
+                onRegularizePunch={canWriteAttendance ? (emp, date, rec) => handleOpenRegularize(emp, date, rec) : undefined}
               />
             )}
 
@@ -3119,6 +3239,388 @@ function AttendancePage() {
                       Close
                     </Button>
                   </DialogFooter>
+                </DialogContent>
+              </Dialog>
+            )}
+
+            {/* ========================================================================= */}
+            {/* 5b. DAY PUNCH HISTORY & WORKING HOURS MODAL                                */}
+            {/* ========================================================================= */}
+            {historyRecord && (
+              <Dialog open={!!historyRecord} onOpenChange={() => setHistoryRecord(null)}>
+                <DialogContent className="max-w-2xl max-h-[85vh] flex flex-col p-0 gap-0 rounded-2xl overflow-hidden">
+                  {(() => {
+                    const { emp, date } = historyRecord;
+                    const sameDayRecords = (attendance || []).filter(
+                      (a) =>
+                        a.date === date &&
+                        (a.employeeId === emp.id ||
+                          (emp.empCode && a.empCode === emp.empCode) ||
+                          a.employeeName === emp.name)
+                    );
+                    const normalizedRec =
+                      sameDayRecords.length > 0
+                        ? normalizeDayRecordForFirstLast(sameDayRecords, company)
+                        : historyRecord.rec;
+                    const resolved = resolveEffectiveRecordPunches(
+                      normalizedRec || historyRecord.rec,
+                      company,
+                      sameDayRecords.length > 0 ? sameDayRecords : historyRecord.rec ? [historyRecord.rec] : []
+                    );
+                    const allPunches = extractSortedPunchTimes(
+                      sameDayRecords.length > 0 ? sameDayRecords : historyRecord.rec ? [historyRecord.rec] : []
+                    );
+                    const scheduled = getScheduledShiftForDate(emp, date);
+                    const punct = evaluatePunctuality(normalizedRec, scheduled, emp, date);
+                    const sStartM = parseTimeMinutes(scheduled.shift.start);
+                    const sEndM = parseTimeMinutes(scheduled.shift.end);
+                    const isOvernight = sStartM >= 0 && sEndM >= 0 && sEndM < sStartM;
+                    const hrs = getRecordHours(
+                      normalizedRec,
+                      scheduled.shift.workingHours ?? company.workingHoursPerDay ?? 8,
+                      isOvernight
+                    );
+
+                    const effectiveIn = resolved.inTime || normalizedRec?.checkIn || normalizedRec?.clockIn;
+                    const effectiveOutRaw = resolved.outTime || normalizedRec?.checkOut || normalizedRec?.clockOut;
+                    const effectiveOut = isSyntheticAutoCloseOut(normalizedRec, effectiveOutRaw) ? undefined : effectiveOutRaw;
+
+                    const formatDurationFromMins = (mins: number) => {
+                      if (!Number.isFinite(mins) || mins <= 0) return "0m";
+                      const h = Math.floor(mins / 60);
+                      const m = Math.round(mins % 60);
+                      if (h === 0) return `${m}m`;
+                      if (m === 0) return `${h}h`;
+                      return `${h}h ${m}m`;
+                    };
+
+                    const stepHistoryDate = (deltaDays: number) => {
+                      const d = new Date(date + "T12:00:00Z");
+                      if (isNaN(d.getTime())) return;
+                      d.setUTCDate(d.getUTCDate() + deltaDays);
+                      setHistoryRecord({ emp, date: d.toISOString().slice(0, 10) });
+                    };
+
+                    const isFilo = Boolean(company.firstInLastOutEnabled);
+                    const hasMultiplePunches = allPunches.length > 2;
+                    const ignoredCount = isFilo && hasMultiplePunches ? allPunches.length - 2 : 0;
+
+                    return (
+                      <>
+                        <DialogHeader className="p-5 pb-4 border-b border-border bg-muted/20 shrink-0">
+                          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                            <div className="flex items-center gap-3 min-w-0">
+                              <div className="h-10 w-10 rounded-xl bg-teal-500/15 text-teal-600 dark:text-teal-400 border border-teal-500/25 flex items-center justify-center shrink-0">
+                                <History className="h-5 w-5" />
+                              </div>
+                              <div className="min-w-0">
+                                <DialogTitle className="text-base font-bold truncate">
+                                  Punch History · {emp.name}
+                                </DialogTitle>
+                                <DialogDescription className="text-xs flex items-center gap-2 flex-wrap">
+                                  <span className="font-mono">{emp.empCode || emp.id}</span>
+                                  <span>•</span>
+                                  <span>{emp.department || "General"}</span>
+                                  <span>•</span>
+                                  <span>{scheduled.shift.name || "General"} ({scheduled.shift.start || "09:00"} - {scheduled.shift.end || "18:00"})</span>
+                                </DialogDescription>
+                              </div>
+                            </div>
+
+                            {/* Prev/Next Day Switcher */}
+                            <div className="flex items-center gap-1 bg-background border border-border rounded-xl p-1 shrink-0 self-start sm:self-center">
+                              <Button
+                                type="button"
+                                variant="ghost"
+                                size="icon"
+                                className="h-7 w-7 rounded-lg"
+                                onClick={() => stepHistoryDate(-1)}
+                                title="Previous day"
+                              >
+                                <ChevronLeft className="h-4 w-4" />
+                              </Button>
+                              <Input
+                                type="date"
+                                value={date}
+                                onChange={(e) => e.target.value && setHistoryRecord({ emp, date: e.target.value })}
+                                className="h-7 w-[132px] border-0 bg-transparent text-xs font-semibold p-1 shadow-none focus-visible:ring-0"
+                              />
+                              <Button
+                                type="button"
+                                variant="ghost"
+                                size="icon"
+                                className="h-7 w-7 rounded-lg"
+                                onClick={() => stepHistoryDate(1)}
+                                title="Next day"
+                              >
+                                <ChevronRight className="h-4 w-4" />
+                              </Button>
+                            </div>
+                          </div>
+                        </DialogHeader>
+
+                        <div className="flex-1 overflow-y-auto p-5 space-y-4">
+                          {/* Mode & Status Banner */}
+                          <div className={cn(
+                            "flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl border text-xs",
+                            isFilo
+                              ? "bg-primary/5 border-primary/25 text-foreground"
+                              : "bg-muted/40 border-border text-foreground"
+                          )}>
+                            <div className="flex items-center gap-2">
+                              <Badge variant="outline" className={cn("text-[10px] font-semibold", isFilo ? "bg-primary/10 text-primary border-primary/30" : "")}>
+                                {isFilo ? "First IN / Last OUT Active" : "Standard Punch Mode"}
+                              </Badge>
+                              <span className="text-muted-foreground">
+                                {isFilo
+                                  ? hasMultiplePunches
+                                    ? `${allPunches.length} punches logged — ${ignoredCount} intermediate punch${ignoredCount > 1 ? "es" : ""} ignored.`
+                                    : "Only First IN and Last OUT count toward working hours & payroll."
+                                  : "Showing recorded daily check-in, check-out & intermediate punches."}
+                              </span>
+                            </div>
+                            <Badge variant="outline" className={cn("text-[11px] font-semibold", punct.color)}>
+                              {punct.label}
+                            </Badge>
+                          </div>
+
+                          {/* KPI Summary Row */}
+                          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                            <div className="p-3 rounded-xl border border-emerald-500/25 bg-emerald-500/5">
+                              <div className="text-[10px] font-semibold uppercase tracking-wider text-emerald-700 dark:text-emerald-400">
+                                {isFilo ? "First IN" : "Check-In"}
+                              </div>
+                              <div className="text-sm font-bold text-foreground mt-0.5">
+                                {effectiveIn ? formatTimeWithAmPm(effectiveIn) : "—"}
+                              </div>
+                            </div>
+
+                            <div className="p-3 rounded-xl border border-sky-500/25 bg-sky-500/5">
+                              <div className="text-[10px] font-semibold uppercase tracking-wider text-sky-700 dark:text-sky-400">
+                                {isFilo ? "Last OUT" : "Check-Out"}
+                              </div>
+                              <div className="text-sm font-bold text-foreground mt-0.5">
+                                {effectiveOut
+                                  ? formatTimeWithAmPm(effectiveOut)
+                                  : effectiveIn
+                                  ? "Working / Active"
+                                  : "—"}
+                              </div>
+                            </div>
+
+                            <div className="p-3 rounded-xl border border-primary/25 bg-primary/5">
+                              <div className="text-[10px] font-semibold uppercase tracking-wider text-primary">
+                                Total Hours Worked
+                              </div>
+                              <div className="text-sm font-bold text-foreground mt-0.5 flex items-center gap-1.5">
+                                <span>{hrs.hoursWorked > 0 ? `${hrs.hoursWorked} hrs` : "0.0 hrs"}</span>
+                                {hrs.isActive && (
+                                  <span className="text-[10px] px-1.5 py-0 rounded bg-emerald-500/15 text-emerald-600 font-semibold">
+                                    Live
+                                  </span>
+                                )}
+                              </div>
+                              {hrs.otHours > 0 && (
+                                <div className="text-[10px] font-semibold text-emerald-600 mt-0.5">
+                                  +{hrs.otHours}h Overtime
+                                </div>
+                              )}
+                            </div>
+
+                            <div className="p-3 rounded-xl border border-border bg-muted/30">
+                              <div className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+                                Punches Recorded
+                              </div>
+                              <div className="text-sm font-bold text-foreground mt-0.5">
+                                {allPunches.length} {allPunches.length === 1 ? "Punch" : "Punches"}
+                              </div>
+                              {ignoredCount > 0 && (
+                                <div className="text-[10px] font-medium text-amber-600 mt-0.5">
+                                  {ignoredCount} intermediate ignored
+                                </div>
+                              )}
+                            </div>
+                          </div>
+
+                          {/* Chronological Punch List */}
+                          <div className="rounded-xl border border-border bg-card overflow-hidden">
+                            <div className="px-4 py-2.5 bg-muted/40 border-b border-border flex items-center justify-between">
+                              <span className="text-xs font-semibold text-foreground flex items-center gap-1.5">
+                                <Clock className="h-3.5 w-3.5 text-primary" />
+                                Chronological Punch Timeline ({date})
+                              </span>
+                              <span className="text-[11px] text-muted-foreground">
+                                {allPunches.length > 0 ? `${allPunches.length} event(s)` : "No punches"}
+                              </span>
+                            </div>
+
+                            {allPunches.length === 0 ? (
+                              <div className="p-8 text-center text-muted-foreground space-y-1">
+                                <p className="text-sm font-medium">No punch events recorded on {date}</p>
+                                <p className="text-xs">Status: {punct.label}</p>
+                              </div>
+                            ) : (
+                              <div className="divide-y divide-border">
+                                {allPunches.map((pTime, idx) => {
+                                  const isFirst = idx === 0;
+                                  const isLast = idx === allPunches.length - 1 && allPunches.length >= 2;
+                                  const isIntermediate = !isFirst && !isLast;
+                                  const isIgnoredByFilo = isFilo && isIntermediate;
+
+                                  const curM = parsePunchTimeMinutes(pTime);
+                                  const prevM = idx > 0 ? parsePunchTimeMinutes(allPunches[idx - 1]) : -1;
+                                  const firstM = parsePunchTimeMinutes(allPunches[0]);
+                                  const deltaFromPrev =
+                                    curM >= 0 && prevM >= 0
+                                      ? curM >= prevM
+                                        ? curM - prevM
+                                        : curM + 1440 - prevM
+                                      : 0;
+                                  const elapsedFromFirst =
+                                    curM >= 0 && firstM >= 0 && idx > 0
+                                      ? curM >= firstM
+                                        ? curM - firstM
+                                        : curM + 1440 - firstM
+                                      : 0;
+
+                                  return (
+                                    <div
+                                      key={`${pTime}-${idx}`}
+                                      className={cn(
+                                        "px-4 py-3 flex items-center justify-between gap-3 transition-colors",
+                                        isIgnoredByFilo ? "bg-muted/20 opacity-75" : "hover:bg-muted/20"
+                                      )}
+                                    >
+                                      <div className="flex items-center gap-3 min-w-0">
+                                        <div
+                                          className={cn(
+                                            "h-7 w-7 rounded-full text-xs font-bold flex items-center justify-center shrink-0 border",
+                                            isFirst
+                                              ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 border-emerald-500/30"
+                                              : isLast
+                                              ? "bg-sky-500/15 text-sky-700 dark:text-sky-400 border-sky-500/30"
+                                              : isIgnoredByFilo
+                                              ? "bg-amber-500/10 text-amber-700 dark:text-amber-400 border-amber-500/30"
+                                              : "bg-muted text-muted-foreground border-border"
+                                          )}
+                                        >
+                                          #{idx + 1}
+                                        </div>
+                                        <div className="min-w-0">
+                                          <div className="flex items-center gap-2 flex-wrap">
+                                            <span className={cn("font-mono text-sm font-bold", isIgnoredByFilo && "line-through text-muted-foreground")}>
+                                              {formatTimeWithAmPm(pTime)}
+                                            </span>
+                                            {isFirst && (
+                                              <Badge variant="outline" className="text-[10px] px-1.5 py-0 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border-emerald-500/30 font-semibold">
+                                                {isFilo ? "First IN · Counted" : "First Punch (IN)"}
+                                              </Badge>
+                                            )}
+                                            {isLast && (
+                                              <Badge variant="outline" className="text-[10px] px-1.5 py-0 bg-sky-500/10 text-sky-700 dark:text-sky-400 border-sky-500/30 font-semibold">
+                                                {isFilo ? "Last OUT · Counted" : "Last Punch (OUT)"}
+                                              </Badge>
+                                            )}
+                                            {isIntermediate && (
+                                              <Badge
+                                                variant="outline"
+                                                className={cn(
+                                                  "text-[10px] px-1.5 py-0 font-semibold",
+                                                  isIgnoredByFilo
+                                                    ? "bg-amber-500/10 text-amber-700 dark:text-amber-300 border-amber-500/30"
+                                                    : "bg-muted text-muted-foreground border-border"
+                                                )}
+                                              >
+                                                {isIgnoredByFilo ? "Intermediate · Ignored (FILO)" : "Intermediate Punch"}
+                                              </Badge>
+                                            )}
+                                          </div>
+                                          <div className="text-[11px] text-muted-foreground mt-0.5 flex items-center gap-2 flex-wrap">
+                                            {idx > 0 && deltaFromPrev > 0 && (
+                                              <span>+{formatDurationFromMins(deltaFromPrev)} after previous punch</span>
+                                            )}
+                                            {isLast && elapsedFromFirst > 0 && (
+                                              <>
+                                                <span>•</span>
+                                                <span className="font-semibold text-foreground">
+                                                  Span: {formatDurationFromMins(elapsedFromFirst)}
+                                                </span>
+                                              </>
+                                            )}
+                                          </div>
+                                        </div>
+                                      </div>
+
+                                      <div className="flex items-center gap-1.5 shrink-0 flex-wrap justify-end">
+                                        {normalizedRec?.source === "BIOMETRIC_TERMINAL" && (
+                                          <Badge variant="outline" className="text-[10px] px-1.5 py-0">
+                                            Biometric
+                                          </Badge>
+                                        )}
+                                        {normalizedRec?.faceVerified && (
+                                          <Badge variant="outline" className="text-[10px] px-1.5 py-0 bg-sky-500/10 text-sky-600 border-sky-500/20">
+                                            Face Verified
+                                          </Badge>
+                                        )}
+                                        {(normalizedRec?.geofenceVerified || normalizedRec?.withinGeofence) && (
+                                          <Badge variant="outline" className="text-[10px] px-1.5 py-0 bg-emerald-500/10 text-emerald-600 border-emerald-500/20">
+                                            GPS
+                                          </Badge>
+                                        )}
+                                        {normalizedRec?.regularized && (
+                                          <Badge variant="outline" className="text-[10px] px-1.5 py-0 bg-amber-500/10 text-amber-600 border-amber-500/20">
+                                            Regularized
+                                          </Badge>
+                                        )}
+                                      </div>
+                                    </div>
+                                  );
+                                })}
+                              </div>
+                            )}
+                          </div>
+                        </div>
+
+                        <DialogFooter className="p-4 px-5 border-t border-border bg-muted/20 shrink-0 flex flex-row items-center justify-between sm:justify-between gap-2">
+                          <div className="flex items-center gap-2">
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              onClick={() => {
+                                const target = historyRecord;
+                                setHistoryRecord(null);
+                                if (target) setInspectRecord({ emp: target.emp, rec: normalizedRec, date: target.date });
+                              }}
+                              className="h-8 text-xs gap-1.5 rounded-lg"
+                            >
+                              <Camera className="h-3.5 w-3.5" />
+                              Inspect Photo / GPS
+                            </Button>
+                            {canWriteAttendance && (
+                              <Button
+                                type="button"
+                                variant="outline"
+                                size="sm"
+                                onClick={() => {
+                                  const target = historyRecord;
+                                  setHistoryRecord(null);
+                                  if (target) handleOpenRegularize(target.emp, target.date, normalizedRec);
+                                }}
+                                className="h-8 text-xs gap-1.5 rounded-lg text-amber-600 border-amber-500/30 hover:bg-amber-500/10"
+                              >
+                                <Edit3 className="h-3.5 w-3.5" />
+                                Edit / Regularize
+                              </Button>
+                            )}
+                          </div>
+                          <Button type="button" variant="default" size="sm" onClick={() => setHistoryRecord(null)} className="h-8 text-xs rounded-lg">
+                            Close
+                          </Button>
+                        </DialogFooter>
+                      </>
+                    );
+                  })()}
                 </DialogContent>
               </Dialog>
             )}

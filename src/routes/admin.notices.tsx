@@ -1,6 +1,7 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useState, useMemo, useEffect } from "react";
 import { useStore, getBackendUrl, type Notice, type NoticePriority, type NoticeAudienceScope } from "@/lib/store";
+import { useActiveRolePermissions } from "@/lib/roles-permissions";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -104,7 +105,12 @@ const PRESET_TEMPLATES = [
 ];
 
 export function NoticesPage({ isEmbedded = false }: { isEmbedded?: boolean } = {}) {
-  const { notices, addNotice, deleteNotice, updateNotice, company, employees, currentUser } = useStore();
+  const { notices, addNotice, deleteNotice, updateNotice, company, employees: rawEmployees, currentUser } = useStore();
+  const { canViewEmployeeRecord } = useActiveRolePermissions();
+  const employees = useMemo(
+    () => (rawEmployees || []).filter((e) => canViewEmployeeRecord(e)),
+    [rawEmployees, canViewEmployeeRecord]
+  );
 
   // Active view tab
   const [activeTab, setActiveTab] = useState<"broadcast" | "published">("broadcast");

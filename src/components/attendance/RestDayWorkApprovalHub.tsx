@@ -1,6 +1,7 @@
 import { cn } from "@/lib/utils";
 import React, { useMemo, useState } from "react";
 import { useStore, isActiveEmployee, type AttendanceRecord, type Employee, type ShiftType } from "@/lib/store";
+import { useActiveRolePermissions } from "@/lib/roles-permissions";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
@@ -43,15 +44,23 @@ export const RestDayWorkApprovalHub: React.FC<RestDayWorkApprovalHubProps> = ({
 }) => {
   const {
     employees: rawEmployees,
-    attendance,
+    attendance: rawAttendance,
     approveRestDayWork,
     rejectRestDayWork,
     upsertAttendance,
     updateEmployee,
     currentUser,
   } = useStore();
+  const { canViewEmployeeRecord } = useActiveRolePermissions();
 
-  const employees = useMemo(() => (rawEmployees || []).filter(isActiveEmployee), [rawEmployees]);
+  const employees = useMemo(
+    () => (rawEmployees || []).filter((e) => isActiveEmployee(e) && canViewEmployeeRecord(e)),
+    [rawEmployees, canViewEmployeeRecord]
+  );
+  const attendance = useMemo(
+    () => (rawAttendance || []).filter((a) => canViewEmployeeRecord(a)),
+    [rawAttendance, canViewEmployeeRecord]
+  );
 
   const [activeSubTab, setActiveSubTab] = useState<"approvals" | "permissions">("approvals");
   const [statusFilter, setStatusFilter] = useState<"all" | "pending" | "approved" | "rejected">("all");

@@ -1,6 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useStore, isMockEmployee, isFrozenEmployee, isActiveEmployee, resolveAttendanceProfile, getEmployeeBranchIds, isLeavePolicyEnabled, type Employee, type EmployeeDocument, type EducationDocument, type PriorEmployerDoc, type FamilyMember, type EducationEntry, type ExperienceEntry, type PredefinedRole, type BiometricDeviceMapping, type Device } from "@/lib/store";
+import { useStore, isMockEmployee, isFrozenEmployee, isActiveEmployee, resolveAttendanceProfile, getEmployeeBranchIds, isLeavePolicyEnabled, sortEmployeesInSequence, sortEmployeesByField, type EmployeeSortField, type Employee, type EmployeeDocument, type EducationDocument, type PriorEmployerDoc, type FamilyMember, type EducationEntry, type ExperienceEntry, type PredefinedRole, type BiometricDeviceMapping, type Device } from "@/lib/store";
 import { computePayroll, inr } from "@/lib/payroll";
 import { aiNotify } from "@/lib/ai-guide-bus";
 import { generateAppointmentPDF, generateAppointmentPDFBlob } from "@/lib/pdf";
@@ -33,6 +33,7 @@ import {
   FileSpreadsheet, Upload, Download, AlertTriangle, FileText, MapPin, Clock, Timer, Eye,
   KeyRound, RefreshCw, Copy, Check, Fingerprint, Database, ChevronDown, ShieldAlert,
   UserX, Snowflake, MoreHorizontal, RotateCcw, FileCheck, AlertCircle, Mail, MailCheck, UserCheck,
+  ArrowUpDown, ArrowUp, ArrowDown,
 } from "lucide-react";
 import { sendAppointmentLetterForEmployee } from "@/lib/appointment-letter-service";
 import {
@@ -250,7 +251,10 @@ function EmployeesPage() {
   } = useActiveRolePermissions();
 
   const employees = useMemo(
-    () => (rawEmployees || []).filter((e) => !isMockEmployee(e) && !isFrozenEmployee(e) && canViewEmployeeRecord(e)),
+    () =>
+      sortEmployeesInSequence(
+        (rawEmployees || []).filter((e) => !isMockEmployee(e) && !isFrozenEmployee(e) && canViewEmployeeRecord(e))
+      ),
     [rawEmployees, canViewEmployeeRecord]
   );
   const awolSummary = useAwolEvaluator();
@@ -299,6 +303,8 @@ function EmployeesPage() {
   const [actionKind, setActionKind] = useState<"exit" | "transfer" | "manual">("exit");
   const [statusFilter, setStatusFilter] = useState<"all" | "active" | "suspended" | "relieved" | "terminated" | "notice_period">("all");
   const [onboardingFilter, setOnboardingFilter] = useState<"all" | "completed" | "incomplete">("all");
+  const [sortBy, setSortBy] = useState<EmployeeSortField>("date_created");
+  const [sortDir, setSortDir] = useState<"asc" | "desc">("asc");
   const [inspectOnboardingEmp, setInspectOnboardingEmp] = useState<Employee | null>(null);
 
   const [activeTab, setActiveTab] = useState<"active" | "past">(() => {
@@ -334,12 +340,14 @@ function EmployeesPage() {
   const activeEmployeesList = useMemo(() => employees.filter(isActiveEmployee), [employees]);
 
   const pastEmployeesList = useMemo(() => {
-    return (rawEmployees || []).filter((e) => {
-      if (isMockEmployee(e)) return false;
-      if (!canViewEmployeeRecord(e)) return false;
-      const s = (e.status || "active").toLowerCase().trim();
-      return s === "suspended" || s === "relieved" || s === "releived" || s === "terminated" || s === "inactive" || s === "frozen" || s === "freezed";
-    });
+    return sortEmployeesInSequence(
+      (rawEmployees || []).filter((e) => {
+        if (isMockEmployee(e)) return false;
+        if (!canViewEmployeeRecord(e)) return false;
+        const s = (e.status || "active").toLowerCase().trim();
+        return s === "suspended" || s === "relieved" || s === "releived" || s === "terminated" || s === "inactive" || s === "frozen" || s === "freezed";
+      })
+    );
   }, [rawEmployees, canViewEmployeeRecord]);
   const overallOnboarding = useMemo(() => calculateOverallOnboarding(activeEmployeesList), [activeEmployeesList]);
 
@@ -402,8 +410,17 @@ function EmployeesPage() {
     } else if (onboardingFilter === "incomplete") {
       list = list.filter(({ completion }) => !completion.isComplete);
     }
-    return list;
-  }, [employeesWithCompletion, statusFilter, onboardingFilter]);
+    const sorted = sortEmployeesByField(
+      list.map((item) => item.employee),
+      sortBy,
+      sortDir
+    );
+    const completionById = new Map(list.map((item) => [item.employee.id, item.completion]));
+    return sorted.map((employee) => ({
+      employee,
+      completion: completionById.get(employee.id)!,
+    }));
+  }, [employeesWithCompletion, statusFilter, onboardingFilter, sortBy, sortDir]);
 
   // Status Change Dialog State
   const [statusChangeTarget, setStatusChangeTarget] = useState<{
@@ -794,15 +811,61 @@ function EmployeesPage() {
           ))}
         </div>
 
-        {onboardingFilter !== "all" && (
-          <div className="flex items-center gap-2 text-xs">
-            <span className="text-muted-foreground">Onboarding Filter:</span>
-            <Badge variant="secondary" className="gap-1">
-              <span>{onboardingFilter === "completed" ? "100% Onboarded" : "Incomplete Onboarding"}</span>
-              <X className="h-3 w-3 cursor-pointer" onClick={() => setOnboardingFilter("all")} />
-            </Badge>
+        <div className="flex flex-wrap items-center gap-2 ml-auto">
+          {onboardingFilter !== "all" && (
+            <div className="flex items-center gap-2 text-xs">
+              <span className="text-muted-foreground">Onboarding Filter:</span>
+              <Badge variant="secondary" className="gap-1">
+                <span>{onboardingFilter === "completed" ? "100% Onboarded" : "Incomplete Onboarding"}</span>
+                <X className="h-3 w-3 cursor-pointer" onClick={() => setOnboardingFilter("all")} />
+              </Badge>
+            </div>
+          )}
+
+          {/* Sort / Sequence Filter Control */}
+          <div className="flex items-center gap-1.5 bg-muted/40 border border-border rounded-xl p-1">
+            <span className="text-[11px] text-muted-foreground font-medium pl-2 flex items-center gap-1">
+              <ArrowUpDown className="h-3 w-3 text-primary" />
+              Sort:
+            </span>
+            <Select
+              value={sortBy}
+              onValueChange={(v) => {
+                const next = v as EmployeeSortField;
+                setSortBy(next);
+                setSortDir(next === "date_modified" ? "desc" : "asc");
+              }}
+            >
+              <SelectTrigger className="h-7 w-[140px] border-0 bg-background text-xs font-medium rounded-lg shadow-2xs focus:ring-1">
+                <SelectValue placeholder="Sort by" />
+              </SelectTrigger>
+              <SelectContent align="end">
+                <SelectItem value="date_created">Date created</SelectItem>
+                <SelectItem value="name">Name</SelectItem>
+                <SelectItem value="emp_id">Emp ID</SelectItem>
+                <SelectItem value="date_modified">Date Modified</SelectItem>
+              </SelectContent>
+            </Select>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              onClick={() => setSortDir((prev) => (prev === "asc" ? "desc" : "asc"))}
+              className="h-7 w-7 rounded-lg text-muted-foreground hover:text-foreground hover:bg-background"
+              title={
+                sortDir === "asc"
+                  ? "Ascending order (click to reverse)"
+                  : "Descending order (click to reverse)"
+              }
+            >
+              {sortDir === "asc" ? (
+                <ArrowUp className="h-3.5 w-3.5 text-primary" />
+              ) : (
+                <ArrowDown className="h-3.5 w-3.5 text-primary" />
+              )}
+            </Button>
           </div>
-        )}
+        </div>
       </div>
 
       {/* Notice Period Guidance Banner */}

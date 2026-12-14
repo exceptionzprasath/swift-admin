@@ -1,6 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useMemo, useState } from "react";
 import { useStore, type DocRequest, canRoleApproveDocument } from "@/lib/store";
+import { useActiveRolePermissions } from "@/lib/roles-permissions";
 import { inr } from "@/lib/payroll";
 import { generateSalarySlipPDF } from "@/lib/pdf";
 import { PayslipTemplateView } from "@/components/payroll/PayslipTemplateView";
@@ -38,15 +39,28 @@ const CATEGORIES: LetterCategory[] = [
 
 function DocumentsPage() {
   const {
-    employees, company, payrolls, docAssets,
-    approvalMatrix, docRequests, currentUser, roles,
+    employees: rawEmployees, company, payrolls: rawPayrolls, docAssets,
+    approvalMatrix, docRequests: rawDocRequests, currentUser, roles,
     setApprovalChain, createDocRequest, actOnDocStep, forwardDocStep, deleteDocRequest,
   } = useStore();
+  const { canViewEmployeeRecord, canViewPayroll } = useActiveRolePermissions();
+  const employees = useMemo(
+    () => (rawEmployees || []).filter((e) => canViewEmployeeRecord(e)),
+    [rawEmployees, canViewEmployeeRecord]
+  );
+  const payrolls = useMemo(
+    () => (canViewPayroll ? (rawPayrolls || []).filter((p) => canViewEmployeeRecord(p)) : []),
+    [rawPayrolls, canViewEmployeeRecord, canViewPayroll]
+  );
+  const docRequests = useMemo(
+    () => (rawDocRequests || []).filter((d) => canViewEmployeeRecord(d)),
+    [rawDocRequests, canViewEmployeeRecord]
+  );
   const [templates, setTemplates] = useState<LetterTemplate[]>(DEFAULT_TEMPLATES);
   const [query, setQuery] = useState("");
   const [activeTab, setActiveTab] = useState<"letters" | "approvals" | "payslips">("letters");
 
-  const currentEmp = currentUser?.employeeId ? employees.find((e) => e.id === currentUser.employeeId) : null;
+  const currentEmp = currentUser?.employeeId ? (rawEmployees || []).find((e) => e.id === currentUser.employeeId) : null;
   const currentRole = currentEmp ? (roles || []).find((r) => r.id === currentEmp.roleId || r.name === currentEmp.roleName) : null;
 
   // Request-approval dialog state
@@ -284,7 +298,9 @@ function DocumentsPage() {
             Approvals
             {pendingCount > 0 && <Badge variant="secondary" className="ml-2">{pendingCount}</Badge>}
           </TabsTrigger>
-          <TabsTrigger value="payslips">Salary Slips ({payrolls.length})</TabsTrigger>
+          {canViewPayroll && (
+            <TabsTrigger value="payslips">Salary Slips ({payrolls.length})</TabsTrigger>
+          )}
         </TabsList>
 
         <TabsContent value="letters" className="space-y-6 mt-4">

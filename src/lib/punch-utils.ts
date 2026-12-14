@@ -140,3 +140,36 @@ export function resolveEffectiveRecordPunches(
     usedFirstInLastOut: false,
   };
 }
+
+/**
+ * Safely calculates duration in hours and overtime from IN / OUT timestamps.
+ * Prevents same-minute or tiny clock-drift negative differences (0 to -60 min)
+ * from wrapping around +24h unless the shift itself is explicitly overnight.
+ */
+export function computeSafePunchDurationAndOt(
+  inTime?: string,
+  outTime?: string,
+  standardHours: number = 8,
+  isOvernightShift: boolean = false
+): { hoursWorked: number; otHours: number } {
+  if (!inTime || !outTime) return { hoursWorked: 0, otHours: 0 };
+  const inMins = parsePunchTimeMinutes(inTime);
+  const outMins = parsePunchTimeMinutes(outTime);
+  if (inMins < 0 || outMins < 0) return { hoursWorked: 0, otHours: 0 };
+
+  let diffMins = outMins - inMins;
+  if (diffMins < 0) {
+    if (isOvernightShift || diffMins < -60) {
+      diffMins += 24 * 60;
+    } else {
+      return { hoursWorked: 0, otHours: 0 };
+    }
+  }
+  if (diffMins <= 0) return { hoursWorked: 0, otHours: 0 };
+
+  const hoursWorked = Math.round((diffMins / 60) * 10) / 10;
+  const stdH = Number(standardHours) > 0 ? Number(standardHours) : 8;
+  const otHours = hoursWorked > stdH ? Math.round((hoursWorked - stdH) * 10) / 10 : 0;
+  return { hoursWorked, otHours };
+}
+

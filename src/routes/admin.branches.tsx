@@ -1,6 +1,7 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useRef, useMemo } from "react";
 import { useStore, getEmployeeBranchIds, type Branch } from "@/lib/store";
+import { useActiveRolePermissions } from "@/lib/roles-permissions";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -71,7 +72,12 @@ const empty: Omit<Branch, "id"> = {
 const MAC_REGEX = /^([0-9A-Fa-f]{2}[:-]){5}([0-9A-Fa-f]{2})$/;
 
 export function BranchesPage({ isEmbedded = false }: { isEmbedded?: boolean } = {}) {
-  const { company, employees, addBranch, updateBranch, deleteBranch, updateEmployee } = useStore();
+  const { company, employees: rawEmployees, addBranch, updateBranch, deleteBranch, updateEmployee } = useStore();
+  const { canViewEmployeeRecord } = useActiveRolePermissions();
+  const employees = useMemo(
+    () => (rawEmployees || []).filter((e) => canViewEmployeeRecord(e)),
+    [rawEmployees, canViewEmployeeRecord]
+  );
   const branches = company.branches ?? [];
   const [open, setOpen] = useState(false);
   const [editing, setEditing] = useState<Branch | null>(null);

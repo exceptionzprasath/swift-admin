@@ -41,6 +41,7 @@ import {
 } from "@/components/ui/select";
 import { toast } from "sonner";
 import { useStore } from "@/lib/store";
+import { useActiveRolePermissions } from "@/lib/roles-permissions";
 import { ComingSoonOverlay } from "@/components/coming-soon-overlay";
 
 export const Route = createFileRoute("/admin/assets")({
@@ -181,7 +182,20 @@ const ASSET_INVENTORY: AssetRecord[] = [
 ];
 
 function AssetsPage() {
-  const { employees } = useStore();
+  const { employees: rawEmployees } = useStore();
+  const { canViewEmployeeRecord, hierarchyRestricted } = useActiveRolePermissions();
+  const employees = useMemo(
+    () => (rawEmployees || []).filter((e) => canViewEmployeeRecord(e)),
+    [rawEmployees, canViewEmployeeRecord]
+  );
+  const scopedInventory = useMemo(() => {
+    if (!hierarchyRestricted) return ASSET_INVENTORY;
+    return ASSET_INVENTORY.filter(
+      (ast) =>
+        Boolean(ast.assignedEmpCode || ast.assignedTo) &&
+        canViewEmployeeRecord({ empCode: ast.assignedEmpCode || undefined, employeeName: ast.assignedTo || undefined })
+    );
+  }, [hierarchyRestricted, canViewEmployeeRecord]);
   const [activeTab, setActiveTab] = useState<AssetCategory>("all");
   const [searchQuery, setSearchQuery] = useState("");
   const [newModalOpen, setNewModalOpen] = useState(false);
@@ -198,7 +212,7 @@ function AssetsPage() {
   const [newValue, setNewValue] = useState("");
 
   const filteredAssets = useMemo(() => {
-    return ASSET_INVENTORY.filter((ast) => {
+    return scopedInventory.filter((ast) => {
       const matchesTab = activeTab === "all" || ast.category === activeTab;
       const matchesSearch =
         ast.assetTag.toLowerCase().includes(searchQuery.toLowerCase()) ||
@@ -208,15 +222,15 @@ function AssetsPage() {
         ast.branch.toLowerCase().includes(searchQuery.toLowerCase());
       return matchesTab && matchesSearch;
     });
-  }, [activeTab, searchQuery]);
+  }, [scopedInventory, activeTab, searchQuery]);
 
   const stats = useMemo(() => {
-    const total = ASSET_INVENTORY.length;
-    const allocated = ASSET_INVENTORY.filter((a) => a.assignedTo !== null).length;
-    const inStock = ASSET_INVENTORY.filter((a) => a.assignedTo === null).length;
-    const maintenance = ASSET_INVENTORY.filter((a) => a.condition === "maintenance").length;
+    const total = scopedInventory.length;
+    const allocated = scopedInventory.filter((a) => a.assignedTo !== null).length;
+    const inStock = scopedInventory.filter((a) => a.assignedTo === null).length;
+    const maintenance = scopedInventory.filter((a) => a.condition === "maintenance").length;
     return { total, allocated, inStock, maintenance };
-  }, []);
+  }, [scopedInventory]);
 
   const handleAllocate = () => {
     if (!targetEmp) {

@@ -109,6 +109,126 @@ export function isActiveEmployee(emp: Partial<Employee> | null | undefined): boo
   );
 }
 
+function parseEmpCodeSequence(empCode?: string): { num: number | null; code: string } {
+  const code = String(empCode || "").trim();
+  if (!code) return { num: null, code: "" };
+  const match = code.match(/(\d+)$/);
+  return {
+    num: match ? parseInt(match[1], 10) : null,
+    code,
+  };
+}
+
+/**
+ * Deterministic ascending sequence comparator for employees:
+ * 1. Employees added with explicit creation order (`createdSeq` / `createdAt`) always appear
+ *    after legacy records without timestamps, ordered oldest-first so lastly added stays last.
+ * 2. Legacy records without creation metadata sort by trailing numeric sequence in `empCode`
+ *    (e.g. INKD001 -> INKD002 -> ... -> INKE006 -> ... -> INKD010), then natural code/name/id.
+ */
+export function compareEmployeesInSequence(
+  a: Partial<Employee> | null | undefined,
+  b: Partial<Employee> | null | undefined
+): number {
+  if (!a && !b) return 0;
+  if (!a) return -1;
+  if (!b) return 1;
+
+  const aSeq = typeof a.createdSeq === "number" && Number.isFinite(a.createdSeq) ? a.createdSeq : null;
+  const bSeq = typeof b.createdSeq === "number" && Number.isFinite(b.createdSeq) ? b.createdSeq : null;
+  const aTimeRaw = a.createdAt ? Date.parse(a.createdAt) : NaN;
+  const bTimeRaw = b.createdAt ? Date.parse(b.createdAt) : NaN;
+  const aTime = Number.isFinite(aTimeRaw) ? aTimeRaw : null;
+  const bTime = Number.isFinite(bTimeRaw) ? bTimeRaw : null;
+
+  const aHasCreation = aSeq !== null || aTime !== null;
+  const bHasCreation = bSeq !== null || bTime !== null;
+
+  if (aHasCreation !== bHasCreation) {
+    return aHasCreation ? 1 : -1;
+  }
+
+  if (aHasCreation && bHasCreation) {
+    if (aSeq !== null && bSeq !== null && aSeq !== bSeq) {
+      return aSeq - bSeq;
+    }
+    if (aTime !== null && bTime !== null && aTime !== bTime) {
+      return aTime - bTime;
+    }
+    if (aSeq !== null && bSeq === null) return -1;
+    if (aSeq === null && bSeq !== null) return 1;
+  }
+
+  const aParsed = parseEmpCodeSequence(a.empCode);
+  const bParsed = parseEmpCodeSequence(b.empCode);
+  if (aParsed.num !== null && bParsed.num !== null && aParsed.num !== bParsed.num) {
+    return aParsed.num - bParsed.num;
+  }
+  if (aParsed.num !== null && bParsed.num === null) return -1;
+  if (aParsed.num === null && bParsed.num !== null) return 1;
+
+  const codeCmp = aParsed.code.localeCompare(bParsed.code, undefined, { numeric: true, sensitivity: "base" });
+  if (codeCmp !== 0) return codeCmp;
+
+  const nameCmp = String(a.name || "").localeCompare(String(b.name || ""), undefined, { sensitivity: "base" });
+  if (nameCmp !== 0) return nameCmp;
+
+  return String(a.id || "").localeCompare(String(b.id || ""));
+}
+
+export function sortEmployeesInSequence<T extends Partial<Employee>>(list: T[]): T[] {
+  return [...(list || [])].sort(compareEmployeesInSequence);
+}
+
+export type EmployeeSortField = "date_created" | "name" | "emp_id" | "date_modified";
+
+export function sortEmployeesByField<T extends Partial<Employee>>(
+  list: T[],
+  field: EmployeeSortField,
+  direction: "asc" | "desc" = "asc"
+): T[] {
+  const dir = direction === "desc" ? -1 : 1;
+  return [...(list || [])].sort((a, b) => {
+    if (field === "name") {
+      const cmp = String(a?.name || "").localeCompare(String(b?.name || ""), undefined, {
+        numeric: true,
+        sensitivity: "base",
+      });
+      if (cmp !== 0) return cmp * dir;
+      return compareEmployeesInSequence(a, b);
+    }
+
+    if (field === "emp_id") {
+      const aCode = String(a?.empCode || a?.id || "").trim();
+      const bCode = String(b?.empCode || b?.id || "").trim();
+      const cmp = aCode.localeCompare(bCode, undefined, { numeric: true, sensitivity: "base" });
+      if (cmp !== 0) return cmp * dir;
+      return compareEmployeesInSequence(a, b);
+    }
+
+    if (field === "date_modified") {
+      const getModifiedMs = (emp?: Partial<Employee> | null): number | null => {
+        if (!emp) return null;
+        const candidate = emp.updatedAt || emp.createdAt || emp.appointmentLetterSentAt || emp.portalActivatedAt;
+        if (!candidate) return null;
+        const ms = Date.parse(candidate);
+        return Number.isFinite(ms) ? ms : null;
+      };
+      const aMs = getModifiedMs(a);
+      const bMs = getModifiedMs(b);
+      if (aMs !== null && bMs !== null && aMs !== bMs) {
+        return (aMs - bMs) * dir;
+      }
+      if (aMs !== null && bMs === null) return direction === "desc" ? -1 : 1;
+      if (aMs === null && bMs !== null) return direction === "desc" ? 1 : -1;
+      return compareEmployeesInSequence(a, b) * dir;
+    }
+
+    // "date_created"
+    return compareEmployeesInSequence(a, b) * dir;
+  });
+}
+
 
 
 export function isMockAttendance(att: Partial<AttendanceRecord> | null | undefined): boolean {
@@ -959,6 +1079,9 @@ export type Employee = {
   appointmentLetterSentAt?: string;
   leaveBalances?: Record<string, number>;
   qualifyingWorkingDaysCounter?: number;
+  createdAt?: string;
+  createdSeq?: number;
+  updatedAt?: string;
 };
 
 export type BiometricDeviceMapping = {
@@ -3106,7 +3229,7 @@ export const useStore = create<State>()(
 
             // Authoritative employee list from database (purging any legacy mock employees)
             const rawEmployees: Employee[] = Array.isArray(data.employees) ? data.employees : [];
-            const cleanEmployees = rawEmployees.filter((e) => !isMockEmployee(e));
+            const cleanEmployees = sortEmployeesInSequence(rawEmployees.filter((e) => !isMockEmployee(e)));
             const rawAttendance: AttendanceRecord[] = Array.isArray(loadedAttendance) ? loadedAttendance : [];
             const cleanAttendance = rawAttendance.filter((a) => !isMockAttendance(a));
 
@@ -3442,6 +3565,11 @@ export const useStore = create<State>()(
           : (e.branchId ? [e.branchId] : []);
         const primaryBranchId = e.branchId || normalizedBranchIds[0] || undefined;
         const resolved = resolveAttendanceProfile({ ...e, branchId: primaryBranchId, branchIds: normalizedBranchIds }, company);
+        const nextCreatedSeq = st.employees.reduce(
+          (max, x) => Math.max(max, typeof x.createdSeq === "number" && Number.isFinite(x.createdSeq) ? x.createdSeq : 0),
+          0
+        ) + 1;
+        const createdAtNow = e.createdAt || new Date().toISOString();
         const emp: Employee = {
           ...e,
           id: crypto.randomUUID(),
@@ -3449,8 +3577,11 @@ export const useStore = create<State>()(
           branchIds: normalizedBranchIds.length > 0 ? normalizedBranchIds : undefined,
           shiftId: e.shiftId || resolved.shiftId,
           attendanceProfile: resolved,
+          createdAt: createdAtNow,
+          createdSeq: e.createdSeq ?? nextCreatedSeq,
+          updatedAt: e.updatedAt || createdAtNow,
         };
-        set((s) => ({ employees: [...s.employees, emp] }));
+        set((s) => ({ employees: sortEmployeesInSequence([...s.employees, emp]) }));
 
         const tenantId = useAuth.getState().activeTenantId;
         if (tenantId && !tenantId.startsWith("demo-tenant-")) {
@@ -3633,7 +3764,18 @@ export const useStore = create<State>()(
         const before = st.employees.find((e) => e.id === id);
 
         // Normalize patch branchIds / branchId if present
-        let normalizedPatch: Partial<Employee> = { ...patch };
+        let normalizedPatch: Partial<Employee> = {
+          ...patch,
+          updatedAt: patch.updatedAt || new Date().toISOString(),
+        };
+        if (before) {
+          if (normalizedPatch.createdAt === undefined && before.createdAt !== undefined) {
+            normalizedPatch.createdAt = before.createdAt;
+          }
+          if (normalizedPatch.createdSeq === undefined && before.createdSeq !== undefined) {
+            normalizedPatch.createdSeq = before.createdSeq;
+          }
+        }
         if ("branchIds" in patch && patch.branchIds !== undefined) {
           const bIds = Array.isArray(patch.branchIds) ? patch.branchIds : [];
           normalizedPatch.branchIds = bIds;

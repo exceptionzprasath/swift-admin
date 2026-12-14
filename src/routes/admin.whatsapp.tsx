@@ -1,6 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useState, useEffect, useMemo } from "react";
 import { useStore, getBackendUrl } from "@/lib/store";
+import { useActiveRolePermissions } from "@/lib/roles-permissions";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -168,7 +169,12 @@ const DEFAULT_TEMPLATES: WhatsAppTemplate[] = [
 ];
 
 function WhatsappPage() {
-  const employees = useStore((s) => s.employees || []);
+  const rawEmployees = useStore((s) => s.employees || []);
+  const { canViewEmployeeRecord } = useActiveRolePermissions();
+  const employees = useMemo(
+    () => rawEmployees.filter((e) => canViewEmployeeRecord(e)),
+    [rawEmployees, canViewEmployeeRecord]
+  );
 
   const [activeTab, setActiveTab] = useState("testing");
   const [selectedTemplate, setSelectedTemplate] = useState<WhatsAppTemplate>(DEFAULT_TEMPLATES[0]);

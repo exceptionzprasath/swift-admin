@@ -7,7 +7,8 @@ import {
   type ShiftType,
 } from "@/lib/store";
 import { useAuth } from "@/lib/auth";
-import { resolveEffectiveRecordPunches } from "@/lib/punch-utils";
+import { useActiveRolePermissions } from "@/lib/roles-permissions";
+import { resolveEffectiveRecordPunches, computeSafePunchDurationAndOt, isSyntheticAutoCloseOut, parsePunchTimeMinutes } from "@/lib/punch-utils";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
@@ -93,7 +94,7 @@ export const OtApprovalsHub: React.FC<OtApprovalsHubProps> = ({
 }) => {
   const {
     employees: rawEmployees,
-    attendance,
+    attendance: rawAttendance,
     company,
     payrolls,
     addPayroll,
@@ -105,11 +106,19 @@ export const OtApprovalsHub: React.FC<OtApprovalsHubProps> = ({
     resetOtRecord,
   } = useStore();
   const { user } = useAuth();
+  const { canViewEmployeeRecord } = useActiveRolePermissions();
 
   const [isOtSettingsOpen, setIsOtSettingsOpen] = useState(false);
   const [savingOtSettings, setSavingOtSettings] = useState(false);
 
-  const employees = useMemo(() => (rawEmployees || []).filter(isActiveEmployee), [rawEmployees]);
+  const employees = useMemo(
+    () => (rawEmployees || []).filter((e) => isActiveEmployee(e) && canViewEmployeeRecord(e)),
+    [rawEmployees, canViewEmployeeRecord]
+  );
+  const attendance = useMemo(
+    () => (rawAttendance || []).filter((a) => canViewEmployeeRecord(a)),
+    [rawAttendance, canViewEmployeeRecord]
+  );
 
   // Main Sub-Tab: "overtime" vs "rest-day"
   const [subTab, setSubTab] = useState<"overtime" | "rest-day">("overtime");
@@ -203,45 +212,44 @@ export const OtApprovalsHub: React.FC<OtApprovalsHubProps> = ({
         };
       });
 
-      normalizedMonthAtt.forEach((a) => {
-        let dayOt = 0;
-        let workedH = 0;
-        const inTime = a.checkIn || a.clockIn;
-        const outTime = a.checkOut || a.clockOut;
+      const nowLocal = new Date();
+      const todayLocalStr = `${nowLocal.getFullYear()}-${String(nowLocal.getMonth() + 1).padStart(2, "0")}-${String(nowLocal.getDate()).padStart(2, "0")}`;
 
-        if (!company.firstInLastOutEnabled && a.otHours !== undefined && a.otHours !== null) {
-          dayOt = Number(a.otHours) || 0;
+      normalizedMonthAtt.forEach((a) => {
+        const stLower = String(a.status || "").toLowerCase().trim();
+        if (stLower === "absent" || stLower === "leave" || stLower === "informed_leave" || stLower === "il") {
+          return;
+        }
+        const inTime = a.checkIn || a.clockIn;
+        const rawOut = a.checkOut || a.clockOut;
+        const isSynthetic22 = isSyntheticAutoCloseOut(a, rawOut);
+        const outTime = isSynthetic22 ? undefined : rawOut;
+        const isPastMissedOut = Boolean(inTime && !outTime && a.date && a.date < todayLocalStr && !a.regularized);
+        if (isSynthetic22 || a.isMissedCheckout || isPastMissedOut) {
+          return;
         }
 
+        const scheduled = getScheduledShiftForDate(emp, a.date);
+        const sStartM = parsePunchTimeMinutes(scheduled.shift?.start || empShift?.start);
+        const sEndM = parsePunchTimeMinutes(scheduled.shift?.end || empShift?.end);
+        const isOvernightShift = sStartM >= 0 && sEndM >= 0 && sEndM < sStartM;
+        const effectiveStdH = Number(scheduled.shift?.workingHours ?? stdH) || 8;
+
+        let dayOt = 0;
+        let workedH = 0;
+
         if (inTime && outTime) {
-          try {
-            const parseT = (s: string): number => {
-              const cleaned = s.trim().toLowerCase();
-              const m = cleaned.match(/^(\d{1,2}):(\d{2})\s*(am|pm)?$/i);
-              if (!m) return -1;
-              let h = parseInt(m[1], 10);
-              const mins = parseInt(m[2], 10);
-              const mer = m[3]?.toLowerCase();
-              if (mer === "pm" && h < 12) h += 12;
-              if (mer === "am" && h === 12) h = 0;
-              return h * 60 + mins;
-            };
-            const inM = parseT(inTime);
-            const outM = parseT(outTime);
-            if (inM >= 0 && outM >= 0) {
-              let diffM = outM - inM;
-              if (diffM <= 0) diffM += 24 * 60;
-              workedH = Math.round((diffM / 60) * 10) / 10;
-              if (company.firstInLastOutEnabled || a.otHours === undefined || a.otHours === null) {
-                dayOt = workedH > stdH ? Math.round((workedH - stdH) * 10) / 10 : 0;
-              }
-            }
-          } catch {}
-        } else if (a.hoursWorked) {
-          workedH = Number(a.hoursWorked) || 0;
-          if (company.firstInLastOutEnabled || a.otHours === undefined || a.otHours === null) {
-            dayOt = workedH > stdH ? Math.round((workedH - stdH) * 10) / 10 : 0;
+          const calc = computeSafePunchDurationAndOt(inTime, outTime, effectiveStdH, isOvernightShift);
+          workedH = calc.hoursWorked;
+          dayOt = calc.otHours;
+          if (!company.firstInLastOutEnabled && a.otHours !== undefined && a.otHours !== null) {
+            dayOt = Number(a.otHours) || 0;
           }
+        } else if (!inTime && !outTime && a.hoursWorked) {
+          workedH = Number(a.hoursWorked) || 0;
+          dayOt = a.otHours !== undefined && a.otHours !== null
+            ? Number(a.otHours) || 0
+            : workedH > effectiveStdH ? Math.round((workedH - effectiveStdH) * 10) / 10 : 0;
         }
 
         const isSun = a.date && new Date(a.date + "T12:00:00Z").getUTCDay() === 0;
@@ -249,10 +257,8 @@ export const OtApprovalsHub: React.FC<OtApprovalsHubProps> = ({
 
         // Include if this date has OT hours or explicit otStatus
         if (dayOt > 0 || a.otStatus || (isRest && workedH > 0)) {
-          const effectiveRawOt = dayOt > 0 ? dayOt : Math.max(0, workedH - stdH);
+          const effectiveRawOt = dayOt > 0 ? dayOt : Math.max(0, workedH - effectiveStdH);
           if (effectiveRawOt <= 0 && !a.otStatus) return;
-
-          const scheduled = getScheduledShiftForDate(emp, a.date);
           const shiftName = scheduled.shift?.name || emp.shift || "General Shift";
           const shiftTimings =
             scheduled.shift?.start && scheduled.shift?.end

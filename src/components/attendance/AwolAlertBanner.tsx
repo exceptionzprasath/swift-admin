@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { useStore, type Employee } from "@/lib/store";
+import { useActiveRolePermissions } from "@/lib/roles-permissions";
 import { evaluateCompanyAwol, type EmployeeAwolEvaluation } from "@/lib/awol";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -24,6 +25,8 @@ export function useAwolEvaluator() {
     company,
     updateEmployee,
   } = useStore();
+  const { isSuperAdminOrOwner, canWriteModule } = useActiveRolePermissions();
+  const canAutoManageAwol = isSuperAdminOrOwner || canWriteModule("employees");
 
   const awolSummary = useMemo(
     () =>
@@ -40,7 +43,7 @@ export function useAwolEvaluator() {
 
   // Sync employee AWOL flags & execute Auto-Terminate when enabled
   useEffect(() => {
-    if (!company.awolControlEnabled || !company.awolTerminationEnabled) return;
+    if (!canAutoManageAwol || !company.awolControlEnabled || !company.awolTerminationEnabled) return;
 
     const todayIso = new Date().toISOString();
     const todayDateStr = todayIso.slice(0, 10);
@@ -89,6 +92,7 @@ export function useAwolEvaluator() {
       }
     }
   }, [
+    canAutoManageAwol,
     awolSummary.byEmployeeId,
     company.awolControlEnabled,
     company.awolTerminationEnabled,
@@ -135,11 +139,20 @@ export const EmployeeAwolBadge: React.FC<{
 
 export const AwolAlertBanner: React.FC = () => {
   const { company, updateEmployee } = useStore();
+  const { canViewEmployeeRecord, isSuperAdminOrOwner, canWriteModule } = useActiveRolePermissions();
   const awolSummary = useAwolEvaluator();
   const [reviewOpen, setReviewOpen] = useState(false);
 
-  const flagged = awolSummary.flaggedEmployees;
-  if (!company.awolControlEnabled || !company.awolTerminationEnabled || flagged.length === 0) {
+  const flagged = useMemo(
+    () => awolSummary.flaggedEmployees.filter((item) => canViewEmployeeRecord(item.employee)),
+    [awolSummary.flaggedEmployees, canViewEmployeeRecord]
+  );
+  if (
+    (!isSuperAdminOrOwner && !canWriteModule("attendance") && !canWriteModule("employees")) ||
+    !company.awolControlEnabled ||
+    !company.awolTerminationEnabled ||
+    flagged.length === 0
+  ) {
     return null;
   }
 

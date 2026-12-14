@@ -5,6 +5,7 @@ import {
   type GrievanceTicket,
   type GrievanceMessage,
 } from "@/lib/store";
+import { useActiveRolePermissions } from "@/lib/roles-permissions";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -31,7 +32,16 @@ function initials(name: string) {
 }
 
 function GrievancesPage() {
-  const { grievances, addGrievance, updateGrievance, addGrievanceMessage, employees, currentUser, company } = useStore();
+  const { grievances: rawGrievances, addGrievance, updateGrievance, addGrievanceMessage, employees: rawEmployees, currentUser, company } = useStore();
+  const { canViewEmployeeRecord } = useActiveRolePermissions();
+  const employees = useMemo(
+    () => (rawEmployees || []).filter((e) => canViewEmployeeRecord(e)),
+    [rawEmployees, canViewEmployeeRecord]
+  );
+  const grievances = useMemo(
+    () => (rawGrievances || []).filter((g) => canViewEmployeeRecord({ employeeId: g.employeeId, employeeName: g.employeeName })),
+    [rawGrievances, canViewEmployeeRecord]
+  );
 
   const [viewMode, setViewMode] = useState<"table" | "cards">("table");
 

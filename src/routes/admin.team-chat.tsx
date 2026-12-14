@@ -16,6 +16,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, Di
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { useAuth } from "@/lib/auth";
 import { useStore, getBackendUrl } from "@/lib/store";
+import { useActiveRolePermissions } from "@/lib/roles-permissions";
 import {
   type TeamGroup,
   type TeamGroupMessage,
@@ -217,13 +218,18 @@ function VoiceMessagePlayer({
 
 export function AdminTeamChatPage({ isEmbedded = false }: { isEmbedded?: boolean } = {}) {
   const { user, activeTenantId } = useAuth();
-  const { company, employees } = useStore();
+  const { company, employees: rawEmployees } = useStore();
+  const { canViewEmployeeRecord } = useActiveRolePermissions();
+  const employees = useMemo(
+    () => (rawEmployees || []).filter((e) => canViewEmployeeRecord(e)),
+    [rawEmployees, canViewEmployeeRecord]
+  );
   const effectiveTenantId = activeTenantId || (company as any)?.id || "10300b23-e442-41f0-a3fa-383e5e5a18c3";
 
   // Current admin details (matching company employee if available)
   const matchingEmployee = useMemo(() => {
-    return employees.find((e) => e.email?.toLowerCase() === user?.email?.toLowerCase());
-  }, [employees, user?.email]);
+    return (rawEmployees || []).find((e) => e.email?.toLowerCase() === user?.email?.toLowerCase());
+  }, [rawEmployees, user?.email]);
 
   const adminId = matchingEmployee?.id || user?.id || "admin";
   const adminName = matchingEmployee?.name || (company?.name ? `${company.name} Admin` : "Admin");

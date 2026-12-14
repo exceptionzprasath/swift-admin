@@ -3,6 +3,7 @@ import { useState, useRef, useEffect, useMemo } from "react";
 import { useServerFn } from "@tanstack/react-start";
 import { useStore } from "@/lib/store";
 import { useAuth } from "@/lib/auth";
+import { useActiveRolePermissions } from "@/lib/roles-permissions";
 import { resolveUserContext } from "@/lib/ai-auth-resolver";
 import { checkOpenAiStatus } from "@/lib/ai.functions";
 import { useUnifiedAiStore } from "@/lib/ai-unified-store";
@@ -90,13 +91,48 @@ export const Route = createFileRoute("/admin/ai")({
 
 function SwiftAiCommandCenter() {
   const { user, isSuperAdmin, activeTenantId, memberships } = useAuth();
-  const { company, employees, attendance, payrolls, leaves, docRequests } = useStore();
+  const {
+    company,
+    employees: rawEmployees,
+    attendance: rawAttendance,
+    payrolls: rawPayrolls,
+    leaves: rawLeaves,
+    docRequests: rawDocRequests,
+  } = useStore();
+  const {
+    canViewEmployeeRecord,
+    canViewPayroll,
+    canViewAttendance,
+    canViewLeaves,
+    canViewDocumentation,
+  } = useActiveRolePermissions();
+
+  const employees = useMemo(
+    () => (rawEmployees || []).filter((e) => canViewEmployeeRecord(e)),
+    [rawEmployees, canViewEmployeeRecord]
+  );
+  const attendance = useMemo(
+    () => (canViewAttendance ? (rawAttendance || []).filter((a) => canViewEmployeeRecord(a)) : []),
+    [rawAttendance, canViewEmployeeRecord, canViewAttendance]
+  );
+  const payrolls = useMemo(
+    () => (canViewPayroll ? (rawPayrolls || []).filter((p) => canViewEmployeeRecord(p)) : []),
+    [rawPayrolls, canViewEmployeeRecord, canViewPayroll]
+  );
+  const leaves = useMemo(
+    () => (canViewLeaves ? (rawLeaves || []).filter((l) => canViewEmployeeRecord(l)) : []),
+    [rawLeaves, canViewEmployeeRecord, canViewLeaves]
+  );
+  const docRequests = useMemo(
+    () => (canViewDocumentation ? (rawDocRequests || []).filter((d) => canViewEmployeeRecord(d)) : []),
+    [rawDocRequests, canViewEmployeeRecord, canViewDocumentation]
+  );
 
   const [activeTab, setActiveTab] = useState<"copilot" | "punctuality">("copilot");
 
   const authContext = useMemo(() => {
-    return resolveUserContext(user, isSuperAdmin, memberships, employees, company);
-  }, [user, isSuperAdmin, memberships, employees, company]);
+    return resolveUserContext(user, isSuperAdmin, memberships, rawEmployees, company);
+  }, [user, isSuperAdmin, memberships, rawEmployees, company]);
 
   const [input, setInput] = useState("");
   const [copiedId, setCopiedId] = useState<string | null>(null);

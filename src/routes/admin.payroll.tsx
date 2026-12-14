@@ -3,6 +3,7 @@ import { useMemo, useState, useEffect } from "react";
 import { useStore, safeFetch, isMockEmployee, isFrozenEmployee, isPastEmployee, isMockAttendance, type EarningComponent, type Employee, type Company, type ShiftAssignment } from "@/lib/store";
 import { useAuth } from "@/lib/auth";
 import { useActiveRolePermissions } from "@/lib/roles-permissions";
+import { computeSafePunchDurationAndOt, isSyntheticAutoCloseOut, parsePunchTimeMinutes } from "@/lib/punch-utils";
 import {
   computePayroll,
   computeMonthlyAttendanceSummary,
@@ -1047,68 +1048,74 @@ export function PayrollPage() {
 
       // Compute daily OT breakdown and total OT hours from actual check-in/check-out timestamps or explicit otHours for each day
       const isOtEligible = emp.otEnabled !== false;
+      const empShiftForOt = (company.shifts || []).find((s) => s.id === emp.shiftId) || company.shifts?.[0];
+      const stdH = Number(empShiftForOt?.workingHours ?? company.workingHoursPerDay ?? 8) || 8;
+      const shiftStartM = parsePunchTimeMinutes(empShiftForOt?.start);
+      const shiftEndM = parsePunchTimeMinutes(empShiftForOt?.end);
+      const isOvernightShift = shiftStartM >= 0 && shiftEndM >= 0 && shiftEndM < shiftStartM;
+      const nowLocal = new Date();
+      const todayLocalStr = `${nowLocal.getFullYear()}-${String(nowLocal.getMonth() + 1).padStart(2, "0")}-${String(nowLocal.getDate()).padStart(2, "0")}`;
       const dailyOtRecords: { date: string; checkIn: string; checkOut: string; status: string; workedHours: number; otHours: number }[] = [];
 
       if (isOtEligible) {
         monthAtt.forEach((a) => {
-        let dayOt = 0;
-        let workedH = 0;
-        const inTime = a.checkIn || a.clockIn;
-        const outTime = a.checkOut || a.clockOut;
+          const stLower = String(a.status || "").toLowerCase().trim();
+          if (stLower === "absent" || stLower === "leave" || stLower === "informed_leave" || stLower === "il") {
+            return;
+          }
+          const inTime = a.checkIn || a.clockIn;
+          const rawOut = a.checkOut || a.clockOut;
+          const isSynthetic22 = isSyntheticAutoCloseOut(a, rawOut);
+          const outTime = isSynthetic22 ? undefined : rawOut;
+          const isPastMissedOut = Boolean(inTime && !outTime && a.date && a.date < todayLocalStr && !a.regularized);
+          if (isSynthetic22 || a.isMissedCheckout || isPastMissedOut) {
+            return;
+          }
 
-        if (a.otHours !== undefined && a.otHours !== null) {
-          dayOt = Number(a.otHours) || 0;
-        }
+          let dayOt = 0;
+          let workedH = 0;
 
-        if (inTime && outTime) {
-          try {
-            const parseT = (s: string): number => {
-              const cleaned = s.trim().toLowerCase();
-              const m = cleaned.match(/^(\d{1,2}):(\d{2})\s*(am|pm)?$/i);
-              if (!m) return -1;
-              let h = parseInt(m[1], 10);
-              const mins = parseInt(m[2], 10);
-              const mer = m[3]?.toLowerCase();
-              if (mer === "pm" && h < 12) h += 12;
-              if (mer === "am" && h === 12) h = 0;
-              return h * 60 + mins;
-            };
-            const inM = parseT(inTime);
-            const outM = parseT(outTime);
-            if (inM >= 0 && outM >= 0) {
-              let diffM = outM - inM;
-              if (diffM <= 0) diffM += 24 * 60;
-              workedH = Math.round((diffM / 60) * 10) / 10;
-              const stdH = company.workingHoursPerDay || 9;
-              if (company.firstInLastOutEnabled || a.otHours === undefined || a.otHours === null) {
-                dayOt = workedH > stdH ? Math.round((workedH - stdH) * 10) / 10 : 0;
-              }
+          if (inTime && outTime) {
+            const calc = computeSafePunchDurationAndOt(inTime, outTime, stdH, isOvernightShift);
+            workedH = calc.hoursWorked;
+            dayOt = calc.otHours;
+            if (!company.firstInLastOutEnabled && a.otHours !== undefined && a.otHours !== null) {
+              dayOt = Number(a.otHours) || 0;
             }
-          } catch {}
-        }
+          } else if (!inTime && !outTime && a.hoursWorked) {
+            workedH = Number(a.hoursWorked) || 0;
+            dayOt = a.otHours !== undefined && a.otHours !== null
+              ? Number(a.otHours) || 0
+              : workedH > stdH ? Math.round((workedH - stdH) * 10) / 10 : 0;
+          }
 
-        const isSun = a.date && new Date(a.date + "T12:00:00Z").getUTCDay() === 0;
-        const isRest = Boolean(isSun || a.isRestDayWork);
-        const isRestDayPending = isRest && a.restDayWorkStatus !== "approved";
+          if (a.otStatus === "rejected") {
+            dayOt = 0;
+          } else if (a.otStatus === "approved" && a.otApprovedHours !== undefined) {
+            dayOt = Number(a.otApprovedHours) || 0;
+          }
 
-        if (dayOt > 0 || (isRest && workedH > 0)) {
-          dailyOtRecords.push({
-            date: a.date,
-            checkIn: inTime || "—",
-            checkOut: outTime || "—",
-            status: isRest
-              ? (a.restDayWorkStatus === "approved"
-                  ? `Rest Day Work (Approved · ${a.restDayApprovedHours ?? workedH}h)`
-                  : a.restDayWorkStatus === "rejected"
-                  ? "Rest Day Work (Declined)"
-                  : "Rest Day Work (Pending Approval)")
-              : (a.status || "present"),
-            workedHours: workedH,
-            otHours: isRestDayPending ? 0 : dayOt,
-          });
-        }
-      });
+          const isSun = a.date && new Date(a.date + "T12:00:00Z").getUTCDay() === 0;
+          const isRest = Boolean(isSun || a.isRestDayWork);
+          const isRestDayPending = isRest && a.restDayWorkStatus !== "approved";
 
+          if (dayOt > 0 || (isRest && workedH > 0)) {
+            dailyOtRecords.push({
+              date: a.date,
+              checkIn: inTime || "—",
+              checkOut: outTime || "—",
+              status: isRest
+                ? (a.restDayWorkStatus === "approved"
+                    ? `Rest Day Work (Approved · ${a.restDayApprovedHours ?? workedH}h)`
+                    : a.restDayWorkStatus === "rejected"
+                    ? "Rest Day Work (Declined)"
+                    : "Rest Day Work (Pending Approval)")
+                : (a.status || "present"),
+              workedHours: workedH,
+              otHours: isRestDayPending ? 0 : dayOt,
+            });
+          }
+        });
       }
       const rawOtHours = isOtEligible ? dailyOtRecords.reduce((sum, d) => sum + d.otHours, 0) : 0;
 

@@ -40,6 +40,7 @@ import {
 } from "lucide-react";
 import { safeBiometricFetch, useStore, type Employee, type AttendanceRecord } from "@/lib/store";
 import { useAuth } from "@/lib/auth";
+import { useActiveRolePermissions } from "@/lib/roles-permissions";
 
 interface UniversalUsbUploadModalProps {
   isOpen: boolean;
@@ -52,8 +53,13 @@ export function UniversalUsbUploadModal({
   onClose,
   onSuccessSave,
 }: UniversalUsbUploadModalProps) {
-  const { employees } = useStore();
+  const { employees: rawEmployees } = useStore();
   const { activeTenantId } = useAuth();
+  const { canViewEmployeeRecord } = useActiveRolePermissions();
+  const employees = useMemo(
+    () => (rawEmployees || []).filter((e) => canViewEmployeeRecord(e)),
+    [rawEmployees, canViewEmployeeRecord]
+  );
   const tenantId = activeTenantId || "company-demo";
 
   // State

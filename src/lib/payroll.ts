@@ -1,6 +1,6 @@
 import { isShiftWorkingDay, type Company, type Employee, type EarningComponent, type DeductionComponent, type SalaryStructure } from "./store";
 import { evaluateMonthlyLatePunches } from "./late-punch";
-import { resolveEffectiveRecordPunches } from "./punch-utils";
+import { resolveEffectiveRecordPunches, computeSafePunchDurationAndOt, parsePunchTimeMinutes } from "./punch-utils";
 import {
   evaluateBridgedHolidayLeaves,
   expandLeaveDateRange,
@@ -993,16 +993,16 @@ export function computeMonthlyAttendanceSummary(
       if (!base) return;
       const resolved = resolveEffectiveRecordPunches(base, company, dayRecs);
       if (resolved.inTime || resolved.outTime) {
-        const stdHours = Number(empShiftForAtt?.workingHours ?? company?.workingHoursPerDay ?? 9) || 9;
-        const inM = resolved.inTime ? parseTimeMins(resolved.inTime) : -1;
-        const outM = resolved.outTime ? parseTimeMins(resolved.outTime) : -1;
+        const stdHours = Number(empShiftForAtt?.workingHours ?? company?.workingHoursPerDay ?? 8) || 8;
+        const sStartM = parsePunchTimeMinutes(empShiftForAtt?.start);
+        const sEndM = parsePunchTimeMinutes(empShiftForAtt?.end);
+        const isOvernightShift = sStartM >= 0 && sEndM >= 0 && sEndM < sStartM;
         let recomputedHours = base.hoursWorked;
         let recomputedOt = base.otHours;
-        if (inM >= 0 && outM >= 0) {
-          let diff = outM - inM;
-          if (diff <= 0) diff += 1440;
-          recomputedHours = Math.round((diff / 60) * 10) / 10;
-          recomputedOt = recomputedHours > stdHours ? Math.round((recomputedHours - stdHours) * 10) / 10 : 0;
+        if (resolved.inTime && resolved.outTime) {
+          const calc = computeSafePunchDurationAndOt(resolved.inTime, resolved.outTime, stdHours, isOvernightShift);
+          recomputedHours = calc.hoursWorked;
+          recomputedOt = calc.otHours;
         }
         const promotedStatus =
           resolved.usedFirstInLastOut &&

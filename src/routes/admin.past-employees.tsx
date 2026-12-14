@@ -1,6 +1,6 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useEffect, useMemo, useState } from "react";
-import { useStore, type Employee } from "@/lib/store";
+import { useStore, sortEmployeesInSequence, type Employee } from "@/lib/store";
 import { useActiveRolePermissions } from "@/lib/roles-permissions";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -90,11 +90,13 @@ export function PastEmployeesPage({
 
   // Past employees are those with status suspended, relieved, terminated, or frozen
   const pastEmployees = useMemo(() => {
-    return (rawEmployees || []).filter((e) => {
-      if (!canViewEmployeeRecord(e)) return false;
-      const s = (e.status || "active").toLowerCase().trim();
-      return s === "suspended" || s === "relieved" || s === "releived" || s === "terminated" || s === "inactive" || s === "frozen" || s === "freezed";
-    });
+    return sortEmployeesInSequence(
+      (rawEmployees || []).filter((e) => {
+        if (!canViewEmployeeRecord(e)) return false;
+        const s = (e.status || "active").toLowerCase().trim();
+        return s === "suspended" || s === "relieved" || s === "releived" || s === "terminated" || s === "inactive" || s === "frozen" || s === "freezed";
+      })
+    );
   }, [rawEmployees, canViewEmployeeRecord]);
 
   // Counts for tabs & KPI cards

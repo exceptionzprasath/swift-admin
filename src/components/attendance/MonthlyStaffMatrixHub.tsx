@@ -1,8 +1,9 @@
 import { motion, AnimatePresence } from "framer-motion";
 import { cn } from "@/lib/utils";
 import React, { useMemo, useState, useCallback } from "react";
-import { useStore, getEmployeeBranchIds, type AttendanceRecord, type Employee, type ShiftType, type LeaveRequest } from "@/lib/store";
+import { useStore, getEmployeeBranchIds, isMockEmployee, isFrozenEmployee, type AttendanceRecord, type Employee, type ShiftType, type LeaveRequest } from "@/lib/store";
 import { useAuth } from "@/lib/auth";
+import { useActiveRolePermissions } from "@/lib/roles-permissions";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -35,6 +36,7 @@ import {
   Sparkles,
   X,
   RotateCcw,
+  History,
 } from "lucide-react";
 import { toast } from "sonner";
 import { EmploymentTypeBadge } from "@/components/employment-type-badge";
@@ -198,6 +200,7 @@ export type OrderByOption = "name" | "department" | "empCode";
 
 interface MonthlyStaffMatrixHubProps {
   onInspectRecord?: (data: { emp: Employee; rec?: AttendanceRecord; date: string }) => void;
+  onViewHistory?: (data: { emp: Employee; rec?: AttendanceRecord; date: string }) => void;
   onRegularizePunch?: (emp: Employee, date: string, rec?: AttendanceRecord) => void;
   onOpenDossier?: (emp: Employee) => void;
   getScheduledShiftForDate: (
@@ -230,14 +233,29 @@ interface MonthlyStaffMatrixHubProps {
 
 export function MonthlyStaffMatrixHub({
   onInspectRecord,
+  onViewHistory,
   onRegularizePunch,
   onOpenDossier,
   getScheduledShiftForDate,
   evaluatePunctuality,
   getRecordHours,
 }: MonthlyStaffMatrixHubProps) {
-  const { employees, attendance, company, leaves, roster, holidays } = useStore();
+  const { employees: rawEmployees, attendance: rawAttendance, company, leaves: rawLeaves, roster, holidays } = useStore();
   const { user } = useAuth();
+  const { canViewEmployeeRecord, canWriteModule, hierarchyRestricted } = useActiveRolePermissions();
+  const canWriteAttendance = canWriteModule("attendance");
+  const employees = useMemo(
+    () => (rawEmployees || []).filter((e) => !isMockEmployee(e) && !isFrozenEmployee(e) && canViewEmployeeRecord(e)),
+    [rawEmployees, canViewEmployeeRecord]
+  );
+  const attendance = useMemo(
+    () => (rawAttendance || []).filter((a) => canViewEmployeeRecord(a)),
+    [rawAttendance, canViewEmployeeRecord]
+  );
+  const leaves = useMemo(
+    () => (rawLeaves || []).filter((l) => canViewEmployeeRecord(l)),
+    [rawLeaves, canViewEmployeeRecord]
+  );
   const branches = useMemo(() => company.branches || [], [company.branches]);
   const shifts = useMemo(() => company.shifts || [], [company.shifts]);
 
@@ -940,6 +958,15 @@ Attendance Matrix Report from : ${fromDate} to ${toDate},,,,,,,,,,,,,,,,,,,,,,,,
 
             {/* Export & Filter Actions */}
             <div className="flex items-center gap-2">
+              {hierarchyRestricted && (
+                <Badge
+                  variant="outline"
+                  className="h-7 px-2.5 text-[11px] font-medium bg-amber-500/10 text-amber-700 dark:text-amber-300 border-amber-500/30 hidden sm:inline-flex items-center gap-1"
+                  title="Showing only employees under your reporting hierarchy"
+                >
+                  Hierarchy Scoped
+                </Badge>
+              )}
               <Button
                 type="button"
                 variant="outline"
@@ -1519,16 +1546,30 @@ Attendance Matrix Report from : ${fromDate} to ${toDate},,,,,,,,,,,,,,,,,,,,,,,,
                               >
                                 <Eye className="h-3.5 w-3.5 text-muted-foreground hover:text-foreground" />
                               </Button>
-                              <Button
-                                type="button"
-                                variant="ghost"
-                                size="sm"
-                                onClick={() => onRegularizePunch?.(row.emp, row.dateStr, row.rec)}
-                                className="h-7 w-7 p-0 rounded-md"
-                                title="Regularize Punch"
-                              >
-                                <Edit3 className="h-3.5 w-3.5 text-primary" />
-                              </Button>
+                              {onViewHistory && (
+                                <Button
+                                  type="button"
+                                  variant="ghost"
+                                  size="sm"
+                                  onClick={() => onViewHistory({ emp: row.emp, rec: row.rec, date: row.dateStr })}
+                                  className="h-7 w-7 p-0 rounded-md text-teal-600 hover:bg-teal-500/10"
+                                  title="Day Punch History & Hours Worked"
+                                >
+                                  <History className="h-3.5 w-3.5" />
+                                </Button>
+                              )}
+                              {canWriteAttendance && (
+                                <Button
+                                  type="button"
+                                  variant="ghost"
+                                  size="sm"
+                                  onClick={() => onRegularizePunch?.(row.emp, row.dateStr, row.rec)}
+                                  className="h-7 w-7 p-0 rounded-md"
+                                  title="Regularize Punch"
+                                >
+                                  <Edit3 className="h-3.5 w-3.5 text-primary" />
+                                </Button>
+                              )}
                             </div>
                           </td>
                         </tr>
@@ -1739,7 +1780,7 @@ Attendance Matrix Report from : ${fromDate} to ${toDate},,,,,,,,,,,,,,,,,,,,,,,,
                                   <TooltipTrigger asChild>
                                     <button
                                       type="button"
-                                      onClick={() => onRegularizePunch ? onRegularizePunch(emp, d.dateStr, rec) : onInspectRecord?.({ emp, rec, date: d.dateStr })}
+                                      onClick={() => (canWriteAttendance && onRegularizePunch) ? onRegularizePunch(emp, d.dateStr, rec) : onInspectRecord?.({ emp, rec, date: d.dateStr })}
                                       className={`h-7 min-w-[34px] px-1 rounded-md text-[10px] inline-flex items-center justify-center transition-all hover:scale-105 border shadow-2xs ${cellClass}`}
                                     >
                                       {cellText}
@@ -1825,7 +1866,7 @@ Attendance Matrix Report from : ${fromDate} to ${toDate},,,,,,,,,,,,,,,,,,,,,,,,
                                         type="button"
                                         onClick={(e) => {
                                           e.stopPropagation();
-                                          onRegularizePunch ? onRegularizePunch(emp, d.dateStr, rec) : onInspectRecord?.({ emp, rec, date: d.dateStr });
+                                          (canWriteAttendance && onRegularizePunch) ? onRegularizePunch(emp, d.dateStr, rec) : onInspectRecord?.({ emp, rec, date: d.dateStr });
                                         }}
                                         className="text-primary-foreground font-semibold hover:underline inline-flex items-center gap-1 bg-primary/40 hover:bg-primary/60 px-2 py-0.5 rounded text-[10px] transition-colors"
                                       >

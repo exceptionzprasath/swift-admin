@@ -212,11 +212,14 @@ export function downloadWageRegisterExcel({
       return d.getDay() === 0 && (a.status === "present" || a.status === "half-day");
     }).length;
 
-    // OT Hours
-    const otHours = empAtt.reduce((sum, a) => {
-      if (a.otHours !== undefined && a.otHours !== null) return sum + (Number(a.otHours) || 0);
-      return sum;
-    }, 0);
+    // OT Hours (count approved OT or unflagged OT if employee is OT eligible)
+    const otHours = emp.otEnabled === false
+      ? 0
+      : empAtt.reduce((sum, a) => {
+          if (a.otStatus === "rejected" || a.otStatus === "pending") return sum;
+          const hrs = a.otStatus === "approved" ? (a.otApprovedHours ?? a.otHours ?? 0) : (a.otHours ?? 0);
+          return sum + (Number(hrs) || 0);
+        }, 0);
 
     // Overrides check
     const overrideKey = `${selectedMonth}_${emp.id}`;

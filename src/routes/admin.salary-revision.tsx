@@ -1,6 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useMemo, useState } from "react";
 import { useStore, isMockEmployee, isFrozenEmployee, isActiveEmployee } from "@/lib/store";
+import { useActiveRolePermissions } from "@/lib/roles-permissions";
 import { inr } from "@/lib/payroll";
 import {
   simulateRevision,
@@ -26,8 +27,19 @@ export const Route = createFileRoute("/admin/salary-revision")({
 type Step = 1 | 2 | 3 | 4 | 5;
 
 function SalaryRevisionPage() {
-  const { employees: rawEmployees, company, salaryRevisions, applySalaryRevision, rollbackSalaryRevision } = useStore();
-  const employees = useMemo(() => (rawEmployees || []).filter(isActiveEmployee), [rawEmployees]);
+  const { employees: rawEmployees, company, salaryRevisions: rawSalaryRevisions, applySalaryRevision, rollbackSalaryRevision } = useStore();
+  const { canViewEmployeeRecord, canViewPayroll } = useActiveRolePermissions();
+  const employees = useMemo(
+    () => (rawEmployees || []).filter((e) => isActiveEmployee(e) && canViewEmployeeRecord(e)),
+    [rawEmployees, canViewEmployeeRecord]
+  );
+  const salaryRevisions = useMemo(
+    () =>
+      canViewPayroll
+        ? (rawSalaryRevisions || []).filter((r) => canViewEmployeeRecord({ employeeId: r.employeeId }))
+        : [],
+    [rawSalaryRevisions, canViewEmployeeRecord, canViewPayroll]
+  );
   const [step, setStep] = useState<Step>(1);
   const [empId, setEmpId] = useState(employees[0]?.id || "");
   const [amount, setAmount] = useState(1000);

@@ -47,6 +47,7 @@ import {
 } from "@/components/ui/select";
 import { toast } from "sonner";
 import { useStore } from "@/lib/store";
+import { useActiveRolePermissions } from "@/lib/roles-permissions";
 import { ComingSoonOverlay } from "@/components/coming-soon-overlay";
 
 export const Route = createFileRoute("/admin/lifecycle")({
@@ -205,7 +206,18 @@ const DUMMY_LIFECYCLE_DATA: LifecycleRecord[] = [
 ];
 
 function LifecyclePage() {
-  const { employees } = useStore();
+  const { employees: rawEmployees } = useStore();
+  const { canViewEmployeeRecord, hierarchyRestricted } = useActiveRolePermissions();
+  const employees = useMemo(
+    () => (rawEmployees || []).filter((e) => canViewEmployeeRecord(e)),
+    [rawEmployees, canViewEmployeeRecord]
+  );
+  const scopedLifecycleRecords = useMemo(() => {
+    if (!hierarchyRestricted) return DUMMY_LIFECYCLE_DATA;
+    return DUMMY_LIFECYCLE_DATA.filter((r) =>
+      canViewEmployeeRecord({ empCode: r.empCode, name: r.name })
+    );
+  }, [hierarchyRestricted, canViewEmployeeRecord]);
   const [activeTab, setActiveTab] = useState<LifecycleStage>("all");
   const [searchQuery, setSearchQuery] = useState("");
   const [departmentFilter, setDepartmentFilter] = useState("all");
@@ -220,7 +232,7 @@ function LifecyclePage() {
   const [newNotes, setNewNotes] = useState("");
 
   const filteredRecords = useMemo(() => {
-    return DUMMY_LIFECYCLE_DATA.filter((r) => {
+    return scopedLifecycleRecords.filter((r) => {
       const matchesTab = activeTab === "all" || r.stage === activeTab;
       const matchesSearch =
         r.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
@@ -229,16 +241,16 @@ function LifecyclePage() {
       const matchesDept = departmentFilter === "all" || r.department === departmentFilter;
       return matchesTab && matchesSearch && matchesDept;
     });
-  }, [activeTab, searchQuery, departmentFilter]);
+  }, [scopedLifecycleRecords, activeTab, searchQuery, departmentFilter]);
 
   const stats = useMemo(() => {
-    const total = DUMMY_LIFECYCLE_DATA.length;
-    const onboarding = DUMMY_LIFECYCLE_DATA.filter((r) => r.stage === "onboarding").length;
-    const probation = DUMMY_LIFECYCLE_DATA.filter((r) => r.stage === "probation").length;
-    const movement = DUMMY_LIFECYCLE_DATA.filter((r) => r.stage === "movement").length;
-    const exit = DUMMY_LIFECYCLE_DATA.filter((r) => r.stage === "exit").length;
+    const total = scopedLifecycleRecords.length;
+    const onboarding = scopedLifecycleRecords.filter((r) => r.stage === "onboarding").length;
+    const probation = scopedLifecycleRecords.filter((r) => r.stage === "probation").length;
+    const movement = scopedLifecycleRecords.filter((r) => r.stage === "movement").length;
+    const exit = scopedLifecycleRecords.filter((r) => r.stage === "exit").length;
     return { total, onboarding, probation, movement, exit };
-  }, []);
+  }, [scopedLifecycleRecords]);
 
   const handleInitiateJourney = () => {
     if (!newEmpCode) {
