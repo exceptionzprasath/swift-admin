@@ -248,7 +248,10 @@ function EmployeesPage() {
     canViewDocumentation,
     canViewLeaves,
     canViewEmployeeRecord,
+    canAccessSubModule,
   } = useActiveRolePermissions();
+  const canShowActiveTab = canAccessSubModule("employees.active");
+  const canShowPastTab = canAccessSubModule("employees.past");
 
   const employees = useMemo(
     () =>
@@ -268,6 +271,7 @@ function EmployeesPage() {
   useEffect(() => {
     const todayStr = new Date().toISOString().slice(0, 10);
     const expiredNoticeEmps = (rawEmployees || []).filter((e) => {
+      if (!canViewEmployeeRecord(e)) return false;
       const s = (e.status || "").toLowerCase().trim();
       return (s === "notice_period" || s === "notice") && !!e.lastWorkingDate && todayStr > e.lastWorkingDate;
     });
@@ -287,7 +291,7 @@ function EmployeesPage() {
         );
       });
     }
-  }, [rawEmployees, updateEmployee]);
+  }, [rawEmployees, updateEmployee, canViewEmployeeRecord]);
 
   const [open, setOpen] = useState(false);
   const [bulkOpen, setBulkOpen] = useState(false);
@@ -323,6 +327,14 @@ function EmployeesPage() {
     window.addEventListener("popstate", handlePopState);
     return () => window.removeEventListener("popstate", handlePopState);
   }, []);
+
+  useEffect(() => {
+    if (activeTab === "past" && !canShowPastTab && canShowActiveTab) {
+      setActiveTab("active");
+    } else if (activeTab === "active" && !canShowActiveTab && canShowPastTab) {
+      setActiveTab("past");
+    }
+  }, [activeTab, canShowActiveTab, canShowPastTab]);
 
   const handleTabChange = (tab: "active" | "past") => {
     setActiveTab(tab);
@@ -521,71 +533,75 @@ function EmployeesPage() {
       {/* Top Section Frosted Pill Tab Bar */}
       <div className="flex items-center justify-between flex-wrap gap-4 pb-1">
         <div className="inline-flex items-center gap-1 p-1 sm:gap-1.5 sm:p-1.5 rounded-full border border-primary/35 dark:border-primary/45 bg-card/75 dark:bg-card/50 backdrop-blur-xl shadow-xs shadow-primary/5">
-          <button
-            type="button"
-            onClick={() => handleTabChange("active")}
-            className={cn(
-              "relative px-4 sm:px-5 py-2 text-xs sm:text-sm font-medium rounded-full transition-colors flex items-center gap-2 select-none cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-ring",
-              activeTab === "active"
-                ? "text-primary-foreground font-semibold"
-                : "text-muted-foreground hover:text-foreground"
-            )}
-          >
-            {activeTab === "active" && (
-              <motion.div
-                layoutId="employeeSectionActivePill"
-                className="absolute inset-0 bg-primary rounded-full shadow-sm"
-                transition={{ type: "spring", stiffness: 450, damping: 32 }}
-              />
-            )}
-            <span className="relative z-10 flex items-center gap-2">
-              <UsersIcon className="h-4 w-4 shrink-0" />
-              <span>Active Employees</span>
-              <span
-                className={cn(
-                  "text-[11px] px-2 py-0.5 rounded-full font-mono font-medium transition-colors shrink-0",
-                  activeTab === "active"
-                    ? "bg-primary-foreground/20 text-primary-foreground"
-                    : "bg-muted text-muted-foreground"
-                )}
-              >
-                {activeEmployeesList.length}
+          {canShowActiveTab && (
+            <button
+              type="button"
+              onClick={() => handleTabChange("active")}
+              className={cn(
+                "relative px-4 sm:px-5 py-2 text-xs sm:text-sm font-medium rounded-full transition-colors flex items-center gap-2 select-none cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                activeTab === "active"
+                  ? "text-primary-foreground font-semibold"
+                  : "text-muted-foreground hover:text-foreground"
+              )}
+            >
+              {activeTab === "active" && (
+                <motion.div
+                  layoutId="employeeSectionActivePill"
+                  className="absolute inset-0 bg-primary rounded-full shadow-sm"
+                  transition={{ type: "spring", stiffness: 450, damping: 32 }}
+                />
+              )}
+              <span className="relative z-10 flex items-center gap-2">
+                <UsersIcon className="h-4 w-4 shrink-0" />
+                <span>Active Employees</span>
+                <span
+                  className={cn(
+                    "text-[11px] px-2 py-0.5 rounded-full font-mono font-medium transition-colors shrink-0",
+                    activeTab === "active"
+                      ? "bg-primary-foreground/20 text-primary-foreground"
+                      : "bg-muted text-muted-foreground"
+                  )}
+                >
+                  {activeEmployeesList.length}
+                </span>
               </span>
-            </span>
-          </button>
+            </button>
+          )}
 
-          <button
-            type="button"
-            onClick={() => handleTabChange("past")}
-            className={cn(
-              "relative px-4 sm:px-5 py-2 text-xs sm:text-sm font-medium rounded-full transition-colors flex items-center gap-2 select-none cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-ring",
-              activeTab === "past"
-                ? "text-primary-foreground font-semibold"
-                : "text-muted-foreground hover:text-foreground"
-            )}
-          >
-            {activeTab === "past" && (
-              <motion.div
-                layoutId="employeeSectionActivePill"
-                className="absolute inset-0 bg-primary rounded-full shadow-sm"
-                transition={{ type: "spring", stiffness: 450, damping: 32 }}
-              />
-            )}
-            <span className="relative z-10 flex items-center gap-2">
-              <UserX className="h-4 w-4 shrink-0" />
-              <span>Past Employees</span>
-              <span
-                className={cn(
-                  "text-[11px] px-2 py-0.5 rounded-full font-mono font-medium transition-colors shrink-0",
-                  activeTab === "past"
-                    ? "bg-primary-foreground/20 text-primary-foreground"
-                    : "bg-muted text-muted-foreground"
-                )}
-              >
-                {pastEmployeesList.length}
+          {canShowPastTab && (
+            <button
+              type="button"
+              onClick={() => handleTabChange("past")}
+              className={cn(
+                "relative px-4 sm:px-5 py-2 text-xs sm:text-sm font-medium rounded-full transition-colors flex items-center gap-2 select-none cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                activeTab === "past"
+                  ? "text-primary-foreground font-semibold"
+                  : "text-muted-foreground hover:text-foreground"
+              )}
+            >
+              {activeTab === "past" && (
+                <motion.div
+                  layoutId="employeeSectionActivePill"
+                  className="absolute inset-0 bg-primary rounded-full shadow-sm"
+                  transition={{ type: "spring", stiffness: 450, damping: 32 }}
+                />
+              )}
+              <span className="relative z-10 flex items-center gap-2">
+                <UserX className="h-4 w-4 shrink-0" />
+                <span>Past Employees</span>
+                <span
+                  className={cn(
+                    "text-[11px] px-2 py-0.5 rounded-full font-mono font-medium transition-colors shrink-0",
+                    activeTab === "past"
+                      ? "bg-primary-foreground/20 text-primary-foreground"
+                      : "bg-muted text-muted-foreground"
+                  )}
+                >
+                  {pastEmployeesList.length}
+                </span>
               </span>
-            </span>
-          </button>
+            </button>
+          )}
         </div>
       </div>
 
@@ -1691,9 +1707,13 @@ function EmployeesPage() {
 function RegistrationWizard({ onDone, draftId }: { onDone: () => void; draftId?: string | null }) {
   const {
     addEmployee, company, ensureJourney,
-    saveRegistrationDraft, deleteRegistrationDraft, addAudit, currentUser, employees, roles, devices,
+    saveRegistrationDraft, deleteRegistrationDraft, addAudit, currentUser, employees: rawEmployees, roles, devices,
   } = useStore();
-  const { canViewPayroll, canViewRoles, canViewLeaves, canViewAttendance } = useActiveRolePermissions();
+  const { canViewPayroll, canViewRoles, canViewLeaves, canViewAttendance, canViewEmployeeRecord } = useActiveRolePermissions();
+  const employees = useMemo(
+    () => (rawEmployees || []).filter((e) => canViewEmployeeRecord(e)),
+    [rawEmployees, canViewEmployeeRecord]
+  );
   // Read initial draft ONCE without subscribing to registrationDrafts — otherwise every
   // autosave re-renders the parent and the wizard flickers/appears to reload.
   const [initialDraft] = useState(() => (draftId ? useStore.getState().registrationDrafts.find((d) => d.id === draftId) : undefined));
@@ -1754,8 +1774,8 @@ function RegistrationWizard({ onDone, draftId }: { onDone: () => void; draftId?:
 
   // Real-time duplicate employee validation against in-memory loaded employee database
   const duplicatesResult = useMemo(() => {
-    return findEmployeeDuplicates(form, employees);
-  }, [form, employees]);
+    return findEmployeeDuplicates(form, rawEmployees);
+  }, [form, rawEmployees]);
 
   const currentStepConflict = useMemo(() => {
     if (!current) return null;
@@ -5880,8 +5900,12 @@ function RepeatingList<T extends Record<string, unknown>>({
 }
 
 function EditEmployeeDialog({ employee, open, onClose }: { employee: Employee | null; open: boolean; onClose: () => void }) {
-  const { updateEmployee, company, roles, employees, devices } = useStore();
-  const { canViewPayroll, canViewRoles, canViewAttendance, canViewBranches, canViewLeaves } = useActiveRolePermissions();
+  const { updateEmployee, company, roles, employees: rawEmployees, devices } = useStore();
+  const { canViewPayroll, canViewRoles, canViewAttendance, canViewBranches, canViewLeaves, canViewEmployeeRecord } = useActiveRolePermissions();
+  const employees = useMemo(
+    () => (rawEmployees || []).filter((e) => canViewEmployeeRecord(e)),
+    [rawEmployees, canViewEmployeeRecord]
+  );
   const [form, setForm] = useState<Partial<Employee>>({});
   const [activeTab, setActiveTab] = useState<"identity" | "employment" | "address_kyc" | "branches_policy" | "family_edu" | "experience_skills" | "compliance">("identity");
 
@@ -5897,8 +5921,8 @@ function EditEmployeeDialog({ employee, open, onClose }: { employee: Employee | 
 
   const editDupCheck = useMemo(() => {
     if (!employee) return { hasDuplicate: false, conflicts: [], byField: {} };
-    return findEmployeeDuplicates(form, employees, employee.id);
-  }, [form, employees, employee]);
+    return findEmployeeDuplicates(form, rawEmployees, employee.id);
+  }, [form, rawEmployees, employee]);
 
   const [pincodeLoading, setPincodeLoading] = useState(false);
   const [previewPdfModal, setPreviewPdfModal] = useState<{ name?: string; fileName?: string; dataUrl?: string; fileSize?: string } | null>(null);

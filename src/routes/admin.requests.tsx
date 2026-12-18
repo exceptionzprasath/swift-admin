@@ -119,7 +119,17 @@ function UnifiedRequestsHubPage() {
     canViewShiftRoster,
     canViewTeamChat,
     canViewEmployeeRecord,
+    canAccessSubModule,
   } = useActiveRolePermissions();
+  const canShowAllReqTab = canAccessSubModule("requests.all");
+  const canShowLeaveReqTab = canAccessSubModule("requests.leave");
+  const canShowAttendanceReqTab = canAccessSubModule("requests.attendance");
+  const canShowDocReqTab = canAccessSubModule("requests.document");
+  const canShowLoanReqTab = canAccessSubModule("requests.loan");
+  const canShowGrievanceReqTab = canAccessSubModule("requests.grievance");
+  const canShowCompOffReqTab = canAccessSubModule("requests.compoff");
+  const canShowTeamGroupReqTab = canAccessSubModule("requests.team_group");
+  const canShowEncashmentReqTab = canAccessSubModule("requests.leave_encashment");
 
   const employees = useMemo(
     () => (rawEmployees || []).filter((e) => canViewEmployeeRecord(e)),
@@ -181,12 +191,14 @@ function UnifiedRequestsHubPage() {
     });
     return raw.filter((item) => {
       if (!canViewEmployeeRecord(item)) return false;
-      if (item.category === "loan" && !canViewPayroll) return false;
-      if (item.category === "leave" && !canViewLeaves) return false;
-      if (item.category === "attendance" && !canViewAttendance) return false;
-      if (item.category === "document" && !canViewDocumentation) return false;
-      if ((item.category === "compoff" || item.category === "shift_swap") && !canViewShiftRoster) return false;
-      if (item.category === "team_group" && !canViewTeamChat) return false;
+      if (item.category === "loan" && (!canViewPayroll || !canShowLoanReqTab)) return false;
+      if (item.category === "leave" && (!canViewLeaves || !canShowLeaveReqTab)) return false;
+      if (item.category === "attendance" && (!canViewAttendance || !canShowAttendanceReqTab)) return false;
+      if (item.category === "document" && (!canViewDocumentation || !canShowDocReqTab)) return false;
+      if ((item.category === "compoff" || item.category === "shift_swap") && (!canViewShiftRoster || !canShowCompOffReqTab)) return false;
+      if (item.category === "team_group" && (!canViewTeamChat || !canShowTeamGroupReqTab)) return false;
+      if (item.category === "grievance" && !canShowGrievanceReqTab) return false;
+      if (item.category === "leave_encashment" && !canShowEncashmentReqTab) return false;
       if (!canViewPayroll) {
         const text = `${item.type || ""} ${item.title || ""} ${item.details || ""}`.toLowerCase();
         if (
@@ -296,6 +308,37 @@ function UnifiedRequestsHubPage() {
       encashmentPending,
     };
   }, [normalizedRequests]);
+
+  useEffect(() => {
+    const allowed: string[] = [];
+    if (canShowAllReqTab) allowed.push("all");
+    if (canShowLeaveReqTab) allowed.push("leave");
+    if (canShowAttendanceReqTab) allowed.push("attendance");
+    if (canShowDocReqTab) allowed.push("document");
+    if (canShowLoanReqTab) allowed.push("loan");
+    if (canShowGrievanceReqTab) allowed.push("grievance");
+    if (canShowCompOffReqTab) allowed.push("compoff");
+    if (canShowTeamGroupReqTab) allowed.push("team_group");
+    if (canShowEncashmentReqTab && ((isLeavePolicyEnabled(company, "EL") && company.elEncashmentEnabled !== false) || kpis.encashmentPending > 0)) {
+      allowed.push("leave_encashment");
+    }
+    if (allowed.length > 0 && !allowed.includes(activeCategoryTab)) {
+      setActiveCategoryTab(allowed[0]);
+    }
+  }, [
+    activeCategoryTab,
+    canShowAllReqTab,
+    canShowLeaveReqTab,
+    canShowAttendanceReqTab,
+    canShowDocReqTab,
+    canShowLoanReqTab,
+    canShowGrievanceReqTab,
+    canShowCompOffReqTab,
+    canShowTeamGroupReqTab,
+    canShowEncashmentReqTab,
+    company,
+    kpis.encashmentPending,
+  ]);
 
   // Departments List
   const departments = useMemo(() => {
@@ -703,15 +746,17 @@ function UnifiedRequestsHubPage() {
         <div className="border-b border-border pb-3">
           <Tabs value={activeCategoryTab} onValueChange={setActiveCategoryTab} className="w-full">
             <TabsList className="w-full bg-muted/50 p-1.5 rounded-2xl flex items-center justify-between gap-1.5 h-auto overflow-x-auto scrollbar-none">
-              <TabsTrigger
-                value="all"
-                title="All Requests"
-                className="flex-1 rounded-xl px-2 py-2 text-xs font-medium whitespace-nowrap transition-all duration-200 text-center flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-muted/80 data-[state=active]:bg-primary data-[state=active]:text-primary-foreground data-[state=active]:shadow-md data-[state=active]:-translate-y-0.5 data-[state=active]:font-semibold"
-              >
-                All ({kpis.total})
-              </TabsTrigger>
+              {canShowAllReqTab && (
+                <TabsTrigger
+                  value="all"
+                  title="All Requests"
+                  className="flex-1 rounded-xl px-2 py-2 text-xs font-medium whitespace-nowrap transition-all duration-200 text-center flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-muted/80 data-[state=active]:bg-primary data-[state=active]:text-primary-foreground data-[state=active]:shadow-md data-[state=active]:-translate-y-0.5 data-[state=active]:font-semibold"
+                >
+                  All ({kpis.total})
+                </TabsTrigger>
+              )}
 
-              {canViewLeaves && (
+              {canShowLeaveReqTab && (
                 <TabsTrigger
                   value="leave"
                   title="Leaves & Permissions"
@@ -733,7 +778,7 @@ function UnifiedRequestsHubPage() {
                 </TabsTrigger>
               )}
 
-              {canViewAttendance && (
+              {canShowAttendanceReqTab && (
                 <TabsTrigger
                   value="attendance"
                   title="Punch Regularization"
@@ -755,7 +800,7 @@ function UnifiedRequestsHubPage() {
                 </TabsTrigger>
               )}
 
-              {canViewDocumentation && (
+              {canShowDocReqTab && (
                 <TabsTrigger
                   value="document"
                   title="Letters & Documents"
@@ -777,7 +822,7 @@ function UnifiedRequestsHubPage() {
                 </TabsTrigger>
               )}
 
-              {canViewPayroll && (
+              {canShowLoanReqTab && (
                 <TabsTrigger
                   value="loan"
                   title="Salary Advance & Loans"
@@ -799,27 +844,29 @@ function UnifiedRequestsHubPage() {
                 </TabsTrigger>
               )}
 
-              <TabsTrigger
-                value="grievance"
-                title="Grievances & Escalations"
-                className="flex-1 rounded-xl px-2 py-2 text-xs font-medium whitespace-nowrap transition-all duration-200 text-center flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-muted/80 data-[state=active]:bg-primary data-[state=active]:text-primary-foreground data-[state=active]:shadow-md data-[state=active]:-translate-y-0.5 data-[state=active]:font-semibold"
-              >
-                Grievances
-                {kpis.grvPending > 0 && (
-                  <Badge
-                    variant="secondary"
-                    className={`ml-1.5 px-1.5 py-0 text-[10px] font-bold rounded-full transition-colors ${
-                      activeCategoryTab === "grievance"
-                        ? "bg-primary-foreground/25 text-primary-foreground"
-                        : "bg-amber-500/15 text-amber-600 dark:text-amber-400"
-                    }`}
-                  >
-                    {kpis.grvPending}
-                  </Badge>
-                )}
-              </TabsTrigger>
+              {canShowGrievanceReqTab && (
+                <TabsTrigger
+                  value="grievance"
+                  title="Grievances & Escalations"
+                  className="flex-1 rounded-xl px-2 py-2 text-xs font-medium whitespace-nowrap transition-all duration-200 text-center flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-muted/80 data-[state=active]:bg-primary data-[state=active]:text-primary-foreground data-[state=active]:shadow-md data-[state=active]:-translate-y-0.5 data-[state=active]:font-semibold"
+                >
+                  Grievances
+                  {kpis.grvPending > 0 && (
+                    <Badge
+                      variant="secondary"
+                      className={`ml-1.5 px-1.5 py-0 text-[10px] font-bold rounded-full transition-colors ${
+                        activeCategoryTab === "grievance"
+                          ? "bg-primary-foreground/25 text-primary-foreground"
+                          : "bg-amber-500/15 text-amber-600 dark:text-amber-400"
+                      }`}
+                    >
+                      {kpis.grvPending}
+                    </Badge>
+                  )}
+                </TabsTrigger>
+              )}
 
-              {canViewShiftRoster && (
+              {canShowCompOffReqTab && (
                 <TabsTrigger
                   value="compoff"
                   title="Comp-Off & Shift Swap"
@@ -829,7 +876,7 @@ function UnifiedRequestsHubPage() {
                 </TabsTrigger>
               )}
 
-              {canViewTeamChat && (
+              {canShowTeamGroupReqTab && (
                 <TabsTrigger
                   value="team_group"
                   title="Team Groups"
@@ -851,7 +898,7 @@ function UnifiedRequestsHubPage() {
                 </TabsTrigger>
               )}
 
-              {canViewLeaves && canViewPayroll && ((isLeavePolicyEnabled(company, "EL") && company.elEncashmentEnabled !== false) || kpis.encashmentPending > 0) && (
+              {canShowEncashmentReqTab && ((isLeavePolicyEnabled(company, "EL") && company.elEncashmentEnabled !== false) || kpis.encashmentPending > 0) && (
                 <TabsTrigger
                   value="leave_encashment"
                   title="Earned Leave Encashment Requests"

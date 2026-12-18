@@ -463,7 +463,10 @@ export function PayrollPage() {
     holidays,
     leaves: rawLeaves,
   } = useStore();
-  const { canViewEmployeeRecord } = useActiveRolePermissions();
+  const { canViewEmployeeRecord, canAccessSubModule } = useActiveRolePermissions();
+  const canShowStructureTab = canAccessSubModule("payroll.structure");
+  const canShowRunTab = canAccessSubModule("payroll.run");
+  const canShowRevisionTab = canAccessSubModule("payroll.revision");
 
   const employees = useMemo(
     () => (rawEmployees || []).filter((e) => !isMockEmployee(e) && !isFrozenEmployee(e) && canViewEmployeeRecord(e)),
@@ -488,6 +491,15 @@ export function PayrollPage() {
 
   // Active Main Tab
   const [mainTab, setMainTab] = useState<"structure" | "run" | "revision">("structure");
+  useEffect(() => {
+    const allowed: Array<"structure" | "run" | "revision"> = [];
+    if (canShowStructureTab) allowed.push("structure");
+    if (canShowRunTab) allowed.push("run");
+    if (canShowRevisionTab) allowed.push("revision");
+    if (allowed.length > 0 && !allowed.includes(mainTab)) {
+      setMainTab(allowed[0]);
+    }
+  }, [mainTab, canShowStructureTab, canShowRunTab, canShowRevisionTab]);
   const [isOtSettingsOpen, setIsOtSettingsOpen] = useState(false);
   const [savingOtSettings, setSavingOtSettings] = useState(false);
 
@@ -2027,23 +2039,29 @@ export function PayrollPage() {
       <Tabs value={mainTab} onValueChange={(v: any) => setMainTab(v)} className="space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 border-b border-border pb-2.5">
           <TabsList className="bg-muted/60 p-1 rounded-xl h-auto border border-primary/30 shadow-xs shadow-primary/5">
-            <TabsTrigger value="structure" className="rounded-lg gap-2 text-xs font-semibold py-1.5 px-3">
-              <Coins className="h-3.5 w-3.5" />
-              <span>Salary Structure & Live Payslip</span>
-            </TabsTrigger>
-            <TabsTrigger value="run" className="rounded-lg gap-2 text-xs font-semibold py-1.5 px-3">
-              <Calculator className="h-3.5 w-3.5" />
-              <span>Monthly Payroll Run</span>
-              {monthlyRegister.length > 0 && (
-                <Badge variant="secondary" className="text-[10px] px-1.5 py-0 h-4 font-mono">
-                  {monthlyRegister.length}
-                </Badge>
-              )}
-            </TabsTrigger>
-            <TabsTrigger value="revision" className="rounded-lg gap-2 text-xs font-semibold py-1.5 px-3">
-              <Sparkles className="h-3.5 w-3.5" />
-              <span>AI Salary Revisions</span>
-            </TabsTrigger>
+            {canShowStructureTab && (
+              <TabsTrigger value="structure" className="rounded-lg gap-2 text-xs font-semibold py-1.5 px-3">
+                <Coins className="h-3.5 w-3.5" />
+                <span>Salary Structure & Live Payslip</span>
+              </TabsTrigger>
+            )}
+            {canShowRunTab && (
+              <TabsTrigger value="run" className="rounded-lg gap-2 text-xs font-semibold py-1.5 px-3">
+                <Calculator className="h-3.5 w-3.5" />
+                <span>Monthly Payroll Run</span>
+                {monthlyRegister.length > 0 && (
+                  <Badge variant="secondary" className="text-[10px] px-1.5 py-0 h-4 font-mono">
+                    {monthlyRegister.length}
+                  </Badge>
+                )}
+              </TabsTrigger>
+            )}
+            {canShowRevisionTab && (
+              <TabsTrigger value="revision" className="rounded-lg gap-2 text-xs font-semibold py-1.5 px-3">
+                <Sparkles className="h-3.5 w-3.5" />
+                <span>AI Salary Revisions</span>
+              </TabsTrigger>
+            )}
           </TabsList>
         </div>
 

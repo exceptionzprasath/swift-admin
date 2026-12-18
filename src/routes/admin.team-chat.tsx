@@ -219,7 +219,10 @@ function VoiceMessagePlayer({
 export function AdminTeamChatPage({ isEmbedded = false }: { isEmbedded?: boolean } = {}) {
   const { user, activeTenantId } = useAuth();
   const { company, employees: rawEmployees } = useStore();
-  const { canViewEmployeeRecord } = useActiveRolePermissions();
+  const { canViewEmployeeRecord, canAccessSubModule, hierarchyRestricted } = useActiveRolePermissions();
+  const canShowAllChannels = canAccessSubModule("teamChat.all");
+  const canShowApprovedChannels = canAccessSubModule("teamChat.approved");
+  const canShowPendingChannels = canAccessSubModule("teamChat.pending");
   const employees = useMemo(
     () => (rawEmployees || []).filter((e) => canViewEmployeeRecord(e)),
     [rawEmployees, canViewEmployeeRecord]
@@ -239,6 +242,15 @@ export function AdminTeamChatPage({ isEmbedded = false }: { isEmbedded?: boolean
   const [groups, setGroups] = useState<TeamGroup[]>([]);
   const [activeGroupId, setActiveGroupId] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<"all" | "approved" | "pending">("all");
+  useEffect(() => {
+    const allowed: Array<"all" | "approved" | "pending"> = [];
+    if (canShowAllChannels) allowed.push("all");
+    if (canShowApprovedChannels) allowed.push("approved");
+    if (canShowPendingChannels) allowed.push("pending");
+    if (allowed.length > 0 && !allowed.includes(activeTab)) {
+      setActiveTab(allowed[0]);
+    }
+  }, [activeTab, canShowAllChannels, canShowApprovedChannels, canShowPendingChannels]);
   const [groupSearchQuery, setGroupSearchQuery] = useState("");
   const [messages, setMessages] = useState<TeamGroupMessage[]>([]);
   const [isLoadingGroups, setIsLoadingGroups] = useState(false);
@@ -330,13 +342,48 @@ export function AdminTeamChatPage({ isEmbedded = false }: { isEmbedded?: boolean
     };
   }, []);
 
+  const visibleGroups = useMemo(() => {
+    if (!hierarchyRestricted) return groups;
+    return groups.filter((g) => {
+      if (
+        (matchingEmployee?.id && (g.creatorId === matchingEmployee.id || g.members?.some((m) => m.id === matchingEmployee.id))) ||
+        (user?.id && (g.creatorId === user.id || g.members?.some((m) => m.id === user.id))) ||
+        (matchingEmployee?.name && g.createdBy?.toLowerCase() === matchingEmployee.name.toLowerCase())
+      ) {
+        return true;
+      }
+      if (g.creatorId && canViewEmployeeRecord({ employeeId: g.creatorId, employeeName: g.createdBy })) {
+        return true;
+      }
+      if (g.createdBy && canViewEmployeeRecord({ employeeName: g.createdBy })) {
+        return true;
+      }
+      return Boolean(
+        g.members?.some((m) =>
+          canViewEmployeeRecord({ employeeId: m.id, empCode: m.empCode, employeeName: m.name })
+        )
+      );
+    });
+  }, [groups, hierarchyRestricted, matchingEmployee, user?.id, canViewEmployeeRecord]);
+
+  useEffect(() => {
+    if (visibleGroups.length === 0) {
+      if (activeGroupId) setActiveGroupId(null);
+      return;
+    }
+    if (activeGroupId && !visibleGroups.some((g) => g.id === activeGroupId)) {
+      const firstApproved = visibleGroups.find((g) => g.status === "approved") || visibleGroups[0];
+      setActiveGroupId(firstApproved?.id || null);
+    }
+  }, [visibleGroups, activeGroupId]);
+
   const activeGroup = useMemo(() => {
-    return groups.find((g) => g.id === activeGroupId) || null;
-  }, [groups, activeGroupId]);
+    return visibleGroups.find((g) => g.id === activeGroupId) || null;
+  }, [visibleGroups, activeGroupId]);
 
   // Filtered groups
   const filteredGroups = useMemo(() => {
-    return groups.filter((g) => {
+    return visibleGroups.filter((g) => {
       if (activeTab === "approved" && g.status !== "approved") return false;
       if (activeTab === "pending" && g.status !== "pending_approval") return false;
       if (!groupSearchQuery.trim()) return true;
@@ -346,12 +393,12 @@ export function AdminTeamChatPage({ isEmbedded = false }: { isEmbedded?: boolean
       const matchMembers = g.members?.some((m) => m.name.toLowerCase().includes(q));
       return matchSubject || matchLastMsg || matchMembers;
     });
-  }, [groups, activeTab, groupSearchQuery]);
+  }, [visibleGroups, activeTab, groupSearchQuery]);
 
   // Pending groups count
   const pendingCount = useMemo(() => {
-    return groups.filter((g) => g.status === "pending_approval").length;
-  }, [groups]);
+    return visibleGroups.filter((g) => g.status === "pending_approval").length;
+  }, [visibleGroups]);
 
   // -------------------------------------------------------------
   // Load Groups
@@ -1347,41 +1394,47 @@ export function AdminTeamChatPage({ isEmbedded = false }: { isEmbedded?: boolean
 
           {/* Filter Pills */}
           <div className="flex items-center gap-1.5 mt-2.5">
-            <button
-              onClick={() => setActiveTab("all")}
-              className={`px-3 py-1 rounded-full text-[11px] font-medium transition-all ${
-                activeTab === "all"
-                  ? "bg-primary text-primary-foreground shadow-sm"
-                  : "bg-muted/70 text-muted-foreground hover:text-foreground hover:bg-muted"
-              }`}
-            >
-              All ({groups.length})
-            </button>
-            <button
-              onClick={() => setActiveTab("approved")}
-              className={`px-3 py-1 rounded-full text-[11px] font-medium transition-all ${
-                activeTab === "approved"
-                  ? "bg-emerald-600 text-white shadow-sm"
-                  : "bg-muted/70 text-muted-foreground hover:text-foreground hover:bg-muted"
-              }`}
-            >
-              Active Channels
-            </button>
-            <button
-              onClick={() => setActiveTab("pending")}
-              className={`px-3 py-1 rounded-full text-[11px] font-medium transition-all flex items-center gap-1.5 ${
-                activeTab === "pending"
-                  ? "bg-amber-600 text-white shadow-sm"
-                  : "bg-muted/70 text-muted-foreground hover:text-foreground hover:bg-muted"
-              }`}
-            >
-              Pending Approval
-              {pendingCount > 0 && (
-                <span className="px-1.5 py-0.2 rounded-full text-[10px] bg-amber-500 text-white font-bold">
-                  {pendingCount}
-                </span>
-              )}
-            </button>
+            {canShowAllChannels && (
+              <button
+                onClick={() => setActiveTab("all")}
+                className={`px-3 py-1 rounded-full text-[11px] font-medium transition-all ${
+                  activeTab === "all"
+                    ? "bg-primary text-primary-foreground shadow-sm"
+                    : "bg-muted/70 text-muted-foreground hover:text-foreground hover:bg-muted"
+                }`}
+              >
+                All ({visibleGroups.length})
+              </button>
+            )}
+            {canShowApprovedChannels && (
+              <button
+                onClick={() => setActiveTab("approved")}
+                className={`px-3 py-1 rounded-full text-[11px] font-medium transition-all ${
+                  activeTab === "approved"
+                    ? "bg-emerald-600 text-white shadow-sm"
+                    : "bg-muted/70 text-muted-foreground hover:text-foreground hover:bg-muted"
+                }`}
+              >
+                Active Channels
+              </button>
+            )}
+            {canShowPendingChannels && (
+              <button
+                onClick={() => setActiveTab("pending")}
+                className={`px-3 py-1 rounded-full text-[11px] font-medium transition-all flex items-center gap-1.5 ${
+                  activeTab === "pending"
+                    ? "bg-amber-600 text-white shadow-sm"
+                    : "bg-muted/70 text-muted-foreground hover:text-foreground hover:bg-muted"
+                }`}
+              >
+                Pending Approval
+                {pendingCount > 0 && (
+                  <span className="px-1.5 py-0.2 rounded-full text-[10px] bg-amber-500 text-white font-bold">
+                    {pendingCount}
+                  </span>
+                )}
+              </button>
+            )}
           </div>
         </div>
 

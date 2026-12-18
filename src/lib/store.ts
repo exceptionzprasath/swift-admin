@@ -27,9 +27,9 @@ import {
   type AssetStatus,
 } from "./assets";
 import { type ThemePaletteId, applyThemePalette } from "./palettes";
-import type { ModuleKey, ModulePermission, DashboardViewType } from "./roles-permissions";
+import type { ModuleKey, SubModuleKey, ModulePermission, DashboardViewType } from "./roles-permissions";
 import { getEffectiveLeaveDaysForRequest } from "./holiday-leave";
-export type { ModuleKey, ModulePermission, DashboardViewType };
+export type { ModuleKey, SubModuleKey, ModulePermission, DashboardViewType };
 
 
 
@@ -1130,6 +1130,7 @@ export type PredefinedRole = {
   description: string;
   permissions: RolePermissions;
   modules?: Partial<Record<ModuleKey, ModulePermission>>;
+  subModules?: Partial<Record<SubModuleKey, boolean>>;
   dashboardView?: DashboardViewType;
   responsibilities?: string[];
   /** When true (or undefined for non-owners), user only sees employees/data under them in Organization Structure. */

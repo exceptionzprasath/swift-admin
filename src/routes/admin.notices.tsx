@@ -106,7 +106,9 @@ const PRESET_TEMPLATES = [
 
 export function NoticesPage({ isEmbedded = false }: { isEmbedded?: boolean } = {}) {
   const { notices, addNotice, deleteNotice, updateNotice, company, employees: rawEmployees, currentUser } = useStore();
-  const { canViewEmployeeRecord } = useActiveRolePermissions();
+  const { canViewEmployeeRecord, canAccessSubModule, hierarchyRestricted, hierarchyRootEmployee } = useActiveRolePermissions();
+  const canShowBroadcastTab = canAccessSubModule("notices.broadcast");
+  const canShowPublishedTab = canAccessSubModule("notices.published");
   const employees = useMemo(
     () => (rawEmployees || []).filter((e) => canViewEmployeeRecord(e)),
     [rawEmployees, canViewEmployeeRecord]
@@ -114,6 +116,13 @@ export function NoticesPage({ isEmbedded = false }: { isEmbedded?: boolean } = {
 
   // Active view tab
   const [activeTab, setActiveTab] = useState<"broadcast" | "published">("broadcast");
+  useEffect(() => {
+    if (activeTab === "broadcast" && !canShowBroadcastTab && canShowPublishedTab) {
+      setActiveTab("published");
+    } else if (activeTab === "published" && !canShowPublishedTab && canShowBroadcastTab) {
+      setActiveTab("broadcast");
+    }
+  }, [activeTab, canShowBroadcastTab, canShowPublishedTab]);
 
   // Form State (pre-filled with Image 2 tea sample for instant visual parity)
   const [title, setTitle] = useState("hiiiii");
@@ -211,9 +220,38 @@ export function NoticesPage({ isEmbedded = false }: { isEmbedded?: boolean } = {
     setActiveTab("published");
   };
 
+  const visibleNotices = useMemo(() => {
+    if (!hierarchyRestricted) return notices;
+    return notices.filter((n) => {
+      const scopeType = n.audience?.scope;
+      const targetValues = n.audience?.values || [];
+      if (scopeType === "employees") {
+        return targetValues.some(
+          (val) =>
+            canViewEmployeeRecord(val) ||
+            (hierarchyRootEmployee &&
+              (val === hierarchyRootEmployee.id ||
+                val === hierarchyRootEmployee.empCode ||
+                val.toLowerCase() === hierarchyRootEmployee.name.toLowerCase()))
+        );
+      }
+      if (scopeType === "department") {
+        return targetValues.some((dept) =>
+          employees.some((e) => e.department === dept) || hierarchyRootEmployee?.department === dept
+        );
+      }
+      if (scopeType === "role") {
+        return targetValues.some((r) =>
+          employees.some((e) => e.designation === r) || hierarchyRootEmployee?.designation === r
+        );
+      }
+      return true;
+    });
+  }, [notices, hierarchyRestricted, canViewEmployeeRecord, hierarchyRootEmployee, employees]);
+
   // Published notices filtered
   const filteredNotices = useMemo(() => {
-    return notices.filter((n) => {
+    return visibleNotices.filter((n) => {
       const matchSearch =
         !searchQuery.trim() ||
         n.title.toLowerCase().includes(searchQuery.toLowerCase()) ||
@@ -221,7 +259,7 @@ export function NoticesPage({ isEmbedded = false }: { isEmbedded?: boolean } = {
       const matchPriority = filterPriority === "all" || n.priority === filterPriority;
       return matchSearch && matchPriority;
     });
-  }, [notices, searchQuery, filterPriority]);
+  }, [visibleNotices, searchQuery, filterPriority]);
 
   const appDisplayName = (company.name || "CreatonsHR").toUpperCase();
 
@@ -243,23 +281,27 @@ export function NoticesPage({ isEmbedded = false }: { isEmbedded?: boolean } = {
 
         {/* Action Header Buttons */}
         <div className="flex items-center gap-2 flex-wrap">
-          <Button
-            variant={activeTab === "broadcast" ? "default" : "outline"}
-            size="sm"
-            onClick={() => setActiveTab("broadcast")}
-            className={activeTab === "broadcast" ? "bg-gradient-brand text-white shadow-xs" : ""}
-          >
-            <Sparkles className="h-3.5 w-3.5 mr-1 text-amber-300" /> Push Broadcaster
-          </Button>
+          {canShowBroadcastTab && (
+            <Button
+              variant={activeTab === "broadcast" ? "default" : "outline"}
+              size="sm"
+              onClick={() => setActiveTab("broadcast")}
+              className={activeTab === "broadcast" ? "bg-gradient-brand text-white shadow-xs" : ""}
+            >
+              <Sparkles className="h-3.5 w-3.5 mr-1 text-amber-300" /> Push Broadcaster
+            </Button>
+          )}
 
-          <Button
-            variant={activeTab === "published" ? "default" : "outline"}
-            size="sm"
-            onClick={() => setActiveTab("published")}
-            className={activeTab === "published" ? "bg-gradient-brand text-white shadow-xs" : ""}
-          >
-            <Layers className="h-3.5 w-3.5 mr-1" /> Published Notices ({notices.length})
-          </Button>
+          {canShowPublishedTab && (
+            <Button
+              variant={activeTab === "published" ? "default" : "outline"}
+              size="sm"
+              onClick={() => setActiveTab("published")}
+              className={activeTab === "published" ? "bg-gradient-brand text-white shadow-xs" : ""}
+            >
+              <Layers className="h-3.5 w-3.5 mr-1" /> Published Notices ({visibleNotices.length})
+            </Button>
+          )}
         </div>
       </div>
 
@@ -637,7 +679,7 @@ export function NoticesPage({ isEmbedded = false }: { isEmbedded?: boolean } = {
                 <p className="text-xs text-muted-foreground">Manage active broadcasts, read receipts, and pinning</p>
               </div>
               <Badge variant="secondary" className="text-xs">
-                {notices.length} Total
+                {visibleNotices.length} Total
               </Badge>
             </div>
 

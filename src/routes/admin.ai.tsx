@@ -105,7 +105,10 @@ function SwiftAiCommandCenter() {
     canViewAttendance,
     canViewLeaves,
     canViewDocumentation,
+    canAccessSubModule,
   } = useActiveRolePermissions();
+  const canShowCopilotTab = canAccessSubModule("ai.copilot");
+  const canShowPunctualityTab = canAccessSubModule("ai.punctuality");
 
   const employees = useMemo(
     () => (rawEmployees || []).filter((e) => canViewEmployeeRecord(e)),
@@ -129,6 +132,13 @@ function SwiftAiCommandCenter() {
   );
 
   const [activeTab, setActiveTab] = useState<"copilot" | "punctuality">("copilot");
+  useEffect(() => {
+    if (activeTab === "punctuality" && !canShowPunctualityTab && canShowCopilotTab) {
+      setActiveTab("copilot");
+    } else if (activeTab === "copilot" && !canShowCopilotTab && canShowPunctualityTab) {
+      setActiveTab("punctuality");
+    }
+  }, [activeTab, canShowCopilotTab, canShowPunctualityTab]);
 
   const authContext = useMemo(() => {
     return resolveUserContext(user, isSuperAdmin, memberships, rawEmployees, company);
@@ -420,36 +430,40 @@ function SwiftAiCommandCenter() {
       <header className="w-full max-w-7xl mx-auto px-4 sm:px-6 py-3 flex flex-row flex-wrap items-center justify-between gap-3 z-30">
         {/* Capsule Navigation Switcher: Copilot vs Punctuality Insights */}
         <div className="inline-flex items-center gap-1 p-1 rounded-full border border-border/80 bg-background/80 shadow-xs backdrop-blur-md">
-          <button
-            type="button"
-            onClick={() => setActiveTab("copilot")}
-            className={cn(
-              "flex items-center gap-2 px-4 py-1.5 rounded-full text-xs font-semibold transition-all cursor-pointer",
-              activeTab === "copilot"
-                ? "bg-primary text-primary-foreground shadow-xs"
-                : "text-muted-foreground hover:text-foreground"
-            )}
-          >
-            <CreatonsAiIcon className="h-3.5 w-3.5" />
-            <span>AI Copilot</span>
-          </button>
+          {canShowCopilotTab && (
+            <button
+              type="button"
+              onClick={() => setActiveTab("copilot")}
+              className={cn(
+                "flex items-center gap-2 px-4 py-1.5 rounded-full text-xs font-semibold transition-all cursor-pointer",
+                activeTab === "copilot"
+                  ? "bg-primary text-primary-foreground shadow-xs"
+                  : "text-muted-foreground hover:text-foreground"
+              )}
+            >
+              <CreatonsAiIcon className="h-3.5 w-3.5" />
+              <span>AI Copilot</span>
+            </button>
+          )}
 
-          <button
-            type="button"
-            onClick={() => setActiveTab("punctuality")}
-            className={cn(
-              "flex items-center gap-2 px-4 py-1.5 rounded-full text-xs font-semibold transition-all cursor-pointer",
-              activeTab === "punctuality"
-                ? "bg-primary text-primary-foreground shadow-xs"
-                : "text-muted-foreground hover:text-foreground"
-            )}
-          >
-            <TrendingUp className="h-3.5 w-3.5" />
-            <span>Punctuality Insights</span>
-            <Badge variant="outline" className="text-[10px] px-1.5 py-0 border-current font-bold">
-              AI
-            </Badge>
-          </button>
+          {canShowPunctualityTab && (
+            <button
+              type="button"
+              onClick={() => setActiveTab("punctuality")}
+              className={cn(
+                "flex items-center gap-2 px-4 py-1.5 rounded-full text-xs font-semibold transition-all cursor-pointer",
+                activeTab === "punctuality"
+                  ? "bg-primary text-primary-foreground shadow-xs"
+                  : "text-muted-foreground hover:text-foreground"
+              )}
+            >
+              <TrendingUp className="h-3.5 w-3.5" />
+              <span>Punctuality Insights</span>
+              <Badge variant="outline" className="text-[10px] px-1.5 py-0 border-current font-bold">
+                AI
+              </Badge>
+            </button>
+          )}
         </div>
 
         {/* Right Tools: Model Indicator + Actions (when in active conversation) */}

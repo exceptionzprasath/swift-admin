@@ -165,8 +165,12 @@ export function LeaveCalendarPage({ isEmbedded = false }: { isEmbedded?: boolean
     evaluateEarnedLeaveAccrual,
     processYearEndLeaveRollover,
   } = useStore();
-  const { canViewEmployeeRecord, canWriteModule, isSuperAdminOrOwner } = useActiveRolePermissions();
-  const canManageLeavePolicies = isSuperAdminOrOwner || canWriteModule("leaveCalendar");
+  const { canViewEmployeeRecord, canAccessSubModule } = useActiveRolePermissions();
+  const canShowHolidays = canAccessSubModule("leaveCalendar.holidays");
+  const canShowBalances = canAccessSubModule("leaveCalendar.balances");
+  const canShowLeavePolicy = canAccessSubModule("leaveCalendar.leavePolicy");
+  const canShowPermissionPolicy = canAccessSubModule("leaveCalendar.permissionPolicy");
+  const canShowAwolControl = canAccessSubModule("leaveCalendar.awolControl");
   const employees = useMemo(
     () => (rawEmployees || []).filter((e) => canViewEmployeeRecord(e)),
     [rawEmployees, canViewEmployeeRecord]
@@ -176,10 +180,16 @@ export function LeaveCalendarPage({ isEmbedded = false }: { isEmbedded?: boolean
 
   const [activeTab, setActiveTab] = useState<"holidays" | "employee-balances" | "leave-policy" | "permission-policy" | "awol-control">("holidays");
   useEffect(() => {
-    if (!canManageLeavePolicies && (activeTab === "leave-policy" || activeTab === "permission-policy" || activeTab === "awol-control")) {
-      setActiveTab("holidays");
+    const allowed: Array<"holidays" | "employee-balances" | "leave-policy" | "permission-policy" | "awol-control"> = [];
+    if (canShowHolidays) allowed.push("holidays");
+    if (canShowBalances) allowed.push("employee-balances");
+    if (canShowLeavePolicy) allowed.push("leave-policy");
+    if (canShowPermissionPolicy) allowed.push("permission-policy");
+    if (canShowAwolControl) allowed.push("awol-control");
+    if (allowed.length > 0 && !allowed.includes(activeTab)) {
+      setActiveTab(allowed[0]);
     }
-  }, [canManageLeavePolicies, activeTab]);
+  }, [activeTab, canShowHolidays, canShowBalances, canShowLeavePolicy, canShowPermissionPolicy, canShowAwolControl]);
   const [savingLeavePolicy, setSavingLeavePolicy] = useState(false);
   const [savingELPolicy, setSavingELPolicy] = useState(false);
   const [savingSandwichPolicy, setSavingSandwichPolicy] = useState(false);
@@ -922,58 +932,64 @@ export function LeaveCalendarPage({ isEmbedded = false }: { isEmbedded?: boolean
 
       {/* Navigation Tabs Bar */}
       <div className="flex items-center gap-2 overflow-x-auto pb-1 border-b border-border/60">
-        <Button
-          variant={activeTab === "holidays" ? "default" : "outline"}
-          size="sm"
-          onClick={() => setActiveTab("holidays")}
-          className="text-xs h-9 gap-1.5 rounded-xl font-semibold"
-        >
-          <CalendarDays className="h-4 w-4" />
-          <span>Office Holidays ({stats.totalCount})</span>
-        </Button>
+        {canShowHolidays && (
+          <Button
+            variant={activeTab === "holidays" ? "default" : "outline"}
+            size="sm"
+            onClick={() => setActiveTab("holidays")}
+            className="text-xs h-9 gap-1.5 rounded-xl font-semibold"
+          >
+            <CalendarDays className="h-4 w-4" />
+            <span>Office Holidays ({stats.totalCount})</span>
+          </Button>
+        )}
 
-        <Button
-          variant={activeTab === "employee-balances" ? "default" : "outline"}
-          size="sm"
-          onClick={() => setActiveTab("employee-balances")}
-          className="text-xs h-9 gap-1.5 rounded-xl font-semibold"
-        >
-          <Users className="h-4 w-4" />
-          <span>Employee Leave Balances ({(employees || []).length})</span>
-        </Button>
+        {canShowBalances && (
+          <Button
+            variant={activeTab === "employee-balances" ? "default" : "outline"}
+            size="sm"
+            onClick={() => setActiveTab("employee-balances")}
+            className="text-xs h-9 gap-1.5 rounded-xl font-semibold"
+          >
+            <Users className="h-4 w-4" />
+            <span>Employee Leave Balances ({(employees || []).length})</span>
+          </Button>
+        )}
 
-        {canManageLeavePolicies && (
-          <>
-            <Button
-              variant={activeTab === "leave-policy" ? "default" : "outline"}
-              size="sm"
-              onClick={() => setActiveTab("leave-policy")}
-              className="text-xs h-9 gap-1.5 rounded-xl font-semibold"
-            >
-              <Tag className="h-4 w-4" />
-              <span>Leave Policy Types</span>
-            </Button>
+        {canShowLeavePolicy && (
+          <Button
+            variant={activeTab === "leave-policy" ? "default" : "outline"}
+            size="sm"
+            onClick={() => setActiveTab("leave-policy")}
+            className="text-xs h-9 gap-1.5 rounded-xl font-semibold"
+          >
+            <Tag className="h-4 w-4" />
+            <span>Leave Policy Types</span>
+          </Button>
+        )}
 
-            <Button
-              variant={activeTab === "permission-policy" ? "default" : "outline"}
-              size="sm"
-              onClick={() => setActiveTab("permission-policy")}
-              className="text-xs h-9 gap-1.5 rounded-xl font-semibold"
-            >
-              <Clock className="h-4 w-4" />
-              <span>Permission Policy Types ({(company.permissionTypes || []).length})</span>
-            </Button>
+        {canShowPermissionPolicy && (
+          <Button
+            variant={activeTab === "permission-policy" ? "default" : "outline"}
+            size="sm"
+            onClick={() => setActiveTab("permission-policy")}
+            className="text-xs h-9 gap-1.5 rounded-xl font-semibold"
+          >
+            <Clock className="h-4 w-4" />
+            <span>Permission Policy Types ({(company.permissionTypes || []).length})</span>
+          </Button>
+        )}
 
-            <Button
-              variant={activeTab === "awol-control" ? "default" : "outline"}
-              size="sm"
-              onClick={() => setActiveTab("awol-control")}
-              className="text-xs h-9 gap-1.5 rounded-xl font-semibold"
-            >
-              <ShieldAlert className="h-4 w-4 text-rose-500" />
-              <span>Absence of Work (AWOL)</span>
-            </Button>
-          </>
+        {canShowAwolControl && (
+          <Button
+            variant={activeTab === "awol-control" ? "default" : "outline"}
+            size="sm"
+            onClick={() => setActiveTab("awol-control")}
+            className="text-xs h-9 gap-1.5 rounded-xl font-semibold"
+          >
+            <ShieldAlert className="h-4 w-4 text-rose-500" />
+            <span>Absence of Work (AWOL)</span>
+          </Button>
         )}
       </div>
 

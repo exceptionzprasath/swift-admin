@@ -160,7 +160,17 @@ function AdminLayout() {
   const leaves = useStore((s) => s.leaves || []);
   const docRequests = useStore((s) => s.docRequests || []);
   const grievances = useStore((s) => s.grievances || []);
-  const { hierarchyRestricted, canViewEmployeeRecord } = useActiveRolePermissions();
+  const {
+    hierarchyRestricted,
+    canViewEmployeeRecord,
+    canAccessSubModule,
+    canViewPayroll,
+    canViewLeaves,
+    canViewAttendance,
+    canViewDocumentation,
+    canViewShiftRoster,
+    canViewTeamChat,
+  } = useActiveRolePermissions();
   const selectedMenuName = getSelectedMenuName(path);
 
   // Listen for sidebar order/visibility changes
@@ -180,7 +190,7 @@ function AdminLayout() {
     return getOrderedNavItems(customOrder, hiddenItems);
   }, [company.sidebarOrder, company.sidebarHiddenItems, sidebarVersion]);
 
-  // Live count of pending requests awaiting action (respecting Org Hierarchy scope)
+  // Live count of pending requests awaiting action (respecting Org Hierarchy scope and enabled sub-options)
   const pendingRequestsCount = useMemo(() => {
     const list = getNormalizedRequests({
       requests,
@@ -189,8 +199,33 @@ function AdminLayout() {
       grievances,
       employees,
     });
-    return list.filter((r) => r.status === "Pending" && canViewEmployeeRecord(r)).length;
-  }, [requests, leaves, docRequests, grievances, employees, canViewEmployeeRecord]);
+    return list.filter((r) => {
+      if (r.status !== "Pending" || !canViewEmployeeRecord(r)) return false;
+      if (r.category === "loan" && (!canViewPayroll || !canAccessSubModule("requests.loan"))) return false;
+      if (r.category === "leave" && (!canViewLeaves || !canAccessSubModule("requests.leave"))) return false;
+      if (r.category === "attendance" && (!canViewAttendance || !canAccessSubModule("requests.attendance"))) return false;
+      if (r.category === "document" && (!canViewDocumentation || !canAccessSubModule("requests.document"))) return false;
+      if ((r.category === "compoff" || r.category === "shift_swap") && (!canViewShiftRoster || !canAccessSubModule("requests.compoff"))) return false;
+      if (r.category === "team_group" && (!canViewTeamChat || !canAccessSubModule("requests.team_group"))) return false;
+      if (r.category === "grievance" && !canAccessSubModule("requests.grievance")) return false;
+      if ((r.category === "leave_encashment" || r.type === "leave_encashment") && !canAccessSubModule("requests.leave_encashment")) return false;
+      return true;
+    }).length;
+  }, [
+    requests,
+    leaves,
+    docRequests,
+    grievances,
+    employees,
+    canViewEmployeeRecord,
+    canAccessSubModule,
+    canViewPayroll,
+    canViewLeaves,
+    canViewAttendance,
+    canViewDocumentation,
+    canViewShiftRoster,
+    canViewTeamChat,
+  ]);
 
   // Admin Route / Session Lock State
   const [isPanelLocked, setIsPanelLocked] = useState(() => {

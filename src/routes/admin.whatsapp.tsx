@@ -170,13 +170,25 @@ const DEFAULT_TEMPLATES: WhatsAppTemplate[] = [
 
 function WhatsappPage() {
   const rawEmployees = useStore((s) => s.employees || []);
-  const { canViewEmployeeRecord } = useActiveRolePermissions();
+  const { canViewEmployeeRecord, canAccessSubModule, hierarchyRestricted } = useActiveRolePermissions();
+  const canShowTestingTab = canAccessSubModule("whatsapp.testing");
+  const canShowCatalogTab = canAccessSubModule("whatsapp.catalog");
+  const canShowLogsTab = canAccessSubModule("whatsapp.logs");
   const employees = useMemo(
     () => rawEmployees.filter((e) => canViewEmployeeRecord(e)),
     [rawEmployees, canViewEmployeeRecord]
   );
 
   const [activeTab, setActiveTab] = useState("testing");
+  useEffect(() => {
+    const allowed: string[] = [];
+    if (canShowTestingTab) allowed.push("testing");
+    if (canShowCatalogTab) allowed.push("catalog");
+    if (canShowLogsTab) allowed.push("logs");
+    if (allowed.length > 0 && !allowed.includes(activeTab)) {
+      setActiveTab(allowed[0]);
+    }
+  }, [activeTab, canShowTestingTab, canShowCatalogTab, canShowLogsTab]);
   const [selectedTemplate, setSelectedTemplate] = useState<WhatsAppTemplate>(DEFAULT_TEMPLATES[0]);
 
   // Form State for Sender
@@ -191,9 +203,28 @@ function WhatsappPage() {
   const [lastResponse, setLastResponse] = useState<any>(null);
   const [copied, setCopied] = useState(false);
 
-  // Logs
+  // Logs (hierarchy-scoped when role has Org Hierarchy visibility enabled)
   const [logs, setLogs] = useState<WhatsAppLog[]>([]);
   const [isLoadingLogs, setIsLoadingLogs] = useState(false);
+
+  const visibleLogs = useMemo(() => {
+    if (!hierarchyRestricted) return logs;
+    const normPhone = (v?: string) => String(v || "").replace(/\D/g, "").slice(-10);
+    return logs.filter((log) => {
+      const logPhone = normPhone(log.recipient_phone);
+      const logName = (log.recipient_name || "").trim().toLowerCase();
+      const matchedEmp = rawEmployees.find((e) => {
+        const phones = [e.whatsappNumber, e.phone].map(normPhone).filter(Boolean);
+        if (logPhone && phones.includes(logPhone)) return true;
+        if (logName && e.name && e.name.trim().toLowerCase() === logName) return true;
+        return false;
+      });
+      if (matchedEmp) {
+        return canViewEmployeeRecord(matchedEmp);
+      }
+      return canViewEmployeeRecord({ employeeName: log.recipient_name });
+    });
+  }, [logs, hierarchyRestricted, rawEmployees, canViewEmployeeRecord]);
 
   useEffect(() => {
     fetchLogs();
@@ -336,27 +367,33 @@ function WhatsappPage() {
       {/* ========================================================================= */}
       <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-6">
         <TabsList className="bg-muted/60 p-1 rounded-2xl border border-border/80 h-auto gap-1">
-          <TabsTrigger
-            value="testing"
-            className="rounded-xl px-4 py-2 text-xs font-semibold data-[state=active]:bg-background data-[state=active]:text-foreground data-[state=active]:shadow-xs gap-2"
-          >
-            <Smartphone className="h-3.5 w-3.5 text-emerald-600" />
-            Testing Templates & Sender
-          </TabsTrigger>
-          <TabsTrigger
-            value="catalog"
-            className="rounded-xl px-4 py-2 text-xs font-semibold data-[state=active]:bg-background data-[state=active]:text-foreground data-[state=active]:shadow-xs gap-2"
-          >
-            <FileText className="h-3.5 w-3.5 text-sky-600" />
-            Meta Templates Catalog ({DEFAULT_TEMPLATES.length})
-          </TabsTrigger>
-          <TabsTrigger
-            value="logs"
-            className="rounded-xl px-4 py-2 text-xs font-semibold data-[state=active]:bg-background data-[state=active]:text-foreground data-[state=active]:shadow-xs gap-2"
-          >
-            <Clock className="h-3.5 w-3.5 text-amber-600" />
-            Dispatch Logs ({logs.length})
-          </TabsTrigger>
+          {canShowTestingTab && (
+            <TabsTrigger
+              value="testing"
+              className="rounded-xl px-4 py-2 text-xs font-semibold data-[state=active]:bg-background data-[state=active]:text-foreground data-[state=active]:shadow-xs gap-2"
+            >
+              <Smartphone className="h-3.5 w-3.5 text-emerald-600" />
+              Testing Templates & Sender
+            </TabsTrigger>
+          )}
+          {canShowCatalogTab && (
+            <TabsTrigger
+              value="catalog"
+              className="rounded-xl px-4 py-2 text-xs font-semibold data-[state=active]:bg-background data-[state=active]:text-foreground data-[state=active]:shadow-xs gap-2"
+            >
+              <FileText className="h-3.5 w-3.5 text-sky-600" />
+              Meta Templates Catalog ({DEFAULT_TEMPLATES.length})
+            </TabsTrigger>
+          )}
+          {canShowLogsTab && (
+            <TabsTrigger
+              value="logs"
+              className="rounded-xl px-4 py-2 text-xs font-semibold data-[state=active]:bg-background data-[state=active]:text-foreground data-[state=active]:shadow-xs gap-2"
+            >
+              <Clock className="h-3.5 w-3.5 text-amber-600" />
+              Dispatch Logs ({visibleLogs.length})
+            </TabsTrigger>
+          )}
         </TabsList>
 
         {/* ========================================================================= */}
@@ -749,7 +786,7 @@ function WhatsappPage() {
           </div>
 
           <div className="rounded-2xl border border-border bg-card overflow-hidden shadow-xs">
-            {logs.length === 0 ? (
+            {visibleLogs.length === 0 ? (
               <div className="text-center py-16 text-muted-foreground space-y-2">
                 <MessageCircle className="h-10 w-10 text-muted-foreground/40 mx-auto" />
                 <p className="text-sm font-semibold">No message logs yet</p>
@@ -771,7 +808,7 @@ function WhatsappPage() {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-border/40">
-                    {logs.map((log) => (
+                    {visibleLogs.map((log) => (
                       <tr key={log.id} className="hover:bg-muted/20">
                         <td className="p-3.5 whitespace-nowrap text-muted-foreground font-mono">
                           {new Date(log.timestamp).toLocaleString()}

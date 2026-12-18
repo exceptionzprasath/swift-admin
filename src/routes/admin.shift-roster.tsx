@@ -223,7 +223,10 @@ export function ShiftRosterPage({ isEmbedded = false }: { isEmbedded?: boolean }
     assignRoster,
     bulkAssignRoster,
   } = useStore();
-  const { canViewEmployeeRecord } = useActiveRolePermissions();
+  const { canViewEmployeeRecord, canAccessSubModule } = useActiveRolePermissions();
+  const canShowPlanner = canAccessSubModule("shiftRoster.planner");
+  const canShowShifts = canAccessSubModule("shiftRoster.shifts");
+  const canShowPolicies = canAccessSubModule("shiftRoster.policies");
 
   const employees = useMemo(
     () => (rawEmployees || []).filter((e) => isActiveEmployee(e) && canViewEmployeeRecord(e)),
@@ -234,6 +237,15 @@ export function ShiftRosterPage({ isEmbedded = false }: { isEmbedded?: boolean }
 
   // Main Tab State
   const [activeTab, setActiveTab] = useState<"planner" | "shifts" | "policies">("planner");
+  useEffect(() => {
+    const allowed: Array<"planner" | "shifts" | "policies"> = [];
+    if (canShowPlanner) allowed.push("planner");
+    if (canShowShifts) allowed.push("shifts");
+    if (canShowPolicies) allowed.push("policies");
+    if (allowed.length > 0 && !allowed.includes(activeTab)) {
+      setActiveTab(allowed[0]);
+    }
+  }, [activeTab, canShowPlanner, canShowShifts, canShowPolicies]);
   const [savingPolicies, setSavingPolicies] = useState(false);
 
   // Planner View Controls
@@ -600,85 +612,91 @@ export function ShiftRosterPage({ isEmbedded = false }: { isEmbedded?: boolean }
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-1 flex-wrap">
           {/* Frosted Capsule Tab Switcher - Sleek, Balanced & Non-wrapping */}
           <div className="inline-flex items-center gap-1 p-1 sm:gap-1.5 sm:p-1.5 rounded-full border border-primary/35 dark:border-primary/45 bg-card/85 dark:bg-card/50 backdrop-blur-xl shadow-xs shadow-primary/5 shrink-0 max-w-full overflow-x-auto">
-            <button
-              type="button"
-              onClick={() => setActiveTab("planner")}
-              className={cn(
-                "relative px-4 sm:px-5 py-2 text-xs sm:text-sm font-medium rounded-full transition-colors flex items-center gap-2 select-none cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-ring whitespace-nowrap shrink-0",
-                activeTab === "planner"
-                  ? "text-primary-foreground font-semibold"
-                  : "text-muted-foreground hover:text-foreground"
-              )}
-            >
-              {activeTab === "planner" && (
-                <motion.div
-                  layoutId="shiftRosterActiveTabPill"
-                  className="absolute inset-0 bg-primary rounded-full shadow-sm"
-                  transition={{ type: "spring", stiffness: 450, damping: 32 }}
-                />
-              )}
-              <span className="relative z-10 flex items-center gap-2 whitespace-nowrap">
-                <CalendarDays className="h-4 w-4 shrink-0" />
-                <span>Monthly Roster Planner</span>
-              </span>
-            </button>
+            {canShowPlanner && (
+              <button
+                type="button"
+                onClick={() => setActiveTab("planner")}
+                className={cn(
+                  "relative px-4 sm:px-5 py-2 text-xs sm:text-sm font-medium rounded-full transition-colors flex items-center gap-2 select-none cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-ring whitespace-nowrap shrink-0",
+                  activeTab === "planner"
+                    ? "text-primary-foreground font-semibold"
+                    : "text-muted-foreground hover:text-foreground"
+                )}
+              >
+                {activeTab === "planner" && (
+                  <motion.div
+                    layoutId="shiftRosterActiveTabPill"
+                    className="absolute inset-0 bg-primary rounded-full shadow-sm"
+                    transition={{ type: "spring", stiffness: 450, damping: 32 }}
+                  />
+                )}
+                <span className="relative z-10 flex items-center gap-2 whitespace-nowrap">
+                  <CalendarDays className="h-4 w-4 shrink-0" />
+                  <span>Monthly Roster Planner</span>
+                </span>
+              </button>
+            )}
 
-            <button
-              type="button"
-              onClick={() => setActiveTab("shifts")}
-              className={cn(
-                "relative px-4 sm:px-5 py-2 text-xs sm:text-sm font-medium rounded-full transition-colors flex items-center gap-2 select-none cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-ring whitespace-nowrap shrink-0",
-                activeTab === "shifts"
-                  ? "text-primary-foreground font-semibold"
-                  : "text-muted-foreground hover:text-foreground"
-              )}
-            >
-              {activeTab === "shifts" && (
-                <motion.div
-                  layoutId="shiftRosterActiveTabPill"
-                  className="absolute inset-0 bg-primary rounded-full shadow-sm"
-                  transition={{ type: "spring", stiffness: 450, damping: 32 }}
-                />
-              )}
-              <span className="relative z-10 flex items-center gap-2 whitespace-nowrap">
-                <Layers className="h-4 w-4 shrink-0" />
-                <span>Shift Master</span>
-                <Badge
-                  variant="secondary"
-                  className={cn(
-                    "ml-1 px-1.5 py-0 text-[10px] font-bold rounded-full",
-                    activeTab === "shifts"
-                      ? "bg-white/20 text-white"
-                      : "bg-primary/10 text-primary"
-                  )}
-                >
-                  {shifts.length}
-                </Badge>
-              </span>
-            </button>
+            {canShowShifts && (
+              <button
+                type="button"
+                onClick={() => setActiveTab("shifts")}
+                className={cn(
+                  "relative px-4 sm:px-5 py-2 text-xs sm:text-sm font-medium rounded-full transition-colors flex items-center gap-2 select-none cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-ring whitespace-nowrap shrink-0",
+                  activeTab === "shifts"
+                    ? "text-primary-foreground font-semibold"
+                    : "text-muted-foreground hover:text-foreground"
+                )}
+              >
+                {activeTab === "shifts" && (
+                  <motion.div
+                    layoutId="shiftRosterActiveTabPill"
+                    className="absolute inset-0 bg-primary rounded-full shadow-sm"
+                    transition={{ type: "spring", stiffness: 450, damping: 32 }}
+                  />
+                )}
+                <span className="relative z-10 flex items-center gap-2 whitespace-nowrap">
+                  <Layers className="h-4 w-4 shrink-0" />
+                  <span>Shift Master</span>
+                  <Badge
+                    variant="secondary"
+                    className={cn(
+                      "ml-1 px-1.5 py-0 text-[10px] font-bold rounded-full",
+                      activeTab === "shifts"
+                        ? "bg-white/20 text-white"
+                        : "bg-primary/10 text-primary"
+                    )}
+                  >
+                    {shifts.length}
+                  </Badge>
+                </span>
+              </button>
+            )}
 
-            <button
-              type="button"
-              onClick={() => setActiveTab("policies")}
-              className={cn(
-                "relative px-4 sm:px-5 py-2 text-xs sm:text-sm font-medium rounded-full transition-colors flex items-center gap-2 select-none cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-ring whitespace-nowrap shrink-0",
-                activeTab === "policies"
-                  ? "text-primary-foreground font-semibold"
-                  : "text-muted-foreground hover:text-foreground"
-              )}
-            >
-              {activeTab === "policies" && (
-                <motion.div
-                  layoutId="shiftRosterActiveTabPill"
-                  className="absolute inset-0 bg-primary rounded-full shadow-sm"
-                  transition={{ type: "spring", stiffness: 450, damping: 32 }}
-                />
-              )}
-              <span className="relative z-10 flex items-center gap-2 whitespace-nowrap">
-                <Settings className="h-4 w-4 shrink-0" />
-                <span>Settings</span>
-              </span>
-            </button>
+            {canShowPolicies && (
+              <button
+                type="button"
+                onClick={() => setActiveTab("policies")}
+                className={cn(
+                  "relative px-4 sm:px-5 py-2 text-xs sm:text-sm font-medium rounded-full transition-colors flex items-center gap-2 select-none cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-ring whitespace-nowrap shrink-0",
+                  activeTab === "policies"
+                    ? "text-primary-foreground font-semibold"
+                    : "text-muted-foreground hover:text-foreground"
+                )}
+              >
+                {activeTab === "policies" && (
+                  <motion.div
+                    layoutId="shiftRosterActiveTabPill"
+                    className="absolute inset-0 bg-primary rounded-full shadow-sm"
+                    transition={{ type: "spring", stiffness: 450, damping: 32 }}
+                  />
+                )}
+                <span className="relative z-10 flex items-center gap-2 whitespace-nowrap">
+                  <Settings className="h-4 w-4 shrink-0" />
+                  <span>Settings</span>
+                </span>
+              </button>
+            )}
           </div>
 
           {/* Action Buttons: Bulk Upload & Bulk Assign (ONLY in Monthly Roster Planner) */}

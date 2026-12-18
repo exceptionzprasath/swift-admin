@@ -422,6 +422,7 @@ function AttendancePage() {
     isSuperAdminOrOwner,
     previewRole,
     canAccessModule,
+    canAccessSubModule,
     canWriteModule,
     canViewAttendance,
     canViewLeaves,
@@ -431,20 +432,26 @@ function AttendancePage() {
   } = useActiveRolePermissions();
 
   const canWriteAttendance = canWriteModule("attendance");
-  const canShowLeaveTab = canViewLeaves;
-  const canShowRosterTab = canViewShiftRoster;
+  const canShowDailyTab = canAccessSubModule("attendance.daily");
+  const canShowMatrixTab = canAccessSubModule("attendance.matrix");
+  const canShowLeaveTab = canAccessSubModule("attendance.leaveManagement");
+  const canShowRosterTab = canAccessSubModule("attendance.shiftRoster");
   const canShowKioskTab =
-    (isSuperAdminOrOwner && !previewRole) ||
     Boolean(user?.isKiosk || user?.roleId === "role-kiosk") ||
-    (!user?.isEmployeeLogin && canWriteAttendance);
-  const canShowOtApprovalsTab =
-    isSuperAdminOrOwner ||
-    (!user?.isEmployeeLogin && canWriteAttendance) ||
-    (canWriteAttendance && canViewPayroll);
-  const canShowHardwareTab =
-    isSuperAdminOrOwner ||
-    (!user?.isEmployeeLogin && canWriteAttendance) ||
-    (canWriteAttendance && canAccessModule("settings"));
+    canAccessSubModule("attendance.kiosk");
+  const canShowOtApprovalsTab = canAccessSubModule("attendance.otApprovals");
+  const canShowHardwareTab = canAccessSubModule("attendance.devices");
+
+  const [attendanceSubTab, setAttendanceSubTab] = useState<"daily" | "matrix" | "devices">("daily");
+  useEffect(() => {
+    const allowedSubTabs: Array<"daily" | "matrix" | "devices"> = [];
+    if (canShowDailyTab) allowedSubTabs.push("daily");
+    if (canShowMatrixTab) allowedSubTabs.push("matrix");
+    if (canShowHardwareTab) allowedSubTabs.push("devices");
+    if (allowedSubTabs.length > 0 && !allowedSubTabs.includes(attendanceSubTab)) {
+      setAttendanceSubTab(allowedSubTabs[0]);
+    }
+  }, [attendanceSubTab, canShowDailyTab, canShowMatrixTab, canShowHardwareTab]);
 
   const employees = useMemo(
     () => (rawEmployees || []).filter((e) => isActiveEmployee(e) && canViewEmployeeRecord(e)),
@@ -2171,17 +2178,21 @@ function AttendancePage() {
             </div>
 
             {/* Main Tabs (Daily Roster, Monthly Matrix, Analytics) */}
-            <Tabs defaultValue="daily" className="space-y-4">
+            <Tabs value={attendanceSubTab} onValueChange={(v) => setAttendanceSubTab(v as any)} className="space-y-4">
               <div className="border-b border-border pb-2">
                 <TabsList className="bg-muted/60 p-1 rounded-xl h-auto flex flex-wrap gap-1">
-                  <TabsTrigger value="daily" className="rounded-lg gap-1.5 text-xs font-medium">
-                    <Activity className="h-3.5 w-3.5" />
-                    Daily Live Roster
-                  </TabsTrigger>
-                  <TabsTrigger value="matrix" className="rounded-lg gap-1.5 text-xs font-medium">
-                    <CalendarIcon className="h-3.5 w-3.5" />
-                    Monthly Staff Matrix
-                  </TabsTrigger>
+                  {canShowDailyTab && (
+                    <TabsTrigger value="daily" className="rounded-lg gap-1.5 text-xs font-medium">
+                      <Activity className="h-3.5 w-3.5" />
+                      Daily Live Roster
+                    </TabsTrigger>
+                  )}
+                  {canShowMatrixTab && (
+                    <TabsTrigger value="matrix" className="rounded-lg gap-1.5 text-xs font-medium">
+                      <CalendarIcon className="h-3.5 w-3.5" />
+                      Monthly Staff Matrix
+                    </TabsTrigger>
+                  )}
                   {canShowHardwareTab && (
                     <TabsTrigger value="devices" className="rounded-lg gap-1.5 text-xs font-medium">
                       <Cpu className="h-3.5 w-3.5" />

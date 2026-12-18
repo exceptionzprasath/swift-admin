@@ -6,13 +6,17 @@ import {
   type RolePermissions,
   type DocumentPermissionTypes,
   type ModuleKey,
+  type SubModuleKey,
   type ModulePermission,
   type DashboardViewType,
 } from "@/lib/store";
 import {
   MODULE_REGISTRY,
+  SUB_MODULE_REGISTRY,
+  SUB_MODULES_BY_MODULE,
   MODULE_LINKED_CASCADES,
   resolveModulePermissions,
+  resolveSubModulePermissions,
   useRolePreview,
   DEFAULT_FULL_MODULE_PERMISSION,
   DEFAULT_READONLY_MODULE_PERMISSION,
@@ -117,6 +121,8 @@ function RolesAndResponsibilitiesPage() {
   const [responsibilities, setResponsibilities] = useState<string[]>([]);
   const [newRespInput, setNewRespInput] = useState("");
   const [modules, setModules] = useState<Record<ModuleKey, ModulePermission>>({} as any);
+  const [subModules, setSubModules] = useState<Record<SubModuleKey, boolean>>({} as any);
+  const [expandedModules, setExpandedModules] = useState<Record<string, boolean>>({});
   const [permissions, setPermissions] = useState<RolePermissions>(defaultLegacyPermissions);
 
   const openCreateModal = () => {
@@ -131,7 +137,10 @@ function RolesAndResponsibilitiesPage() {
       "Process assigned approval tickets and notifications",
     ]);
     setPermissions({ ...defaultLegacyPermissions, documentTypes: { ...defaultDocPermissions } });
-    setModules(resolveModulePermissions(null));
+    const initMods = resolveModulePermissions(null);
+    setModules(initMods);
+    setSubModules(resolveSubModulePermissions(null, initMods));
+    setExpandedModules({ attendance: true, employees: true, payroll: true });
     setActiveModalTab("profile");
     setModalOpen(true);
   };
@@ -156,7 +165,10 @@ function RolesAndResponsibilitiesPage() {
         ...(role.permissions?.documentTypes ?? {}),
       },
     });
-    setModules(resolveModulePermissions(role));
+    const resolvedMods = resolveModulePermissions(role);
+    setModules(resolvedMods);
+    setSubModules(resolveSubModulePermissions(role, resolvedMods));
+    setExpandedModules({ attendance: true, employees: true, payroll: true });
     setActiveModalTab("permissions");
     setModalOpen(true);
   };
@@ -172,38 +184,58 @@ function RolesAndResponsibilitiesPage() {
   };
 
   // Module permission toggles
-  const handleToggleSidebar = (key: ModuleKey) => {
-    setModules((prev) => {
-      const nextSidebar = !prev[key].enabledInSidebar;
-      return {
-        ...prev,
-        [key]: {
-          ...prev[key],
-          enabledInSidebar: nextSidebar,
-          // Disabling a module in the sidebar disables its Read/Write/Delete and cascades to all interlinked modules
-          canRead: nextSidebar ? true : false,
-          canWrite: nextSidebar ? prev[key].canWrite : false,
-          canDelete: nextSidebar ? prev[key].canDelete : false,
-        },
-      };
+  const syncParentSubModulesOnModuleToggle = (key: ModuleKey, isActive: boolean, nextMods: Record<ModuleKey, ModulePermission>) => {
+    const subs = SUB_MODULES_BY_MODULE[key] || [];
+    if (subs.length === 0) return;
+    setSubModules((prevSub) => {
+      const nextSub = { ...prevSub };
+      if (!isActive) {
+        subs.forEach((s) => {
+          nextSub[s.key] = false;
+        });
+      } else {
+        const anySubEnabled = subs.some((s) => prevSub[s.key]);
+        if (!anySubEnabled) {
+          const defaults = resolveSubModulePermissions({ id: "__tmp__", name: "", description: "", permissions: defaultLegacyPermissions, createdAt: "" }, nextMods);
+          subs.forEach((s) => {
+            nextSub[s.key] = defaults[s.key] ?? true;
+          });
+        }
+      }
+      return nextSub;
     });
   };
 
+  const handleToggleSidebar = (key: ModuleKey) => {
+    const nextSidebar = !modules[key].enabledInSidebar;
+    const nextMods = {
+      ...modules,
+      [key]: {
+        ...modules[key],
+        enabledInSidebar: nextSidebar,
+        canRead: nextSidebar ? true : false,
+        canWrite: nextSidebar ? modules[key].canWrite : false,
+        canDelete: nextSidebar ? modules[key].canDelete : false,
+      },
+    };
+    setModules(nextMods);
+    syncParentSubModulesOnModuleToggle(key, nextSidebar, nextMods);
+  };
+
   const handleToggleRead = (key: ModuleKey) => {
-    setModules((prev) => {
-      const newRead = !prev[key].canRead;
-      return {
-        ...prev,
-        [key]: {
-          ...prev[key],
-          canRead: newRead,
-          // If read is disabled, write & delete must be disabled too
-          canWrite: newRead ? prev[key].canWrite : false,
-          canDelete: newRead ? prev[key].canDelete : false,
-          enabledInSidebar: newRead ? prev[key].enabledInSidebar : false,
-        },
-      };
-    });
+    const newRead = !modules[key].canRead;
+    const nextMods = {
+      ...modules,
+      [key]: {
+        ...modules[key],
+        canRead: newRead,
+        canWrite: newRead ? modules[key].canWrite : false,
+        canDelete: newRead ? modules[key].canDelete : false,
+        enabledInSidebar: newRead ? modules[key].enabledInSidebar : false,
+      },
+    };
+    setModules(nextMods);
+    syncParentSubModulesOnModuleToggle(key, newRead && nextMods[key].enabledInSidebar, nextMods);
   };
 
   const handleToggleWrite = (key: ModuleKey) => {
@@ -229,6 +261,42 @@ function RolesAndResponsibilitiesPage() {
         canWrite: !prev[key].canDelete ? true : prev[key].canWrite,
       },
     }));
+  };
+
+  const handleToggleSubModule = (subKey: SubModuleKey, parentKey: ModuleKey) => {
+    const nextVal = !subModules[subKey];
+    setSubModules((prev) => ({ ...prev, [subKey]: nextVal }));
+    if (nextVal && (!modules[parentKey]?.enabledInSidebar || !modules[parentKey]?.canRead)) {
+      setModules((prev) => ({
+        ...prev,
+        [parentKey]: {
+          ...prev[parentKey],
+          enabledInSidebar: true,
+          canRead: true,
+        },
+      }));
+    }
+  };
+
+  const handleToggleAllSubModulesForModule = (parentKey: ModuleKey, enabled: boolean) => {
+    const subs = SUB_MODULES_BY_MODULE[parentKey] || [];
+    setSubModules((prev) => {
+      const next = { ...prev };
+      subs.forEach((s) => {
+        next[s.key] = enabled;
+      });
+      return next;
+    });
+    if (enabled && (!modules[parentKey]?.enabledInSidebar || !modules[parentKey]?.canRead)) {
+      setModules((prev) => ({
+        ...prev,
+        [parentKey]: {
+          ...prev[parentKey],
+          enabledInSidebar: true,
+          canRead: true,
+        },
+      }));
+    }
   };
 
   // Quick Preset Actions
@@ -258,6 +326,20 @@ function RolesAndResponsibilitiesPage() {
       }
     }
     setModules(next);
+    if (preset === "full") {
+      const allTrue = {} as Record<SubModuleKey, boolean>;
+      for (const sKey of Object.keys(SUB_MODULE_REGISTRY) as SubModuleKey[]) {
+        allTrue[sKey] = true;
+      }
+      setSubModules(allTrue);
+    } else {
+      setSubModules(
+        resolveSubModulePermissions(
+          { id: "__preset__", name: "", description: "", permissions: defaultLegacyPermissions, createdAt: "" },
+          next
+        )
+      );
+    }
     toast.info(`Applied ${preset.toUpperCase()} permissions preset`);
   };
 
@@ -276,6 +358,7 @@ function RolesAndResponsibilitiesPage() {
       includeSelfInHierarchy: restrictToSubordinates ? includeSelfInHierarchy : false,
       responsibilities: responsibilities.filter(Boolean),
       modules,
+      subModules,
       permissions: {
         ...permissions,
         payrollDashboard: !!(modules.payroll?.canRead && modules.payroll?.enabledInSidebar),
@@ -362,10 +445,12 @@ function RolesAndResponsibilitiesPage() {
   // Count active modules and CRUD actions
   const getRoleMetrics = (role: PredefinedRole) => {
     const modMap = resolveModulePermissions(role);
+    const subMap = resolveSubModulePermissions(role, modMap);
     let sidebarCount = 0;
     let readCount = 0;
     let writeCount = 0;
     let deleteCount = 0;
+    let subEnabledCount = 0;
 
     for (const [k, m] of Object.entries(modMap)) {
       if (k === "whatsapp") continue;
@@ -374,8 +459,11 @@ function RolesAndResponsibilitiesPage() {
       if (m.canWrite) writeCount++;
       if (m.canDelete) deleteCount++;
     }
+    for (const enabled of Object.values(subMap)) {
+      if (enabled) subEnabledCount++;
+    }
 
-    return { sidebarCount, readCount, writeCount, deleteCount };
+    return { sidebarCount, readCount, writeCount, deleteCount, subEnabledCount };
   };
 
   // Group modules by category for the permissions matrix editor
@@ -620,6 +708,9 @@ function RolesAndResponsibilitiesPage() {
                       <Badge variant="outline" className="text-[10px] bg-rose-500/5 text-rose-700 dark:text-rose-400 border-rose-500/20">
                         <Trash className="h-3 w-3 mr-1" /> {metrics.deleteCount} Delete
                       </Badge>
+                      <Badge variant="outline" className="text-[10px] bg-primary/5 text-primary border-primary/20">
+                        <Layers className="h-3 w-3 mr-1" /> {metrics.subEnabledCount} Sub-Options
+                      </Badge>
                     </div>
                   </div>
                 </div>
@@ -834,7 +925,27 @@ function RolesAndResponsibilitiesPage() {
                     <div className="text-xs font-semibold text-muted-foreground flex items-center gap-1.5">
                       <Sparkles className="h-3.5 w-3.5 text-primary" /> Quick Permission Presets:
                     </div>
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="ghost"
+                        onClick={() => {
+                          const keysWithSubs = Object.keys(SUB_MODULES_BY_MODULE);
+                          const allOpen = keysWithSubs.every((k) => expandedModules[k]);
+                          const nextExp: Record<string, boolean> = {};
+                          keysWithSubs.forEach((k) => {
+                            nextExp[k] = !allOpen;
+                          });
+                          setExpandedModules(nextExp);
+                        }}
+                        className="h-7 text-xs rounded-lg text-primary hover:text-primary"
+                      >
+                        <Layers className="h-3.5 w-3.5 mr-1" />
+                        {Object.keys(SUB_MODULES_BY_MODULE).every((k) => expandedModules[k])
+                          ? "Collapse Sub-Options"
+                          : "Expand All Sub-Options"}
+                      </Button>
                       <Button
                         type="button"
                         size="sm"
@@ -897,63 +1008,163 @@ function RolesAndResponsibilitiesPage() {
                             const perm = modules[key] || DEFAULT_DISABLED_MODULE_PERMISSION;
                             const isModuleDisabled = !perm.enabledInSidebar || !perm.canRead;
                             const linkedCascades = MODULE_LINKED_CASCADES[key] || [];
+                            const subOptionsList = SUB_MODULES_BY_MODULE[key] || [];
+                            const isExpanded = Boolean(expandedModules[key]);
+                            const enabledSubCount = subOptionsList.filter((s) => Boolean(subModules[s.key])).length;
 
                             return (
                               <div
                                 key={key}
-                                className={`p-3 grid grid-cols-12 gap-2 items-center transition-colors ${
-                                  isModuleDisabled ? "bg-rose-500/[0.03] hover:bg-rose-500/[0.06]" : "hover:bg-muted/10"
+                                className={`transition-colors ${
+                                  isModuleDisabled ? "bg-rose-500/[0.03]" : ""
                                 }`}
                               >
-                                <div className="col-span-5 pr-2">
-                                  <div className="font-semibold text-sm text-foreground flex items-center gap-1.5 flex-wrap">
-                                    <span>{meta.label}</span>
-                                    {isModuleDisabled && (
-                                      <Badge variant="outline" className="text-[9.5px] px-1.5 py-0 bg-rose-500/10 text-rose-600 dark:text-rose-400 border-rose-500/30 font-semibold">
-                                        <Lock className="h-2.5 w-2.5 mr-1" /> Hidden Across Linked Modules
-                                      </Badge>
+                                <div
+                                  className={`p-3 grid grid-cols-12 gap-2 items-center ${
+                                    isModuleDisabled ? "hover:bg-rose-500/[0.06]" : "hover:bg-muted/10"
+                                  }`}
+                                >
+                                  <div className="col-span-5 pr-2">
+                                    <div className="font-semibold text-sm text-foreground flex items-center gap-1.5 flex-wrap">
+                                      <span>{meta.label}</span>
+                                      {subOptionsList.length > 0 && (
+                                        <button
+                                          type="button"
+                                          onClick={() =>
+                                            setExpandedModules((prev) => ({ ...prev, [key]: !prev[key] }))
+                                          }
+                                          className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold border transition-colors cursor-pointer ${
+                                            isExpanded
+                                              ? "bg-primary text-primary-foreground border-primary"
+                                              : "bg-primary/10 text-primary border-primary/25 hover:bg-primary/15"
+                                          }`}
+                                          title="Enable or disable sub-options inside this section"
+                                        >
+                                          <ChevronRight
+                                            className={`h-3 w-3 transition-transform duration-150 ${
+                                              isExpanded ? "rotate-90" : ""
+                                            }`}
+                                          />
+                                          <span>
+                                            Sub-Options ({enabledSubCount}/{subOptionsList.length})
+                                          </span>
+                                        </button>
+                                      )}
+                                      {isModuleDisabled && (
+                                        <Badge variant="outline" className="text-[9.5px] px-1.5 py-0 bg-rose-500/10 text-rose-600 dark:text-rose-400 border-rose-500/30 font-semibold">
+                                          <Lock className="h-2.5 w-2.5 mr-1" /> Hidden Across Linked Modules
+                                        </Badge>
+                                      )}
+                                    </div>
+                                    <div className="text-[11px] text-muted-foreground line-clamp-1">{meta.description}</div>
+                                    {isModuleDisabled && linkedCascades.length > 0 && (
+                                      <div className="mt-1.5 p-2 rounded-lg bg-rose-500/5 border border-rose-500/20 text-[10px] text-rose-700 dark:text-rose-300 space-y-0.5">
+                                        <div className="font-bold uppercase tracking-wider text-[9px] text-rose-600 dark:text-rose-400">
+                                          Auto-Hidden Interlinked Elements:
+                                        </div>
+                                        <ul className="list-disc pl-3.5 space-y-0.5">
+                                          {linkedCascades.map((c, cIdx) => (
+                                            <li key={cIdx}>{c}</li>
+                                          ))}
+                                        </ul>
+                                      </div>
                                     )}
                                   </div>
-                                  <div className="text-[11px] text-muted-foreground line-clamp-1">{meta.description}</div>
-                                  {isModuleDisabled && linkedCascades.length > 0 && (
-                                    <div className="mt-1.5 p-2 rounded-lg bg-rose-500/5 border border-rose-500/20 text-[10px] text-rose-700 dark:text-rose-300 space-y-0.5">
-                                      <div className="font-bold uppercase tracking-wider text-[9px] text-rose-600 dark:text-rose-400">
-                                        Auto-Hidden Interlinked Elements:
+
+                                  <div className="col-span-3 flex justify-center">
+                                    <Switch
+                                      checked={perm.enabledInSidebar}
+                                      onCheckedChange={() => handleToggleSidebar(key)}
+                                      title="Toggle visibility in side panel navigation"
+                                    />
+                                  </div>
+
+                                  <div className="col-span-4 grid grid-cols-3 items-center justify-items-center">
+                                    <Checkbox
+                                      checked={perm.canRead}
+                                      onCheckedChange={() => handleToggleRead(key)}
+                                      title="Can view page and read records"
+                                    />
+                                    <Checkbox
+                                      checked={perm.canWrite}
+                                      onCheckedChange={() => handleToggleWrite(key)}
+                                      title="Can create, edit, and approve records"
+                                    />
+                                    <Checkbox
+                                      checked={perm.canDelete}
+                                      onCheckedChange={() => handleToggleDelete(key)}
+                                      title="Can permanently delete records"
+                                    />
+                                  </div>
+                                </div>
+
+                                {subOptionsList.length > 0 && isExpanded && (
+                                  <div className="mx-3 mb-3 p-3 rounded-xl bg-muted/30 border border-border/70 space-y-2.5">
+                                    <div className="flex flex-wrap items-center justify-between gap-2 pb-1 border-b border-border/50">
+                                      <span className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground flex items-center gap-1.5">
+                                        <Layers className="h-3.5 w-3.5 text-primary" />
+                                        {meta.label} · Sub-Options ({enabledSubCount}/{subOptionsList.length} Enabled)
+                                      </span>
+                                      <div className="flex items-center gap-2">
+                                        <button
+                                          type="button"
+                                          onClick={() => handleToggleAllSubModulesForModule(key, true)}
+                                          className="text-[11px] font-semibold text-emerald-600 dark:text-emerald-400 hover:underline cursor-pointer"
+                                        >
+                                          Enable All
+                                        </button>
+                                        <span className="text-muted-foreground text-xs">·</span>
+                                        <button
+                                          type="button"
+                                          onClick={() => handleToggleAllSubModulesForModule(key, false)}
+                                          className="text-[11px] font-semibold text-rose-600 dark:text-rose-400 hover:underline cursor-pointer"
+                                        >
+                                          Disable All
+                                        </button>
                                       </div>
-                                      <ul className="list-disc pl-3.5 space-y-0.5">
-                                        {linkedCascades.map((c, cIdx) => (
-                                          <li key={cIdx}>{c}</li>
-                                        ))}
-                                      </ul>
                                     </div>
-                                  )}
-                                </div>
 
-                                <div className="col-span-3 flex justify-center">
-                                  <Switch
-                                    checked={perm.enabledInSidebar}
-                                    onCheckedChange={() => handleToggleSidebar(key)}
-                                    title="Toggle visibility in side panel navigation"
-                                  />
-                                </div>
-
-                                <div className="col-span-4 grid grid-cols-3 items-center justify-items-center">
-                                  <Checkbox
-                                    checked={perm.canRead}
-                                    onCheckedChange={() => handleToggleRead(key)}
-                                    title="Can view page and read records"
-                                  />
-                                  <Checkbox
-                                    checked={perm.canWrite}
-                                    onCheckedChange={() => handleToggleWrite(key)}
-                                    title="Can create, edit, and approve records"
-                                  />
-                                  <Checkbox
-                                    checked={perm.canDelete}
-                                    onCheckedChange={() => handleToggleDelete(key)}
-                                    title="Can permanently delete records"
-                                  />
-                                </div>
+                                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                                      {subOptionsList.map((sub) => {
+                                        const isSubEnabled = Boolean(subModules[sub.key]);
+                                        return (
+                                          <div
+                                            key={sub.key}
+                                            className={`flex items-center justify-between gap-3 p-2.5 rounded-lg border transition-colors ${
+                                              isSubEnabled
+                                                ? "bg-card border-primary/25"
+                                                : "bg-muted/20 border-border/60 opacity-80"
+                                            }`}
+                                          >
+                                            <div className="min-w-0">
+                                              <div className="text-xs font-semibold text-foreground flex items-center gap-1.5 flex-wrap">
+                                                <span className="truncate">{sub.label}</span>
+                                                <Badge
+                                                  variant="outline"
+                                                  className={`text-[9px] px-1.5 py-0 ${
+                                                    isSubEnabled
+                                                      ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/25"
+                                                      : "bg-muted text-muted-foreground border-border"
+                                                  }`}
+                                                >
+                                                  {isSubEnabled ? "Enabled" : "Disabled"}
+                                                </Badge>
+                                              </div>
+                                              <div className="text-[10.5px] text-muted-foreground truncate">
+                                                {sub.description}
+                                              </div>
+                                            </div>
+                                            <Switch
+                                              checked={isSubEnabled}
+                                              onCheckedChange={() => handleToggleSubModule(sub.key, key)}
+                                              aria-label={`Toggle ${sub.label}`}
+                                            />
+                                          </div>
+                                        );
+                                      })}
+                                    </div>
+                                  </div>
+                                )}
                               </div>
                             );
                           })}

@@ -3,6 +3,7 @@ import { useState, useMemo, useEffect } from "react";
 import { motion } from "framer-motion";
 import { cn } from "@/lib/utils";
 import { useStore, getBackendUrl, getUpwardHierarchyChain, type Employee, type PredefinedRole } from "@/lib/store";
+import { useActiveRolePermissions } from "@/lib/roles-permissions";
 import {
   CalendarCheck, MessageSquareHeart, Banknote, Coffee,
   Plus, Check, ChevronRight, ChevronDown, SlidersHorizontal, Trash2, ArrowDown,
@@ -390,7 +391,16 @@ export function CentralizedApprovalSettingsPage({
   onlyCategory?: MainCategoryTab;
   isEmbedded?: boolean;
 } = {}) {
-  const { company, setCompany, employees, roles } = useStore();
+  const { company, setCompany, employees: rawEmployees, roles } = useStore();
+  const { canAccessSubModule, canViewEmployeeRecord } = useActiveRolePermissions();
+  const employees = useMemo(
+    () => (rawEmployees || []).filter((e) => canViewEmployeeRecord(e)),
+    [rawEmployees, canViewEmployeeRecord]
+  );
+  const canShowAttendanceTab = canAccessSubModule("approvalSettings.attendance");
+  const canShowGrievanceTab = canAccessSubModule("approvalSettings.grievance");
+  const canShowLoanTab = canAccessSubModule("approvalSettings.loan");
+  const canShowCompOffTab = canAccessSubModule("approvalSettings.compoff");
 
   // Active top Category Tab
   const [activeTab, setActiveTab] = useState<MainCategoryTab>(() => {
@@ -404,6 +414,18 @@ export function CentralizedApprovalSettingsPage({
     }
     return "attendance";
   });
+
+  useEffect(() => {
+    if (onlyCategory) return;
+    const allowed: MainCategoryTab[] = [];
+    if (canShowAttendanceTab) allowed.push("attendance");
+    if (canShowGrievanceTab) allowed.push("grievance");
+    if (canShowLoanTab) allowed.push("loan");
+    if (canShowCompOffTab) allowed.push("compoff");
+    if (allowed.length > 0 && !allowed.includes(activeTab)) {
+      setActiveTab(allowed[0]);
+    }
+  }, [onlyCategory, activeTab, canShowAttendanceTab, canShowGrievanceTab, canShowLoanTab, canShowCompOffTab]);
 
   useEffect(() => {
     if (onlyCategory) return;
@@ -786,97 +808,105 @@ export function CentralizedApprovalSettingsPage({
       {!onlyCategory && (
         <div className="flex items-center justify-start gap-4 flex-wrap pb-1">
           <div className="inline-flex items-center gap-1 p-1 sm:gap-1.5 sm:p-1.5 rounded-full border border-primary/35 dark:border-primary/45 bg-card/75 dark:bg-card/50 backdrop-blur-xl shadow-xs shadow-primary/5">
-            <button
-              type="button"
-              onClick={() => handleTabChange("attendance")}
-              className={cn(
-                "relative px-4 sm:px-5 py-2 text-xs sm:text-sm font-medium rounded-full transition-colors flex items-center gap-2 select-none cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-ring",
-                activeTab === "attendance"
-                  ? "text-primary-foreground font-semibold"
-                  : "text-muted-foreground hover:text-foreground"
-              )}
-            >
-              {activeTab === "attendance" && (
-                <motion.div
-                  layoutId="approvalSettingsCategoryActivePill"
-                  className="absolute inset-0 bg-primary rounded-full shadow-sm"
-                  transition={{ type: "spring", stiffness: 450, damping: 32 }}
-                />
-              )}
-              <span className="relative z-10 flex items-center gap-2">
-                <CalendarCheck className="h-4 w-4 shrink-0" />
-                <span>Attendance</span>
-              </span>
-            </button>
+            {canShowAttendanceTab && (
+              <button
+                type="button"
+                onClick={() => handleTabChange("attendance")}
+                className={cn(
+                  "relative px-4 sm:px-5 py-2 text-xs sm:text-sm font-medium rounded-full transition-colors flex items-center gap-2 select-none cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                  activeTab === "attendance"
+                    ? "text-primary-foreground font-semibold"
+                    : "text-muted-foreground hover:text-foreground"
+                )}
+              >
+                {activeTab === "attendance" && (
+                  <motion.div
+                    layoutId="approvalSettingsCategoryActivePill"
+                    className="absolute inset-0 bg-primary rounded-full shadow-sm"
+                    transition={{ type: "spring", stiffness: 450, damping: 32 }}
+                  />
+                )}
+                <span className="relative z-10 flex items-center gap-2">
+                  <CalendarCheck className="h-4 w-4 shrink-0" />
+                  <span>Attendance</span>
+                </span>
+              </button>
+            )}
 
-            <button
-              type="button"
-              onClick={() => handleTabChange("grievance")}
-              className={cn(
-                "relative px-4 sm:px-5 py-2 text-xs sm:text-sm font-medium rounded-full transition-colors flex items-center gap-2 select-none cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-ring",
-                activeTab === "grievance"
-                  ? "text-primary-foreground font-semibold"
-                  : "text-muted-foreground hover:text-foreground"
-              )}
-            >
-              {activeTab === "grievance" && (
-                <motion.div
-                  layoutId="approvalSettingsCategoryActivePill"
-                  className="absolute inset-0 bg-primary rounded-full shadow-sm"
-                  transition={{ type: "spring", stiffness: 450, damping: 32 }}
-                />
-              )}
-              <span className="relative z-10 flex items-center gap-2">
-                <MessageSquareHeart className="h-4 w-4 shrink-0" />
-                <span>Grievance</span>
-              </span>
-            </button>
+            {canShowGrievanceTab && (
+              <button
+                type="button"
+                onClick={() => handleTabChange("grievance")}
+                className={cn(
+                  "relative px-4 sm:px-5 py-2 text-xs sm:text-sm font-medium rounded-full transition-colors flex items-center gap-2 select-none cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                  activeTab === "grievance"
+                    ? "text-primary-foreground font-semibold"
+                    : "text-muted-foreground hover:text-foreground"
+                )}
+              >
+                {activeTab === "grievance" && (
+                  <motion.div
+                    layoutId="approvalSettingsCategoryActivePill"
+                    className="absolute inset-0 bg-primary rounded-full shadow-sm"
+                    transition={{ type: "spring", stiffness: 450, damping: 32 }}
+                  />
+                )}
+                <span className="relative z-10 flex items-center gap-2">
+                  <MessageSquareHeart className="h-4 w-4 shrink-0" />
+                  <span>Grievance</span>
+                </span>
+              </button>
+            )}
 
-            <button
-              type="button"
-              onClick={() => handleTabChange("loan")}
-              className={cn(
-                "relative px-4 sm:px-5 py-2 text-xs sm:text-sm font-medium rounded-full transition-colors flex items-center gap-2 select-none cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-ring",
-                activeTab === "loan"
-                  ? "text-primary-foreground font-semibold"
-                  : "text-muted-foreground hover:text-foreground"
-              )}
-            >
-              {activeTab === "loan" && (
-                <motion.div
-                  layoutId="approvalSettingsCategoryActivePill"
-                  className="absolute inset-0 bg-primary rounded-full shadow-sm"
-                  transition={{ type: "spring", stiffness: 450, damping: 32 }}
-                />
-              )}
-              <span className="relative z-10 flex items-center gap-2">
-                <Banknote className="h-4 w-4 shrink-0" />
-                <span>Advance Loan Request</span>
-              </span>
-            </button>
+            {canShowLoanTab && (
+              <button
+                type="button"
+                onClick={() => handleTabChange("loan")}
+                className={cn(
+                  "relative px-4 sm:px-5 py-2 text-xs sm:text-sm font-medium rounded-full transition-colors flex items-center gap-2 select-none cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                  activeTab === "loan"
+                    ? "text-primary-foreground font-semibold"
+                    : "text-muted-foreground hover:text-foreground"
+                )}
+              >
+                {activeTab === "loan" && (
+                  <motion.div
+                    layoutId="approvalSettingsCategoryActivePill"
+                    className="absolute inset-0 bg-primary rounded-full shadow-sm"
+                    transition={{ type: "spring", stiffness: 450, damping: 32 }}
+                  />
+                )}
+                <span className="relative z-10 flex items-center gap-2">
+                  <Banknote className="h-4 w-4 shrink-0" />
+                  <span>Advance Loan Request</span>
+                </span>
+              </button>
+            )}
 
-            <button
-              type="button"
-              onClick={() => handleTabChange("compoff")}
-              className={cn(
-                "relative px-4 sm:px-5 py-2 text-xs sm:text-sm font-medium rounded-full transition-colors flex items-center gap-2 select-none cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-ring",
-                activeTab === "compoff"
-                  ? "text-primary-foreground font-semibold"
-                  : "text-muted-foreground hover:text-foreground"
-              )}
-            >
-              {activeTab === "compoff" && (
-                <motion.div
-                  layoutId="approvalSettingsCategoryActivePill"
-                  className="absolute inset-0 bg-primary rounded-full shadow-sm"
-                  transition={{ type: "spring", stiffness: 450, damping: 32 }}
-                />
-              )}
-              <span className="relative z-10 flex items-center gap-2">
-                <Coffee className="h-4 w-4 shrink-0" />
-                <span>Comp-Off</span>
-              </span>
-            </button>
+            {canShowCompOffTab && (
+              <button
+                type="button"
+                onClick={() => handleTabChange("compoff")}
+                className={cn(
+                  "relative px-4 sm:px-5 py-2 text-xs sm:text-sm font-medium rounded-full transition-colors flex items-center gap-2 select-none cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                  activeTab === "compoff"
+                    ? "text-primary-foreground font-semibold"
+                    : "text-muted-foreground hover:text-foreground"
+                )}
+              >
+                {activeTab === "compoff" && (
+                  <motion.div
+                    layoutId="approvalSettingsCategoryActivePill"
+                    className="absolute inset-0 bg-primary rounded-full shadow-sm"
+                    transition={{ type: "spring", stiffness: 450, damping: 32 }}
+                  />
+                )}
+                <span className="relative z-10 flex items-center gap-2">
+                  <Coffee className="h-4 w-4 shrink-0" />
+                  <span>Comp-Off</span>
+                </span>
+              </button>
+            )}
           </div>
         </div>
       )}

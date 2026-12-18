@@ -157,8 +157,14 @@ export interface KycDocumentRecord {
 
 export default function DigitalDocumentationPage() {
   const { activeTenantId } = useAuth();
-  const { canViewPayroll, hierarchyRestricted, canViewEmployeeRecord } = useActiveRolePermissions();
-  const { company, employees, currentUser, roles, docAssets, updateEmployee, demoMode } = useStore();
+  const { canViewPayroll, hierarchyRestricted, canViewEmployeeRecord, canAccessSubModule } = useActiveRolePermissions();
+  const canShowDocsTab = canAccessSubModule("documentation.docs");
+  const canShowVaultTab = canAccessSubModule("documentation.vault");
+  const { company, employees: rawEmployees, currentUser, roles, docAssets, updateEmployee, demoMode } = useStore();
+  const employees = useMemo(
+    () => (rawEmployees || []).filter((e) => canViewEmployeeRecord(e)),
+    [rawEmployees, canViewEmployeeRecord]
+  );
   const isRealTenant = !demoMode && !!activeTenantId && !activeTenantId.startsWith("demo-tenant-");
 
   const {
@@ -195,6 +201,14 @@ export default function DigitalDocumentationPage() {
     }
     return "docs";
   });
+
+  useEffect(() => {
+    if (activeSectionTab === "vault" && !canShowVaultTab && canShowDocsTab) {
+      setActiveSectionTab("docs");
+    } else if (activeSectionTab === "docs" && !canShowDocsTab && canShowVaultTab) {
+      setActiveSectionTab("vault");
+    }
+  }, [activeSectionTab, canShowDocsTab, canShowVaultTab]);
 
   useEffect(() => {
     const handlePopState = () => {
@@ -699,7 +713,13 @@ export default function DigitalDocumentationPage() {
   // Company Letters scoped to active company tenant
   const companyDocuments = useMemo(() => {
     const hierarchyFiltered = hierarchyRestricted
-      ? documents.filter((doc) => canViewEmployeeRecord({ employeeId: doc.employeeId, employeeCode: doc.employeeCode }))
+      ? documents.filter((doc) =>
+          canViewEmployeeRecord({
+            employeeId: doc.employeeId,
+            employeeCode: doc.employeeCode,
+            employeeName: (doc as any).employeeName || (doc as any).recipientName,
+          })
+        )
       : documents;
     if (isRealTenant) {
       const empIds = new Set(employees.map((e) => e.id));
@@ -746,12 +766,8 @@ export default function DigitalDocumentationPage() {
 
   // Real company employees for active tenant (falling back to mock profiles ONLY in standalone demo mode)
   const allEmployeesList = useMemo(() => {
-    const scopedEmployees = employees.filter((e) => canViewEmployeeRecord(e));
-    if (isRealTenant) {
-      return scopedEmployees;
-    }
-    if (employees.length > 0) {
-      return scopedEmployees;
+    if (isRealTenant || hierarchyRestricted || (rawEmployees || []).length > 0) {
+      return employees;
     }
     const DEMO_EMPLOYEES: Partial<Employee>[] = [
       {
@@ -831,7 +847,7 @@ export default function DigitalDocumentationPage() {
       },
     ];
     return DEMO_EMPLOYEES;
-  }, [employees, isRealTenant]);
+  }, [employees, rawEmployees, isRealTenant, hierarchyRestricted]);
 
   // Master KYC documents repository across all employees
   const allKycDocs = useMemo<KycDocumentRecord[]>(() => {
@@ -2016,51 +2032,55 @@ export default function DigitalDocumentationPage() {
       {viewMode === "list" && (
         <div className="flex items-center justify-start gap-4 flex-wrap pb-1">
           <div className="inline-flex items-center gap-1 p-1 sm:gap-1.5 sm:p-1.5 rounded-full border border-primary/35 dark:border-primary/45 bg-card/75 dark:bg-card/50 backdrop-blur-xl shadow-xs shadow-primary/5">
-            <button
-              type="button"
-              onClick={() => handleSectionTabChange("docs")}
-              className={cn(
-                "relative px-4 sm:px-5 py-2 text-xs sm:text-sm font-medium rounded-full transition-colors flex items-center gap-2 select-none cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-ring",
-                activeSectionTab === "docs"
-                  ? "text-primary-foreground font-semibold"
-                  : "text-muted-foreground hover:text-foreground"
-              )}
-            >
-              {activeSectionTab === "docs" && (
-                <motion.div
-                  layoutId="documentationSectionActivePill"
-                  className="absolute inset-0 bg-primary rounded-full shadow-sm"
-                  transition={{ type: "spring", stiffness: 450, damping: 32 }}
-                />
-              )}
-              <span className="relative z-10 flex items-center gap-2">
-                <FileText className="h-4 w-4 shrink-0" />
-                <span>Documentations</span>
-              </span>
-            </button>
+            {canShowDocsTab && (
+              <button
+                type="button"
+                onClick={() => handleSectionTabChange("docs")}
+                className={cn(
+                  "relative px-4 sm:px-5 py-2 text-xs sm:text-sm font-medium rounded-full transition-colors flex items-center gap-2 select-none cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                  activeSectionTab === "docs"
+                    ? "text-primary-foreground font-semibold"
+                    : "text-muted-foreground hover:text-foreground"
+                )}
+              >
+                {activeSectionTab === "docs" && (
+                  <motion.div
+                    layoutId="documentationSectionActivePill"
+                    className="absolute inset-0 bg-primary rounded-full shadow-sm"
+                    transition={{ type: "spring", stiffness: 450, damping: 32 }}
+                  />
+                )}
+                <span className="relative z-10 flex items-center gap-2">
+                  <FileText className="h-4 w-4 shrink-0" />
+                  <span>Documentations</span>
+                </span>
+              </button>
+            )}
 
-            <button
-              type="button"
-              onClick={() => handleSectionTabChange("vault")}
-              className={cn(
-                "relative px-4 sm:px-5 py-2 text-xs sm:text-sm font-medium rounded-full transition-colors flex items-center gap-2 select-none cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-ring",
-                activeSectionTab === "vault"
-                  ? "text-primary-foreground font-semibold"
-                  : "text-muted-foreground hover:text-foreground"
-              )}
-            >
-              {activeSectionTab === "vault" && (
-                <motion.div
-                  layoutId="documentationSectionActivePill"
-                  className="absolute inset-0 bg-primary rounded-full shadow-sm"
-                  transition={{ type: "spring", stiffness: 450, damping: 32 }}
-                />
-              )}
-              <span className="relative z-10 flex items-center gap-2">
-                <FolderLock className="h-4 w-4 shrink-0" />
-                <span>Vault</span>
-              </span>
-            </button>
+            {canShowVaultTab && (
+              <button
+                type="button"
+                onClick={() => handleSectionTabChange("vault")}
+                className={cn(
+                  "relative px-4 sm:px-5 py-2 text-xs sm:text-sm font-medium rounded-full transition-colors flex items-center gap-2 select-none cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                  activeSectionTab === "vault"
+                    ? "text-primary-foreground font-semibold"
+                    : "text-muted-foreground hover:text-foreground"
+                )}
+              >
+                {activeSectionTab === "vault" && (
+                  <motion.div
+                    layoutId="documentationSectionActivePill"
+                    className="absolute inset-0 bg-primary rounded-full shadow-sm"
+                    transition={{ type: "spring", stiffness: 450, damping: 32 }}
+                  />
+                )}
+                <span className="relative z-10 flex items-center gap-2">
+                  <FolderLock className="h-4 w-4 shrink-0" />
+                  <span>Vault</span>
+                </span>
+              </button>
+            )}
           </div>
         </div>
       )}

@@ -25,6 +25,147 @@ export type ModuleKey =
   | "whatsapp"
   | "settings";
 
+export type SubModuleKey =
+  // Attendance section
+  | "attendance.daily"
+  | "attendance.matrix"
+  | "attendance.devices"
+  | "attendance.leaveManagement"
+  | "attendance.shiftRoster"
+  | "attendance.kiosk"
+  | "attendance.otApprovals"
+  // Leave Management sub-tabs
+  | "leaveCalendar.holidays"
+  | "leaveCalendar.balances"
+  | "leaveCalendar.leavePolicy"
+  | "leaveCalendar.permissionPolicy"
+  | "leaveCalendar.awolControl"
+  // Shift Roster sub-tabs
+  | "shiftRoster.planner"
+  | "shiftRoster.shifts"
+  | "shiftRoster.policies"
+  // Employees Directory sub-tabs
+  | "employees.active"
+  | "employees.past"
+  // Payroll & Salary sub-tabs
+  | "payroll.structure"
+  | "payroll.run"
+  | "payroll.revision"
+  // Requests & Approvals sub-tabs
+  | "requests.all"
+  | "requests.leave"
+  | "requests.attendance"
+  | "requests.document"
+  | "requests.loan"
+  | "requests.grievance"
+  | "requests.compoff"
+  | "requests.team_group"
+  | "requests.leave_encashment"
+  // Documentations & Vault sub-tabs
+  | "documentation.docs"
+  | "documentation.vault"
+  // Organization & Branches sub-tabs
+  | "org.hierarchy"
+  | "org.branches"
+  // CREATONS AI sub-tabs
+  | "ai.copilot"
+  | "ai.punctuality"
+  // Approval Settings sub-tabs
+  | "approvalSettings.attendance"
+  | "approvalSettings.grievance"
+  | "approvalSettings.loan"
+  | "approvalSettings.compoff"
+  // Notices sub-tabs
+  | "notices.broadcast"
+  | "notices.published"
+  // Team Chat filter sub-tabs
+  | "teamChat.all"
+  | "teamChat.approved"
+  | "teamChat.pending"
+  // WhatsApp sub-tabs
+  | "whatsapp.testing"
+  | "whatsapp.catalog"
+  | "whatsapp.logs";
+
+export interface SubModuleMetadata {
+  key: SubModuleKey;
+  parent: ModuleKey;
+  label: string;
+  description: string;
+}
+
+export const SUB_MODULE_REGISTRY: Record<SubModuleKey, SubModuleMetadata> = {
+  // Attendance
+  "attendance.daily": { key: "attendance.daily", parent: "attendance", label: "Daily Live Roster", description: "Live daily attendance table & punches" },
+  "attendance.matrix": { key: "attendance.matrix", parent: "attendance", label: "Monthly Staff Matrix", description: "Monthly attendance grid, hours & reports" },
+  "attendance.devices": { key: "attendance.devices", parent: "attendance", label: "Biometric Hardware Terminals", description: "Biometric machine status, sync & staff directory" },
+  "attendance.leaveManagement": { key: "attendance.leaveManagement", parent: "attendance", label: "Leave Management (Tab)", description: "Leave Management sub-tab inside Attendance" },
+  "attendance.shiftRoster": { key: "attendance.shiftRoster", parent: "attendance", label: "Shift Roster (Tab)", description: "Shift Roster sub-tab inside Attendance" },
+  "attendance.kiosk": { key: "attendance.kiosk", parent: "attendance", label: "Attendance Kiosk (Tab)", description: "Common face-recognition kiosk terminal tab" },
+  "attendance.otApprovals": { key: "attendance.otApprovals", parent: "attendance", label: "OT Approvals (Tab)", description: "Overtime & rest-day work approvals tab" },
+  // Leave Management
+  "leaveCalendar.holidays": { key: "leaveCalendar.holidays", parent: "leaveCalendar", label: "Office Holidays", description: "Company holiday calendar & holiday list" },
+  "leaveCalendar.balances": { key: "leaveCalendar.balances", parent: "leaveCalendar", label: "Employee Leave Balances", description: "Per-employee EL, CL & SL balances" },
+  "leaveCalendar.leavePolicy": { key: "leaveCalendar.leavePolicy", parent: "leaveCalendar", label: "Leave Policy Types", description: "Statutory & custom leave policy configuration" },
+  "leaveCalendar.permissionPolicy": { key: "leaveCalendar.permissionPolicy", parent: "leaveCalendar", label: "Permission Policy Types", description: "Hourly short-permission quotas & rules" },
+  "leaveCalendar.awolControl": { key: "leaveCalendar.awolControl", parent: "leaveCalendar", label: "Absence of Work (AWOL)", description: "AWOL thresholds & auto-termination settings" },
+  // Shift Roster
+  "shiftRoster.planner": { key: "shiftRoster.planner", parent: "shiftRoster", label: "Monthly Roster Planner", description: "Assign daily shifts & weekly offs on calendar" },
+  "shiftRoster.shifts": { key: "shiftRoster.shifts", parent: "shiftRoster", label: "Shift Master", description: "Create & edit company shift timings" },
+  "shiftRoster.policies": { key: "shiftRoster.policies", parent: "shiftRoster", label: "Settings (Roster Rules)", description: "Grace period & shift rotation rules" },
+  // Employees
+  "employees.active": { key: "employees.active", parent: "employees", label: "Active Employees", description: "Active employee directory & onboarding" },
+  "employees.past": { key: "employees.past", parent: "employees", label: "Past Employees", description: "Relieved, terminated & frozen archives tab" },
+  // Payroll
+  "payroll.structure": { key: "payroll.structure", parent: "payroll", label: "Salary Structure & Live Payslip", description: "Earnings/deductions builder & CTC structure" },
+  "payroll.run": { key: "payroll.run", parent: "payroll", label: "Monthly Payroll Run", description: "Compute monthly salaries, PF, ESI & payslips" },
+  "payroll.revision": { key: "payroll.revision", parent: "payroll", label: "AI Salary Revisions", description: "Simulate & apply salary increments" },
+  // Requests
+  "requests.all": { key: "requests.all", parent: "requests", label: "All Requests", description: "Combined queue across all request types" },
+  "requests.leave": { key: "requests.leave", parent: "requests", label: "Leaves", description: "Leave & permission approval requests" },
+  "requests.attendance": { key: "requests.attendance", parent: "requests", label: "Attendance", description: "Punch regularization approval queue" },
+  "requests.document": { key: "requests.document", parent: "requests", label: "Documents", description: "Official letter & document requests" },
+  "requests.loan": { key: "requests.loan", parent: "requests", label: "Loans", description: "Salary advance & loan requests" },
+  "requests.grievance": { key: "requests.grievance", parent: "requests", label: "Grievances", description: "Employee grievance tickets & responses" },
+  "requests.compoff": { key: "requests.compoff", parent: "requests", label: "Comp-Off", description: "Compensatory off & shift swap requests" },
+  "requests.team_group": { key: "requests.team_group", parent: "requests", label: "Teams", description: "Team group creation approvals" },
+  "requests.leave_encashment": { key: "requests.leave_encashment", parent: "requests", label: "Encashment", description: "Earned leave encashment approvals" },
+  // Documentation
+  "documentation.docs": { key: "documentation.docs", parent: "documentation", label: "Documentations", description: "Letters, templates & digital signatures" },
+  "documentation.vault": { key: "documentation.vault", parent: "documentation", label: "Vault", description: "Company Vault tab inside Documentations" },
+  // Organization
+  "org.hierarchy": { key: "org.hierarchy", parent: "org", label: "Organization", description: "Interactive reporting hierarchy tree" },
+  "org.branches": { key: "org.branches", parent: "org", label: "Branches (Tab)", description: "Branches & geo-fencing tab in Organization" },
+  // AI
+  "ai.copilot": { key: "ai.copilot", parent: "ai", label: "AI Copilot", description: "Conversational HR assistant & reports" },
+  "ai.punctuality": { key: "ai.punctuality", parent: "ai", label: "Punctuality Insights", description: "AI punctuality analytics & trends" },
+  // Approval Settings
+  "approvalSettings.attendance": { key: "approvalSettings.attendance", parent: "approvalSettings", label: "Attendance", description: "Attendance approval workflows" },
+  "approvalSettings.grievance": { key: "approvalSettings.grievance", parent: "approvalSettings", label: "Grievance", description: "Grievance escalation workflows" },
+  "approvalSettings.loan": { key: "approvalSettings.loan", parent: "approvalSettings", label: "Advance Loan Request", description: "Loan & advance approval workflows" },
+  "approvalSettings.compoff": { key: "approvalSettings.compoff", parent: "approvalSettings", label: "Comp-Off", description: "Comp-off & swap approval workflows" },
+  // Notices
+  "notices.broadcast": { key: "notices.broadcast", parent: "notices", label: "Compose & Broadcast", description: "Create & send notices to staff" },
+  "notices.published": { key: "notices.published", parent: "notices", label: "Published Notices", description: "View & manage published circulars" },
+  // Team Chat
+  "teamChat.all": { key: "teamChat.all", parent: "teamChat", label: "All Channels", description: "View all team chat groups" },
+  "teamChat.approved": { key: "teamChat.approved", parent: "teamChat", label: "Active Channels", description: "Filter active approved channels" },
+  "teamChat.pending": { key: "teamChat.pending", parent: "teamChat", label: "Pending Approval", description: "Review pending channel creation requests" },
+  // WhatsApp
+  "whatsapp.testing": { key: "whatsapp.testing", parent: "whatsapp", label: "Testing Templates & Sender", description: "Send live test WhatsApp notifications" },
+  "whatsapp.catalog": { key: "whatsapp.catalog", parent: "whatsapp", label: "Meta Templates Catalog", description: "View approved Meta utility templates" },
+  "whatsapp.logs": { key: "whatsapp.logs", parent: "whatsapp", label: "Dispatch Logs", description: "View WhatsApp delivery history logs" },
+};
+
+export const SUB_MODULES_BY_MODULE: Partial<Record<ModuleKey, SubModuleMetadata[]>> = (() => {
+  const grouped: Partial<Record<ModuleKey, SubModuleMetadata[]>> = {};
+  for (const meta of Object.values(SUB_MODULE_REGISTRY)) {
+    if (!grouped[meta.parent]) grouped[meta.parent] = [];
+    grouped[meta.parent]!.push(meta);
+  }
+  return grouped;
+})();
+
 export type ModulePermission = {
   enabledInSidebar: boolean;
   canRead: boolean;
@@ -300,6 +441,89 @@ export function resolveModulePermissions(
         break;
       default:
         (result as Record<string, ModulePermission>)[key] = { ...DEFAULT_READONLY_MODULE_PERMISSION };
+    }
+  }
+
+  return result;
+}
+
+export function resolveSubModulePermissions(
+  role: PredefinedRole | null | undefined,
+  resolvedModules?: Record<ModuleKey, ModulePermission>
+): Record<SubModuleKey, boolean> {
+  const mods = resolvedModules || resolveModulePermissions(role);
+  const rawSub = (role as any)?.subModules || {};
+  const result = {} as Record<SubModuleKey, boolean>;
+
+  for (const key of Object.keys(SUB_MODULE_REGISTRY) as SubModuleKey[]) {
+    const meta = SUB_MODULE_REGISTRY[key];
+    const parentEnabled = isModuleEnabled(mods, meta.parent);
+
+    if (typeof rawSub[key] === "boolean") {
+      result[key] = parentEnabled && rawSub[key];
+      continue;
+    }
+
+    // Legacy / unset default behavior preserves backward-compatible role scoping
+    if (!role) {
+      result[key] = true;
+      continue;
+    }
+
+    switch (key) {
+      case "attendance.devices":
+        result[key] = parentEnabled && Boolean(mods.attendance?.canWrite);
+        break;
+      case "attendance.leaveManagement":
+        result[key] = parentEnabled && isModuleEnabled(mods, "leaveCalendar");
+        break;
+      case "attendance.shiftRoster":
+        result[key] = parentEnabled && isModuleEnabled(mods, "shiftRoster");
+        break;
+      case "attendance.kiosk":
+        result[key] = false;
+        break;
+      case "attendance.otApprovals":
+        result[key] = parentEnabled && Boolean(mods.attendance?.canWrite) && isModuleEnabled(mods, "payroll");
+        break;
+      case "leaveCalendar.leavePolicy":
+      case "leaveCalendar.permissionPolicy":
+      case "leaveCalendar.awolControl":
+        result[key] = parentEnabled && Boolean(mods.leaveCalendar?.canWrite);
+        break;
+      case "employees.past":
+        result[key] = parentEnabled && isModuleEnabled(mods, "pastEmployees");
+        break;
+      case "requests.leave":
+        result[key] = parentEnabled && isModuleEnabled(mods, "leaveCalendar");
+        break;
+      case "requests.attendance":
+        result[key] = parentEnabled && isModuleEnabled(mods, "attendance");
+        break;
+      case "requests.document":
+        result[key] = parentEnabled && isModuleEnabled(mods, "documentation");
+        break;
+      case "requests.loan":
+        result[key] = parentEnabled && isModuleEnabled(mods, "payroll");
+        break;
+      case "requests.compoff":
+        result[key] = parentEnabled && isModuleEnabled(mods, "shiftRoster");
+        break;
+      case "requests.team_group":
+        result[key] = parentEnabled && isModuleEnabled(mods, "teamChat");
+        break;
+      case "requests.leave_encashment":
+        result[key] = parentEnabled && isModuleEnabled(mods, "leaveCalendar") && isModuleEnabled(mods, "payroll");
+        break;
+      case "documentation.vault":
+        result[key] = parentEnabled && isModuleEnabled(mods, "vault");
+        break;
+      case "org.branches":
+        result[key] = parentEnabled && isModuleEnabled(mods, "branches");
+        break;
+      default:
+        result[key] = parentEnabled;
+        break;
     }
   }
 
@@ -584,6 +808,18 @@ export function useActiveRolePermissions() {
     return Boolean(perm && perm.canRead && perm.enabledInSidebar && perm.canDelete);
   };
 
+  const activeSubPermissions = useMemo(() => {
+    if (isSuperAdminOrOwner && !previewRole) {
+      return null; // Full unrestricted access for workspace owners unless previewing a role
+    }
+    return resolveSubModulePermissions(activeRole, activePermissions || undefined);
+  }, [isSuperAdminOrOwner, previewRole, activeRole, activePermissions]);
+
+  const canAccessSubModule = (subKey: SubModuleKey): boolean => {
+    if (!activeSubPermissions) return true;
+    return Boolean(activeSubPermissions[subKey]);
+  };
+
   // Convenience cross-module flags
   const canViewPayroll = canAccessModule("payroll");
   const canEditPayroll = canWriteModule("payroll");
@@ -612,7 +848,9 @@ export function useActiveRolePermissions() {
     setPreviewRoleId,
     isSuperAdminOrOwner,
     activePermissions,
+    activeSubPermissions,
     canAccessModule,
+    canAccessSubModule,
     canWriteModule,
     canDeleteModule,
     canViewPayroll,

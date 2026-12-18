@@ -204,7 +204,9 @@ function buildCleanOrgTree(employees: Employee[]): OrgTreeData {
 function OrgPage() {
   const navigate = useNavigate();
   const { employees: rawEmployees, updateEmployee, company } = useStore();
-  const { canViewApprovalSettings, canViewEmployeeRecord } = useActiveRolePermissions();
+  const { canViewApprovalSettings, canViewEmployeeRecord, canAccessSubModule } = useActiveRolePermissions();
+  const canShowOrgTab = canAccessSubModule("org.hierarchy");
+  const canShowBranchesTab = canAccessSubModule("org.branches");
   const employees = useMemo(
     () => (rawEmployees || []).filter((e) => isActiveEmployee(e) && canViewEmployeeRecord(e)),
     [rawEmployees, canViewEmployeeRecord]
@@ -234,6 +236,14 @@ function OrgPage() {
     window.addEventListener("popstate", handlePopState);
     return () => window.removeEventListener("popstate", handlePopState);
   }, []);
+
+  useEffect(() => {
+    if (activeTab === "branches" && !canShowBranchesTab && canShowOrgTab) {
+      setActiveTab("org");
+    } else if (activeTab === "org" && !canShowOrgTab && canShowBranchesTab) {
+      setActiveTab("branches");
+    }
+  }, [activeTab, canShowOrgTab, canShowBranchesTab]);
 
   const handleTabChange = (tab: "org" | "branches") => {
     setActiveTab(tab);
@@ -434,51 +444,55 @@ function OrgPage() {
       {/* Top Organization Navigation Frosted Capsule Tab Bar (Left-aligned) */}
       <div className="flex items-center justify-start gap-4 flex-wrap pb-1">
         <div className="inline-flex items-center gap-1 p-1 sm:gap-1.5 sm:p-1.5 rounded-full border border-primary/35 dark:border-primary/45 bg-card/75 dark:bg-card/50 backdrop-blur-xl shadow-xs shadow-primary/5">
-          <button
-            type="button"
-            onClick={() => handleTabChange("org")}
-            className={cn(
-              "relative px-4 sm:px-5 py-2 text-xs sm:text-sm font-medium rounded-full transition-colors flex items-center gap-2 select-none cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-ring",
-              activeTab === "org"
-                ? "text-primary-foreground font-semibold"
-                : "text-muted-foreground hover:text-foreground"
-            )}
-          >
-            {activeTab === "org" && (
-              <motion.div
-                layoutId="orgSectionActivePill"
-                className="absolute inset-0 bg-primary rounded-full shadow-sm"
-                transition={{ type: "spring", stiffness: 450, damping: 32 }}
-              />
-            )}
-            <span className="relative z-10 flex items-center gap-2">
-              <Network className="h-4 w-4 shrink-0" />
-              <span>Organization</span>
-            </span>
-          </button>
+          {canShowOrgTab && (
+            <button
+              type="button"
+              onClick={() => handleTabChange("org")}
+              className={cn(
+                "relative px-4 sm:px-5 py-2 text-xs sm:text-sm font-medium rounded-full transition-colors flex items-center gap-2 select-none cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                activeTab === "org"
+                  ? "text-primary-foreground font-semibold"
+                  : "text-muted-foreground hover:text-foreground"
+              )}
+            >
+              {activeTab === "org" && (
+                <motion.div
+                  layoutId="orgSectionActivePill"
+                  className="absolute inset-0 bg-primary rounded-full shadow-sm"
+                  transition={{ type: "spring", stiffness: 450, damping: 32 }}
+                />
+              )}
+              <span className="relative z-10 flex items-center gap-2">
+                <Network className="h-4 w-4 shrink-0" />
+                <span>Organization</span>
+              </span>
+            </button>
+          )}
 
-          <button
-            type="button"
-            onClick={() => handleTabChange("branches")}
-            className={cn(
-              "relative px-4 sm:px-5 py-2 text-xs sm:text-sm font-medium rounded-full transition-colors flex items-center gap-2 select-none cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-ring",
-              activeTab === "branches"
-                ? "text-primary-foreground font-semibold"
-                : "text-muted-foreground hover:text-foreground"
-            )}
-          >
-            {activeTab === "branches" && (
-              <motion.div
-                layoutId="orgSectionActivePill"
-                className="absolute inset-0 bg-primary rounded-full shadow-sm"
-                transition={{ type: "spring", stiffness: 450, damping: 32 }}
-              />
-            )}
-            <span className="relative z-10 flex items-center gap-2">
-              <Building2 className="h-4 w-4 shrink-0" />
-              <span>Branches</span>
-            </span>
-          </button>
+          {canShowBranchesTab && (
+            <button
+              type="button"
+              onClick={() => handleTabChange("branches")}
+              className={cn(
+                "relative px-4 sm:px-5 py-2 text-xs sm:text-sm font-medium rounded-full transition-colors flex items-center gap-2 select-none cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                activeTab === "branches"
+                  ? "text-primary-foreground font-semibold"
+                  : "text-muted-foreground hover:text-foreground"
+              )}
+            >
+              {activeTab === "branches" && (
+                <motion.div
+                  layoutId="orgSectionActivePill"
+                  className="absolute inset-0 bg-primary rounded-full shadow-sm"
+                  transition={{ type: "spring", stiffness: 450, damping: 32 }}
+                />
+              )}
+              <span className="relative z-10 flex items-center gap-2">
+                <Building2 className="h-4 w-4 shrink-0" />
+                <span>Branches</span>
+              </span>
+            </button>
+          )}
         </div>
       </div>
 
