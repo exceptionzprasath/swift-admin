@@ -384,6 +384,14 @@ const INITIAL_WORKFLOWS: Record<MainCategoryTab, WorkflowTypeItem[]> = {
   ],
 };
 
+function normalizeWorkflowList(rawList: any, fallback: WorkflowTypeItem[]): WorkflowTypeItem[] {
+  const source = Array.isArray(rawList) && rawList.length > 0 ? rawList : fallback;
+  return (source || []).map((item: any) => ({
+    ...item,
+    manualSteps: Array.isArray(item?.manualSteps) ? item.manualSteps : [],
+  }));
+}
+
 export function CentralizedApprovalSettingsPage({
   onlyCategory,
   isEmbedded = false,
@@ -446,11 +454,11 @@ export function CentralizedApprovalSettingsPage({
   const [workflows, setWorkflows] = useState<Record<MainCategoryTab, WorkflowTypeItem[]>>(() => {
     const stored = (company as any)?.approvalWorkflows;
     return {
-      attendance: (stored?.attendance && stored.attendance.length > 0) ? stored.attendance : INITIAL_WORKFLOWS.attendance,
-      grievance: (stored?.grievance && stored.grievance.length > 0) ? stored.grievance : INITIAL_WORKFLOWS.grievance,
-      loan: (stored?.loan && stored.loan.length > 0) ? stored.loan : INITIAL_WORKFLOWS.loan,
-      compoff: (stored?.compoff && stored.compoff.length > 0) ? stored.compoff : INITIAL_WORKFLOWS.compoff,
-      documents: (stored?.documents && stored.documents.length > 0) ? stored.documents : (INITIAL_WORKFLOWS.documents || []),
+      attendance: normalizeWorkflowList(stored?.attendance, INITIAL_WORKFLOWS.attendance),
+      grievance: normalizeWorkflowList(stored?.grievance, INITIAL_WORKFLOWS.grievance),
+      loan: normalizeWorkflowList(stored?.loan, INITIAL_WORKFLOWS.loan),
+      compoff: normalizeWorkflowList(stored?.compoff, INITIAL_WORKFLOWS.compoff),
+      documents: normalizeWorkflowList(stored?.documents, INITIAL_WORKFLOWS.documents || []),
     };
   });
 
@@ -469,7 +477,7 @@ export function CentralizedApprovalSettingsPage({
       (Object.keys(INITIAL_WORKFLOWS) as MainCategoryTab[]).forEach((cat) => {
         if (!next[cat] || next[cat].length === 0) {
           const storedCat = (company as any)?.approvalWorkflows?.[cat];
-          next[cat] = (storedCat && storedCat.length > 0) ? storedCat : INITIAL_WORKFLOWS[cat];
+          next[cat] = normalizeWorkflowList(storedCat, INITIAL_WORKFLOWS[cat]);
           changed = true;
         }
       });
@@ -509,10 +517,15 @@ export function CentralizedApprovalSettingsPage({
   // Get active items list for current tab
   const currentCategoryList = (workflows[activeTab] && workflows[activeTab].length > 0) ? workflows[activeTab] : (INITIAL_WORKFLOWS[activeTab] || []);
 
-  // Active selected workflow item
+  // Active selected workflow item (always normalize manualSteps so legacy/partial backend items never crash)
   const activeItem = useMemo(() => {
     const found = currentCategoryList.find((w) => w.id === selectedTypeId);
-    return found || currentCategoryList[0] || null;
+    const target = found || currentCategoryList[0] || null;
+    if (!target) return null;
+    return {
+      ...target,
+      manualSteps: Array.isArray(target.manualSteps) ? target.manualSteps : [],
+    };
   }, [currentCategoryList, selectedTypeId]);
 
   // Handler when switching main tab
@@ -621,6 +634,7 @@ export function CentralizedApprovalSettingsPage({
   // Add an Approver from Right Panel to Manual Flow
   const handleAddApproverToFlow = (person: { name: string; role: string; department?: string; id?: string }) => {
     if (!activeItem) return;
+    const currentSteps = Array.isArray(activeItem.manualSteps) ? activeItem.manualSteps : [];
     const newStep: ManualApprovalStep = {
       id: `step-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       approverId: person.id,
@@ -631,7 +645,7 @@ export function CentralizedApprovalSettingsPage({
       embedSignature: true,
     };
     updateActiveItem({
-      manualSteps: [...activeItem.manualSteps, newStep],
+      manualSteps: [...currentSteps, newStep],
     });
     toast.success(`Added ${person.name} (${person.role}) to approval flow.`);
   };
@@ -654,15 +668,18 @@ export function CentralizedApprovalSettingsPage({
   // Remove Step from Manual Flow
   const handleRemoveStep = (stepId: string) => {
     if (!activeItem) return;
+    const currentSteps = Array.isArray(activeItem.manualSteps) ? activeItem.manualSteps : [];
     updateActiveItem({
-      manualSteps: activeItem.manualSteps.filter((s) => s.id !== stepId),
+      manualSteps: currentSteps.filter((s) => s.id !== stepId),
     });
   };
 
   // Move Step Up
   const handleMoveStepUp = (index: number) => {
     if (!activeItem || index <= 0) return;
-    const steps = [...activeItem.manualSteps];
+    const currentSteps = Array.isArray(activeItem.manualSteps) ? activeItem.manualSteps : [];
+    if (index >= currentSteps.length) return;
+    const steps = [...currentSteps];
     const temp = steps[index - 1];
     steps[index - 1] = steps[index];
     steps[index] = temp;
@@ -671,8 +688,9 @@ export function CentralizedApprovalSettingsPage({
 
   // Move Step Down
   const handleMoveStepDown = (index: number) => {
-    if (!activeItem || index >= activeItem.manualSteps.length - 1) return;
-    const steps = [...activeItem.manualSteps];
+    const currentSteps = Array.isArray(activeItem?.manualSteps) ? activeItem!.manualSteps : [];
+    if (!activeItem || index >= currentSteps.length - 1) return;
+    const steps = [...currentSteps];
     const temp = steps[index + 1];
     steps[index + 1] = steps[index];
     steps[index] = temp;
@@ -1463,7 +1481,7 @@ export function CentralizedApprovalSettingsPage({
 
                     {/* Steps list */}
                     <div className="space-y-2.5 min-h-[220px] min-w-0">
-                      {activeItem.manualSteps.length === 0 ? (
+                      {(activeItem.manualSteps || []).length === 0 ? (
                         <div className="rounded-2xl border-2 border-dashed border-border p-8 text-center bg-muted/10 space-y-2">
                           <UsersIcon className="h-8 w-8 mx-auto text-muted-foreground/60" />
                           <div className="text-xs font-semibold text-foreground">No Approval Steps Configured</div>
@@ -1472,9 +1490,9 @@ export function CentralizedApprovalSettingsPage({
                           </p>
                         </div>
                       ) : (
-                        activeItem.manualSteps.map((step, idx) => (
+                        (activeItem.manualSteps || []).map((step, idx, allSteps) => (
                           <div
-                            key={step.id}
+                            key={step.id || `step-${idx}`}
                             className="rounded-xl border border-border bg-card shadow-xs hover:border-primary/40 transition-all min-w-0 overflow-hidden"
                           >
                             {/* Top / Approver Header Row */}
@@ -1492,7 +1510,7 @@ export function CentralizedApprovalSettingsPage({
                                   </button>
                                   <button
                                     type="button"
-                                    disabled={idx === activeItem.manualSteps.length - 1}
+                                    disabled={idx === allSteps.length - 1}
                                     onClick={() => handleMoveStepDown(idx)}
                                     className="text-muted-foreground hover:text-foreground disabled:opacity-20 text-[10px] leading-none p-0.5"
                                     title="Move Down"
@@ -1506,7 +1524,7 @@ export function CentralizedApprovalSettingsPage({
                                 </span>
 
                                 <div className="h-8 w-8 rounded-full bg-primary/10 text-primary grid place-items-center font-bold text-xs shrink-0 border border-primary/20">
-                                  {step.name.split(" ").map((n) => n[0]).join("").slice(0, 2).toUpperCase()}
+                                  {(step.name || "A").split(" ").filter(Boolean).map((n) => n[0]).join("").slice(0, 2).toUpperCase() || "A"}
                                 </div>
 
                                 <div className="min-w-0 flex-1">
@@ -1536,7 +1554,7 @@ export function CentralizedApprovalSettingsPage({
                                 <Select
                                   value={step.permission}
                                   onValueChange={(val: any) => {
-                                    const updated = activeItem.manualSteps.map((s) => s.id === step.id ? { ...s, permission: val } : s);
+                                    const updated = (activeItem.manualSteps || []).map((s) => s.id === step.id ? { ...s, permission: val } : s);
                                     updateActiveItem({ manualSteps: updated });
                                   }}
                                 >
@@ -1559,7 +1577,7 @@ export function CentralizedApprovalSettingsPage({
                                 <Switch
                                   checked={step.embedSignature}
                                   onCheckedChange={(checked) => {
-                                    const updated = activeItem.manualSteps.map((s) => s.id === step.id ? { ...s, embedSignature: checked } : s);
+                                    const updated = (activeItem.manualSteps || []).map((s) => s.id === step.id ? { ...s, embedSignature: checked } : s);
                                     updateActiveItem({ manualSteps: updated });
                                   }}
                                   className="data-[state=checked]:bg-primary scale-90"
@@ -1611,12 +1629,12 @@ export function CentralizedApprovalSettingsPage({
                       <div className="space-y-1.5 max-h-[220px] overflow-y-auto pr-1">
                         {filteredApprovers.map((person) => (
                           <div
-                            key={person.name}
+                            key={person.id || person.name}
                             className="p-2 rounded-xl border border-border/60 bg-muted/15 flex items-center justify-between gap-2 hover:bg-muted/40 transition-all min-w-0"
                           >
                             <div className="flex items-center gap-2.5 min-w-0">
                               <div className="h-7 w-7 rounded-full bg-primary/10 text-primary font-bold text-[10px] grid place-items-center shrink-0">
-                                {person.name.split(" ").map((n) => n[0]).join("").slice(0, 2).toUpperCase()}
+                                {(person.name || "A").split(" ").filter(Boolean).map((n) => n[0]).join("").slice(0, 2).toUpperCase() || "A"}
                               </div>
                               <div className="min-w-0">
                                 <div className="text-xs font-semibold truncate text-foreground">{person.name}</div>
