@@ -458,6 +458,12 @@ function UnifiedRequestsHubPage() {
       const baseRate = company.elEncashmentCalculationBase === "gross_salary" ? fixedGross : monthlyBasic;
       const dailyRate = wd > 0 ? baseRate / wd : 0;
       const estimatedPayout = isEncashment && requestedDays ? Math.round(dailyRate * requestedDays) : undefined;
+      const isLoanRequest = raiseForm.category === "loan" || raiseForm.category === "advance_loan";
+      const loanAmount = isLoanRequest ? Number(raiseForm.amountOrDays.replace(/[,₹\s]/g, "")) : undefined;
+      if (isLoanRequest && (!Number.isFinite(loanAmount) || !loanAmount || loanAmount <= 0)) {
+        toast.error("Enter a valid advance or loan amount.");
+        return;
+      }
       const payrollMonth = new Date().toISOString().slice(0, 7);
 
       await addRequest({
@@ -472,7 +478,7 @@ function UnifiedRequestsHubPage() {
           ? `Leave Encashment: ${requestedDays} Days (${requestedDays && requestedDays >= currentEL ? "Full" : "Partial"})`
           : `${raiseForm.type}: ${raiseForm.amountOrDays}`,
         amountOrDays: isEncashment ? `${requestedDays} Days (₹${(estimatedPayout || 0).toLocaleString()})` : raiseForm.amountOrDays,
-        amount: estimatedPayout,
+        amount: isLoanRequest ? loanAmount : estimatedPayout,
         requestedDays,
         encashmentMode: isEncashment ? (requestedDays && requestedDays >= currentEL ? "full" : "partial") : undefined,
         estimatedPayoutAmount: estimatedPayout,

@@ -43,53 +43,88 @@ try {
               var replyData = Buffer.from([]);
               var totalBuffer = Buffer.from([]);
               var realTotalBuffer = Buffer.from([]);
+              var socket = self.socket;
+
+              if (!socket) {
+                return reject(new Error('Device socket closed before attendance data was received'));
+              }
 
               var timeout = 10000;
               var timer = setTimeout(function () {
                 internalCallback(replyData, new Error('TIMEOUT WHEN RECEIVING PACKET'));
               }, timeout);
 
+              var finished = false;
               var internalCallback = function (data, err) {
-                if (timer) clearTimeout(timer);
+                if (finished) return;
+                finished = true;
+                clearTimeout(timer);
+                socket.removeListener('data', handleOnData);
+                socket.removeListener('error', handleOnError);
+                socket.removeListener('close', handleOnClose);
                 resolve({ data: data, err: err || null });
               };
 
+              var handleOnError = function (err) {
+                internalCallback(replyData, err);
+              };
+
+              var handleOnClose = function () {
+                internalCallback(replyData, new Error('Device socket closed while receiving attendance data'));
+              };
+
               var handleOnData = function (packet) {
-                if (checkNotEventTCP(packet)) return;
-                if (timer) clearTimeout(timer);
-                timer = setTimeout(function () {
-                  internalCallback(replyData, new Error('TIMEOUT ON PACKETS REMAINING: ' + totalPackets));
-                }, timeout);
+                try {
+                  if (checkNotEventTCP(packet)) return;
+                  clearTimeout(timer);
+                  timer = setTimeout(function () {
+                    internalCallback(replyData, new Error('TIMEOUT ON PACKETS REMAINING: ' + totalPackets));
+                  }, timeout);
 
-                totalBuffer = Buffer.concat([totalBuffer, packet]);
-                var packetLength = totalBuffer.readUIntLE(4, 2);
-                if (totalBuffer.length >= 8 + packetLength) {
-                  realTotalBuffer = Buffer.concat([realTotalBuffer, totalBuffer.subarray(16, 8 + packetLength)]);
-                  totalBuffer = totalBuffer.subarray(8 + packetLength);
+                  totalBuffer = Buffer.concat([totalBuffer, packet]);
+                  if (totalBuffer.length < 8) return;
+                  var packetLength = totalBuffer.readUIntLE(4, 2);
+                  if (totalBuffer.length >= 8 + packetLength) {
+                    realTotalBuffer = Buffer.concat([realTotalBuffer, totalBuffer.subarray(16, 8 + packetLength)]);
+                    totalBuffer = totalBuffer.subarray(8 + packetLength);
 
-                  if (
-                    (totalPackets > 1 && realTotalBuffer.length === MAX_CHUNK + 8) ||
-                    (totalPackets === 1 && realTotalBuffer.length === remain + 8)
-                  ) {
-                    replyData = Buffer.concat([replyData, realTotalBuffer.subarray(8)]);
-                    totalBuffer = Buffer.from([]);
-                    realTotalBuffer = Buffer.from([]);
+                    if (
+                      (totalPackets > 1 && realTotalBuffer.length === MAX_CHUNK + 8) ||
+                      (totalPackets === 1 && realTotalBuffer.length === remain + 8)
+                    ) {
+                      replyData = Buffer.concat([replyData, realTotalBuffer.subarray(8)]);
+                      totalBuffer = Buffer.from([]);
+                      realTotalBuffer = Buffer.from([]);
 
-                    totalPackets -= 1;
-                    if (cb) cb(replyData.length, size);
+                      totalPackets -= 1;
+                      if (cb) cb(replyData.length, size);
 
-                    if (totalPackets <= 0) {
-                      internalCallback(replyData);
+                      if (totalPackets <= 0) {
+                        internalCallback(replyData);
+                      }
                     }
                   }
+                } catch (err) {
+                  internalCallback(replyData, err);
                 }
               };
 
-              self.socket.on('data', handleOnData);
+              socket.on('data', handleOnData);
+              socket.once('error', handleOnError);
+              socket.once('close', handleOnClose);
 
-              for (var i = 0; i < totalPackets; i++) {
-                var sizeReq = i === totalPackets - 1 ? remain : MAX_CHUNK;
-                self.sendChunkRequest(i * MAX_CHUNK, sizeReq);
+              if (totalPackets === 0) {
+                internalCallback(replyData);
+                break;
+              }
+
+              try {
+                for (var i = 0; i < totalPackets; i++) {
+                  var sizeReq = i === totalPackets - 1 ? remain : MAX_CHUNK;
+                  self.sendChunkRequest(i * MAX_CHUNK, sizeReq);
+                }
+              } catch (err) {
+                internalCallback(replyData, err);
               }
               break;
             }

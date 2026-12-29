@@ -2,6 +2,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import { useMemo, useState, useEffect } from "react";
 import { useStore, safeFetch, isMockEmployee, isFrozenEmployee, isPastEmployee, isMockAttendance, type EarningComponent, type Employee, type Company, type ShiftAssignment } from "@/lib/store";
 import { useAuth } from "@/lib/auth";
+import { approvedRepaymentsForMonth } from "@/lib/loan-repayments";
 import { useActiveRolePermissions } from "@/lib/roles-permissions";
 import { computeSafePunchDurationAndOt, isSyntheticAutoCloseOut, parsePunchTimeMinutes } from "@/lib/punch-utils";
 import {
@@ -1221,38 +1222,9 @@ export function PayrollPage() {
 
       const effectiveIncentive = ov.incentive !== undefined ? ov.incentive : 0;
       const effectiveBonus = (ov.bonus !== undefined ? ov.bonus : 0) + attBonus + yrBonus;
-      // Automatically calculate approved Advance Loan EMI deductions for this employee in selectedMonth
-      const activeLoanRequests = (requests || []).filter((r: any) => {
-        if (r.category !== "loan" && r.category !== "advance_loan") return false;
-        const matchesEmp =
-          r.employeeId === emp.id ||
-          (emp.empCode && r.empCode === emp.empCode) ||
-          r.employeeName === emp.name;
-        if (!matchesEmp) return false;
-        const isApproved = r.status === "Approved" || r.status === "Disbursed";
-        if (!isApproved) return false;
-
-        const startMonth = r.metadata?.startMonth || (r.date ? r.date.slice(0, 7) : (r.createdAt ? r.createdAt.slice(0, 7) : ""));
-        const tenorMonths = r.metadata?.tenorMonths || (r.tenor?.includes("1") ? 1 : r.tenor?.includes("2") ? 2 : r.tenor?.includes("3") ? 3 : r.tenor?.includes("6") ? 6 : 1);
-        if (!startMonth) return true;
-
-        const [sYear, sMonth] = startMonth.split("-").map(Number);
-        const [curYear, curMonth] = selectedMonth.split("-").map(Number);
-        const startTotalMonths = sYear * 12 + sMonth;
-        const curTotalMonths = curYear * 12 + curMonth;
-        const endTotalMonths = startTotalMonths + tenorMonths - 1;
-
-        return curTotalMonths >= startTotalMonths && curTotalMonths <= endTotalMonths;
-      });
-
-      const activeLoanEmiSum = activeLoanRequests.reduce((sum: number, r: any) => {
-        const tenorMonths = r.metadata?.tenorMonths || (r.tenor?.includes("1") ? 1 : r.tenor?.includes("2") ? 2 : r.tenor?.includes("3") ? 3 : r.tenor?.includes("6") ? 6 : 1);
-        const emi = r.metadata?.monthlyEmi || Math.round((Number(r.amount) || 0) / tenorMonths);
-        return sum + emi;
-      }, 0);
-
-      const effectiveLoan = ov.loan !== undefined ? ov.loan : activeLoanEmiSum;
-      const effectiveAdvance = ov.advance !== undefined ? ov.advance : 0;
+      const approvedRepayments = approvedRepaymentsForMonth(requests || [], emp, selectedMonth);
+      const effectiveLoan = ov.loan !== undefined ? ov.loan : approvedRepayments.loan;
+      const effectiveAdvance = ov.advance !== undefined ? ov.advance : approvedRepayments.advance;
       const effectiveVariablePay = ov.variablePay !== undefined ? ov.variablePay : 0;
       const effectiveOtherEarnings = ov.otherEarnings !== undefined ? ov.otherEarnings : 0;
 
@@ -4013,8 +3985,8 @@ export function PayrollPage() {
                                 otherDeductionsEnabled: overrideData.otherDeductionsEnabled !== undefined ? overrideData.otherDeductionsEnabled : (company.otherDeductionsEnabled === true || (overrideData.otherDeductions || 0) > 0),
                                 otherDeductionsMode: overrideData.otherDeductionsMode !== undefined ? overrideData.otherDeductionsMode : (company.otherDeductionsMode || "flat"),
                                 otherDeductionsValue: overrideData.otherDeductionsValue !== undefined ? overrideData.otherDeductionsValue : (overrideData.otherDeductions !== undefined ? overrideData.otherDeductions : (company.otherDeductionsValue ?? 0)),
-                                loan: overrideData.loan !== undefined ? overrideData.loan : 0,
-                                advance: overrideData.advance !== undefined ? overrideData.advance : 0,
+                                loan: overrideData.loan !== undefined ? overrideData.loan : comp.deductions.loan,
+                                advance: overrideData.advance !== undefined ? overrideData.advance : comp.deductions.advance,
                                 otherDeductions: overrideData.otherDeductions !== undefined ? overrideData.otherDeductions : 0,
                                 notes: overrideData.notes || "",
                                 unexcusedAbsentDays,

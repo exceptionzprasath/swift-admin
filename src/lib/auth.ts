@@ -76,79 +76,7 @@ export const useAuth = create<AuthState>((set, get) => ({
     });
 
     if (!res) {
-      // Demo / offline fallback when backend API is unreachable
-      const lowerId = identifier.toLowerCase().trim();
-      let roleId = "role-general-employee";
-      let roleName = "General Employee";
-      let name = identifier.split("@")[0];
-      let empCode = identifier.toUpperCase();
-      let membershipRole: "owner" | "hr" | "employee" = "employee";
-
-      let isKiosk = false;
-
-      if (lowerId === "kiosk@creatonshr.com" || lowerId === "kiosk@demo" || lowerId.includes("kiosk")) {
-        roleId = "role-kiosk";
-        roleName = "Common Attendance Kiosk";
-        name = "Attendance Kiosk";
-        isKiosk = true;
-      } else if (lowerId === "admin@demo" || lowerId.includes("admin")) {
-        membershipRole = "owner";
-        roleId = "role-hr-manager";
-        roleName = "Administrator";
-        name = "Workspace Owner";
-      } else if (lowerId === "hr001" || lowerId.includes("hr")) {
-        membershipRole = "hr";
-        roleId = "role-hr-manager";
-        roleName = "HR Manager";
-        name = "Priya Iyer";
-        empCode = "HR001";
-      } else if (lowerId === "tl001" || lowerId.includes("lead")) {
-        roleId = "role-team-lead";
-        roleName = "Team Lead / Reporting Manager";
-        name = "Vikram Rao";
-        empCode = "TL001";
-      } else if (lowerId === "swf001" || lowerId.includes("aarav")) {
-        roleId = "role-general-employee";
-        roleName = "Senior Engineer";
-        name = "Aarav Sharma";
-        empCode = "SWF001";
-      }
-
-      const activeTenantId = "demo-tenant-1";
-      const user: AuthUser = {
-        id: crypto.randomUUID(),
-        email: identifier.includes("@") ? identifier : `${lowerId}@demo.swift`,
-        empCode,
-        name,
-        roleId,
-        roleName,
-        isEmployeeLogin: membershipRole !== "owner",
-        isKiosk,
-      };
-      const memberships: TenantMembership[] = [
-        {
-          tenant_id: activeTenantId,
-          role: membershipRole,
-          tenant: {
-            id: activeTenantId,
-            name: "CreatonsHR Demo Pvt Ltd",
-            slug: "demo",
-            legal_name: "CreatonsHR Demo Private Limited",
-            address: null,
-            gstin: null,
-            plan: "growth",
-            status: "active",
-            created_at: new Date().toISOString(),
-          },
-        },
-      ];
-      localStorage.setItem("swift-auth-user", JSON.stringify(user));
-      localStorage.setItem("swift-auth-role", isKiosk ? "kiosk" : (membershipRole === "owner" ? "user" : "employee"));
-      localStorage.setItem("swift-auth-memberships", JSON.stringify(memberships));
-      localStorage.setItem("swift-active-tenant", activeTenantId);
-      set({ user, isSuperAdmin: false, memberships, activeTenantId, loading: false });
-      import("./store").then((mod) => mod.useStore.getState().loadCompanyState(activeTenantId));
-      return;
+      throw new Error("Cannot connect to the backend. Check that the API is running on port 5000 and try again.");
     }
 
     if (!res.ok) {
@@ -191,6 +119,15 @@ export const useAuth = create<AuthState>((set, get) => ({
     const isSuperAdmin = localStorage.getItem("swift-auth-role") === "super_admin";
     const memsStr = localStorage.getItem("swift-auth-memberships");
     const memberships = memsStr ? JSON.parse(memsStr) : [];
+    // Old offline sign-ins used a synthetic tenant that has no backend data.
+    if (memberships.some((m: TenantMembership) => m.tenant_id?.startsWith("demo-tenant-"))) {
+      localStorage.removeItem("swift-auth-user");
+      localStorage.removeItem("swift-auth-role");
+      localStorage.removeItem("swift-auth-memberships");
+      localStorage.removeItem("swift-active-tenant");
+      set({ user: null, isSuperAdmin: false, memberships: [], activeTenantId: null, loading: false });
+      return;
+    }
     const saved = localStorage.getItem("swift-active-tenant");
     const activeTenantId =
       memberships.find((m: any) => m.tenant_id === saved)?.tenant_id ??
