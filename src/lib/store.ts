@@ -991,6 +991,12 @@ export type Employee = {
   pincode?: string;
   currentAddress?: string;
   permanentSameAsCurrent?: boolean;
+  permanentAddressLine1?: string;
+  permanentAddressLine2?: string;
+  permanentCity?: string;
+  permanentState?: string;
+  permanentCountry?: string;
+  permanentPincode?: string;
   maritalStatus?: "single" | "married" | "divorced" | "widowed";
   nationality?: string;
   fatherName?: string;

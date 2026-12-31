@@ -931,6 +931,15 @@ export function computeMonthlyAttendanceSummary(
       return "present";
     }
 
+    if (hasIn && hasOut && !a.regularized) {
+      const requiredHours = Number(empShiftForAtt?.workingHours ?? company?.workingHoursPerDay ?? 8) || 8;
+      const isOvernightShift = shiftStartMins >= 0 && shiftEndMins >= 0 && shiftEndMins < shiftStartMins;
+      const workedHours = computeSafePunchDurationAndOt(a.checkIn || a.clockIn || a.inTime, outVal, requiredHours, isOvernightShift).hoursWorked;
+      if (workedHours > 0 && workedHours < requiredHours) {
+        return workedHours >= requiredHours / 2 ? "half-day" : "absent";
+      }
+    }
+
     if (
       s === "half-day" ||
       s === "half_day" ||
@@ -1010,7 +1019,7 @@ export function computeMonthlyAttendanceSummary(
           base.status !== "leave" &&
           base.status !== "informed_leave" &&
           base.status !== "il" &&
-          recomputedHours >= 5
+          recomputedHours >= stdHours
             ? "present"
             : base.status;
         dateMap.set(dateStr, {

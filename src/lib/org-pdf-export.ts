@@ -527,3 +527,84 @@ export async function downloadOrgTreePdf(options: {
   doc.save(`${cleanName}_Organization_Tree_${dateStr}.pdf`);
 }
 
+/** Export the reporting hierarchy as a vector tree, independent of the selected screen view. */
+export function downloadOrgChartPdf(options: {
+  company: CompanyInfo;
+  employees: Employee[];
+  branches: Branch[];
+  branchFilter: string;
+}) {
+  const { company, employees, branches, branchFilter } = options;
+  const doc = new jsPDF({ orientation: "landscape", unit: "mm", format: "a4" });
+  const { filteredList, hierarchyItems, managerCount, topLevelCount } = buildHierarchyData(employees, branches, branchFilter);
+  const activeBranch = branches.find((b) => b.id === branchFilter);
+  const branchName = branchFilter === "__all" ? "All Branches" : activeBranch?.name || "Selected Branch";
+  const stats = { total: filteredList.length, managers: managerCount, top: topLevelCount, branch: branchName };
+  const pageWidth = doc.internal.pageSize.getWidth();
+  const pageHeight = doc.internal.pageSize.getHeight();
+  const nodeHeight = 11;
+  const rowHeight = 15;
+  let y = 66;
+  let pageNumber = 1;
+  const positions = new Map<string, { x: number; y: number }>();
+
+  const startPage = () => {
+    drawReportHeader(doc, "Organization Reporting Tree", "Employee reporting lines and direct supervisory relationships", company, stats);
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(7);
+    doc.setTextColor(100, 116, 139);
+    doc.text(`Page ${pageNumber}`, pageWidth - 25, pageHeight - 8);
+    positions.clear();
+    y = 66;
+  };
+  startPage();
+
+  if (hierarchyItems.length === 0) {
+    doc.setFontSize(11);
+    doc.setTextColor(100, 116, 139);
+    doc.text("No employees in the selected branch.", 18, 78);
+  }
+
+  for (const item of hierarchyItems) {
+    if (y + rowHeight > pageHeight - 14) {
+      doc.addPage();
+      pageNumber++;
+      startPage();
+    }
+    const depth = Math.min(item.depth, 7);
+    const x = 18 + depth * 25;
+    const nodeWidth = pageWidth - x - 18;
+    const midY = y + nodeHeight / 2;
+    const parent = item.manager ? positions.get(item.manager.id) : undefined;
+    if (parent && item.depth > 0) {
+      doc.setDrawColor(148, 163, 184);
+      doc.setLineWidth(0.5);
+      doc.line(parent.x + 4, parent.y + nodeHeight, parent.x + 4, midY);
+      doc.line(parent.x + 4, midY, x, midY);
+    }
+    doc.setFillColor(item.depth === 0 ? 219 : 248, item.depth === 0 ? 234 : 250, item.depth === 0 ? 254 : 252);
+    doc.setDrawColor(item.depth === 0 ? 59 : 203, item.depth === 0 ? 130 : 213, item.depth === 0 ? 246 : 225);
+    doc.roundedRect(x, y, nodeWidth, nodeHeight, 2, 2, "FD");
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(8);
+    doc.setTextColor(15, 23, 42);
+    const name = doc.splitTextToSize(`${item.employee.name}  (${item.employee.empCode || "N/A"})`, nodeWidth * 0.42)[0];
+    doc.text(name, x + 4, y + 4.5);
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(7);
+    doc.setTextColor(71, 85, 105);
+    const details = `${item.employee.designation || "Staff"}  |  ${item.employee.department || "General"}  |  ${item.branchName}`;
+    doc.text(doc.splitTextToSize(details, nodeWidth - 8)[0], x + 4, y + 8.5);
+    if (item.manager && !parent) {
+      doc.setFontSize(6.5);
+      doc.setTextColor(100, 116, 139);
+      doc.text(`Reports to: ${item.manager.name}`, x + nodeWidth - 4, y + 4.5, { align: "right" });
+    }
+    positions.set(item.employee.id, { x, y });
+    y += rowHeight;
+  }
+
+  const cleanName = (company.name || "CreatonsHR").replace(/[^a-zA-Z0-9]/g, "_");
+  doc.save(`${cleanName}_Organization_Tree_${new Date().toISOString().slice(0, 10)}.pdf`);
+}
+

@@ -1,5 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import { useStore, isMockEmployee, isFrozenEmployee, isActiveEmployee, resolveAttendanceProfile, getEmployeeBranchIds, isLeavePolicyEnabled, sortEmployeesInSequence, sortEmployeesByField, type EmployeeSortField, type Employee, type EmployeeDocument, type EducationDocument, type PriorEmployerDoc, type FamilyMember, type EducationEntry, type ExperienceEntry, type PredefinedRole, type BiometricDeviceMapping, type Device } from "@/lib/store";
 import { computePayroll, inr } from "@/lib/payroll";
 import { aiNotify } from "@/lib/ai-guide-bus";
@@ -186,6 +186,47 @@ const empty: Omit<Employee, "id"> = {
 
 type SignatureRec = { docCode: string; docTitle: string; letterKey?: string; signatureDataUrl?: string; signedBy?: string };
 
+function addressForSave<T extends Partial<Employee>>(form: T): T {
+  return form.permanentSameAsCurrent ? {
+    ...form,
+    permanentAddressLine1: form.addressLine1 || form.address || "",
+    permanentAddressLine2: form.addressLine2 || "",
+    permanentCity: form.city || "",
+    permanentState: form.state || "",
+    permanentCountry: form.country || "India",
+    permanentPincode: form.pincode || "",
+  } as T : form;
+}
+
+function PermanentAddressFields<T extends Partial<Employee>>({ form, setForm }: {
+  form: T;
+  setForm: Dispatch<SetStateAction<T>>;
+}) {
+  const same = !!form.permanentSameAsCurrent;
+  return <div className="col-span-full space-y-3 border-t border-border pt-4">
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <div className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">Permanent Address</div>
+      <label className="flex items-center gap-2 text-xs cursor-pointer">
+        <input type="checkbox" checked={same} onChange={(e) => setForm((prev) => ({ ...prev, permanentSameAsCurrent: e.target.checked }))} />
+        Same as current address
+      </label>
+    </div>
+    {same ? <p className="text-xs text-muted-foreground">Current address will also be saved as the permanent address.</p> :
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <Field label="Address Line 1" value={form.permanentAddressLine1 || ""} onChange={(v) => setForm((prev) => ({ ...prev, permanentAddressLine1: v }))} />
+        <Field label="Address Line 2" value={form.permanentAddressLine2 || ""} onChange={(v) => setForm((prev) => ({ ...prev, permanentAddressLine2: v }))} />
+        <Field label="City" value={form.permanentCity || ""} onChange={(v) => setForm((prev) => ({ ...prev, permanentCity: v }))} />
+        <div><Label>State</Label><Select value={form.permanentState || ""} onValueChange={(v) => setForm((prev) => ({ ...prev, permanentState: v }))}>
+          <SelectTrigger><SelectValue placeholder="Select State" /></SelectTrigger><SelectContent className="max-h-56">
+            {INDIAN_STATES.map((st) => <SelectItem key={st} value={st}>{st}</SelectItem>)}
+          </SelectContent>
+        </Select></div>
+        <Field label="Country" value={form.permanentCountry || "India"} onChange={(v) => setForm((prev) => ({ ...prev, permanentCountry: v }))} />
+        <div><Label>PIN</Label><Input value={form.permanentPincode || ""} onChange={(e) => setForm((prev) => ({ ...prev, permanentPincode: e.target.value.replace(/\D/g, "").slice(0, 6) }))} maxLength={6} /></div>
+      </div>}
+  </div>;
+}
+
 // Fixed form steps. Every onboarding document is inserted as its own step
 // between them, in the professional joining order defined by DOC_INSERT_AFTER.
 const FORM_STEPS = [
@@ -306,6 +347,7 @@ function EmployeesPage() {
   const [freezeReasonNote, setFreezeReasonNote] = useState<string>("");
   const [actionKind, setActionKind] = useState<"exit" | "transfer" | "manual">("exit");
   const [statusFilter, setStatusFilter] = useState<"all" | "active" | "suspended" | "relieved" | "terminated" | "notice_period">("all");
+  const [employeeSearch, setEmployeeSearch] = useState("");
   const [onboardingFilter, setOnboardingFilter] = useState<"all" | "completed" | "incomplete">("all");
   const [sortBy, setSortBy] = useState<EmployeeSortField>("date_created");
   const [sortDir, setSortDir] = useState<"asc" | "desc">("asc");
@@ -406,7 +448,7 @@ function EmployeesPage() {
 
   const displayedEmployees = useMemo(() => {
     let list = employeesWithCompletion;
-    if (statusFilter === "all") {
+    if (statusFilter === "all" && !employeeSearch.trim()) {
       // Default view in Employees Directory: active workforce only (excludes terminated, suspended, relieved)
       list = list.filter(({ employee: e }) => isActiveEmployee(e));
     } else {
@@ -422,6 +464,13 @@ function EmployeesPage() {
     } else if (onboardingFilter === "incomplete") {
       list = list.filter(({ completion }) => !completion.isComplete);
     }
+    const search = employeeSearch.trim().toLowerCase();
+    if (search) {
+      list = list.filter(({ employee }) =>
+        [employee.name, employee.empCode, employee.email, employee.phone, employee.department, employee.designation]
+          .some((value) => String(value || "").toLowerCase().includes(search))
+      );
+    }
     const sorted = sortEmployeesByField(
       list.map((item) => item.employee),
       sortBy,
@@ -432,7 +481,7 @@ function EmployeesPage() {
       employee,
       completion: completionById.get(employee.id)!,
     }));
-  }, [employeesWithCompletion, statusFilter, onboardingFilter, sortBy, sortDir]);
+  }, [employeesWithCompletion, statusFilter, onboardingFilter, employeeSearch, sortBy, sortDir]);
 
   // Status Change Dialog State
   const [statusChangeTarget, setStatusChangeTarget] = useState<{
@@ -828,6 +877,13 @@ function EmployeesPage() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2 ml-auto">
+          <Input
+            aria-label="Search employees"
+            placeholder="Search name, ID, email, phone..."
+            value={employeeSearch}
+            onChange={(e) => setEmployeeSearch(e.target.value)}
+            className="h-9 w-64 text-xs"
+          />
           {onboardingFilter !== "all" && (
             <div className="flex items-center gap-2 text-xs">
               <span className="text-muted-foreground">Onboarding Filter:</span>
@@ -920,7 +976,7 @@ function EmployeesPage() {
               {displayedEmployees.length === 0 ? (
                 <tr>
                   <td colSpan={canViewPayroll ? 8 : 6} className="p-10 text-center text-muted-foreground">
-                    {statusFilter === "all" && onboardingFilter === "all"
+                    {employeeSearch ? "No employees match your search." : statusFilter === "all" && onboardingFilter === "all"
                       ? "No employees yet. Click Add Employee to start the guided registration."
                     : `No employees matching current filters found.`}
                 </td>
@@ -1945,7 +2001,7 @@ function RegistrationWizard({ onDone, draftId }: { onDone: () => void; draftId?:
     const selectedShiftObj = (company.shifts || []).find((s) => s.id === form.shiftId);
     const shiftString = selectedShiftObj ? `${selectedShiftObj.name} Shift (${selectedShiftObj.start} - ${selectedShiftObj.end})` : form.shift;
     const emp = addEmployee({
-      ...form,
+      ...addressForSave(form),
       shift: shiftString,
       shiftStart: selectedShiftObj?.start || form.shiftStart,
       shiftEnd: selectedShiftObj?.end || form.shiftEnd,
@@ -2323,6 +2379,7 @@ function RegistrationWizard({ onDone, draftId }: { onDone: () => void; draftId?:
                       </Select>
                     </div>
                     <div className="hidden sm:block" />
+                    <div className="col-span-full text-xs font-semibold text-muted-foreground uppercase tracking-wider">Current Address</div>
                     <Field
                       label="Address Line 1"
                       value={form.addressLine1 || form.address || ""}
@@ -2367,6 +2424,7 @@ function RegistrationWizard({ onDone, draftId }: { onDone: () => void; draftId?:
                         maxLength={6}
                       />
                     </div>
+                    <PermanentAddressFields form={form} setForm={setForm} />
                   </div>
                 </div>
               )}
@@ -6003,7 +6061,7 @@ function EditEmployeeDialog({ employee, open, onClose }: { employee: Employee | 
     const selectedShiftObj = (company.shifts || []).find((s) => s.id === form.shiftId);
     const shiftString = selectedShiftObj ? `${selectedShiftObj.name} Shift (${selectedShiftObj.start} - ${selectedShiftObj.end})` : form.shift;
     updateEmployee(employee.id, {
-      ...form,
+      ...addressForSave(form),
       shift: shiftString,
       shiftStart: selectedShiftObj?.start || form.shiftStart,
       shiftEnd: selectedShiftObj?.end || form.shiftEnd,
@@ -6284,7 +6342,7 @@ function EditEmployeeDialog({ employee, open, onClose }: { employee: Employee | 
                   </div>
 
                   <div className="rounded-2xl border border-border bg-card p-4 space-y-4">
-                    <div className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">Address Details</div>
+                    <div className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">Current Address</div>
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                       <div>
                         <Label className="text-xs">Address Line 1</Label>
@@ -6338,6 +6396,7 @@ function EditEmployeeDialog({ employee, open, onClose }: { employee: Employee | 
                           maxLength={6}
                         />
                       </div>
+                      <PermanentAddressFields form={form} setForm={setForm} />
                     </div>
                   </div>
                 </div>

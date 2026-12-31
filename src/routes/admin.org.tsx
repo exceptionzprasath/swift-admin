@@ -54,7 +54,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { downloadOrgTablePdf } from "@/lib/org-pdf-export";
+import { downloadOrgChartPdf } from "@/lib/org-pdf-export";
 import {
   Network,
   Pencil,
@@ -392,11 +392,11 @@ function OrgPage() {
     setCollapsed(managers);
   }
 
-  const handleExportTablePdf = () => {
+  const handleExportTreePdf = () => {
     try {
       setIsExporting(true);
-      toast.info("Preparing Organization Table PDF...", { duration: 1500 });
-      downloadOrgTablePdf({
+      toast.info("Preparing Organization Tree PDF...", { duration: 1500 });
+      downloadOrgChartPdf({
         company: {
           name: company.name || "CreatonsHR",
           legalName: company.legalName,
@@ -409,10 +409,10 @@ function OrgPage() {
         branches,
         branchFilter,
       });
-      toast.success("Organization Table PDF generated & downloaded!");
+      toast.success("Organization Tree PDF generated & downloaded!");
     } catch (err: any) {
-      console.error("Failed to export table PDF:", err);
-      toast.error(err?.message || "Failed to generate Table PDF");
+      console.error("Failed to export tree PDF:", err);
+      toast.error(err?.message || "Failed to generate Tree PDF");
     } finally {
       setIsExporting(false);
     }
@@ -606,8 +606,8 @@ function OrgPage() {
                   variant="outline"
                   className="h-9 gap-1.5 font-semibold text-xs border-primary/30 text-primary bg-primary/5 hover:bg-primary hover:text-white transition-all rounded-xl shadow-xs"
                   disabled={isExporting}
-                  onClick={handleExportTablePdf}
-                  title="Download Organization Table Structure PDF"
+                  onClick={handleExportTreePdf}
+                  title="Download Organization Tree Structure PDF"
                 >
                   {isExporting ? (
                     <RefreshCw className="h-3.5 w-3.5 animate-spin" />

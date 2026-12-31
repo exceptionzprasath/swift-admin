@@ -867,6 +867,10 @@ export default function DigitalDocumentationPage() {
       const aadhaarRaw = emp.aadhaar || (emp as any).aadhaarNumber || "";
       const panRaw = emp.pan || (emp as any).panNumber || "";
       const bankRaw = emp.bankAcc || (emp as any).bankAccount || "";
+      const aadhaarUpload = (emp.documentsUploaded || []).filter((doc) =>
+        /aadhaar|aadhar/i.test(`${doc.type} ${doc.name}`)
+      ).at(-1);
+      const aadhaarFile = aadhaarUpload?.files?.[0] || aadhaarUpload?.dataUrl;
 
       // 1. Aadhaar Card
       const aadhaarId = `${empId}_aadhaar`;
@@ -887,11 +891,12 @@ export default function DigitalDocumentationPage() {
         docTypeName: "Aadhaar Card (UIDAI)",
         docCategory: "Govt Identity Proof",
         identifierNumber: aadhaarRaw ? `XXXX-XXXX-${String(aadhaarRaw).replace(/\s+/g, "").slice(-4)}` : undefined,
-        fileName: aadhaarRaw ? `Aadhaar_${empCode}.pdf` : undefined,
-        status: baseAadhaarStatus,
-        uploadedAt: aadhaarRaw ? ((emp as any).aadhaarUploadedAt || "Verified on Record") : undefined,
-        verifiedAt: baseAadhaarStatus === "APPROVED" ? ((emp as any).aadhaarVerifiedAt || "Verified") : undefined,
-        verifiedBy: baseAadhaarStatus === "APPROVED" ? (currentUser?.name ? `${currentUser.name} (HR Admin)` : "HR Admin") : undefined,
+        fileDataUrl: aadhaarFile,
+        fileName: aadhaarUpload ? (aadhaarUpload.name || `Aadhaar_${empCode}`) : undefined,
+        status: aadhaarUpload ? (aadhaarUpload.verified ? "APPROVED" : "SUBMITTED") : baseAadhaarStatus,
+        uploadedAt: aadhaarUpload?.uploadedAt || (aadhaarRaw ? (emp as any).aadhaarUploadedAt : undefined),
+        verifiedAt: aadhaarUpload?.verified ? "Verified" : (baseAadhaarStatus === "APPROVED" && !aadhaarUpload ? (emp as any).aadhaarVerifiedAt : undefined),
+        verifiedBy: aadhaarUpload?.verified ? "HR Admin" : undefined,
       };
       list.push({ ...aadhaarRecord, ...(kycDocOverrides[aadhaarId] || {}) });
 
@@ -1213,7 +1218,7 @@ export default function DigitalDocumentationPage() {
     if (realEmp && updateEmployee) {
       const existingDocs = realEmp.documentsUploaded || [];
       const updatedDocs = existingDocs.map((d) =>
-        d.type.toLowerCase().includes(doc.docType) ? { ...d, verified: true } : d
+        doc.docType === "aadhaar" && /aadhaar|aadhar/i.test(`${d.type} ${d.name}`) ? { ...d, verified: true } : d
       );
       updateEmployee(realEmp.id, { documentsUploaded: updatedDocs });
     }
@@ -1227,7 +1232,9 @@ export default function DigitalDocumentationPage() {
         body: JSON.stringify({
           tenantId: tId,
           employeeId: doc.employeeId,
-          documentId: doc.id,
+          documentId: doc.docType === "aadhaar"
+            ? realEmp?.documentsUploaded?.filter((d) => /aadhaar|aadhar/i.test(`${d.type} ${d.name}`)).at(-1)?.id || doc.id
+            : doc.id,
           status: "VERIFIED",
           verifiedBy: actor,
         }),
@@ -2524,10 +2531,10 @@ export default function DigitalDocumentationPage() {
 
                         {/* Proof / Identifier */}
                         <td className="px-4 py-3.5">
-                          {item.identifierNumber ? (
+                          {item.identifierNumber || item.fileDataUrl ? (
                             <div>
                               <span className="font-mono text-xs text-foreground font-medium">
-                                {item.identifierNumber}
+                                {item.identifierNumber || "Uploaded proof"}
                               </span>
                               {item.fileName && (
                                 <div className="text-[10px] text-primary flex items-center gap-1 mt-0.5">
@@ -2616,6 +2623,11 @@ export default function DigitalDocumentationPage() {
                             >
                               <Eye className="h-3.5 w-3.5" /> View
                             </Button>
+                            {item.fileDataUrl && (
+                              <a href={item.fileDataUrl} download={item.fileName || "Aadhaar"} target="_blank" rel="noopener noreferrer" className="inline-flex h-7 items-center gap-1 rounded-md border border-primary/20 px-2.5 text-xs text-primary hover:bg-primary/10">
+                                <FileDown className="h-3.5 w-3.5" /> Download
+                              </a>
+                            )}
 
                             {/* Quick Approve Button if Submitted or Pending */}
                             {(item.status === "SUBMITTED" || item.status === "PENDING") && (
@@ -2997,6 +3009,13 @@ export default function DigitalDocumentationPage() {
 
                   {/* Interactive Proof Viewport Canvas */}
                   <div className="rounded-2xl border border-border bg-slate-950/5 dark:bg-slate-900/50 p-4 overflow-hidden flex items-center justify-center min-h-[260px] relative">
+                    {viewProofModalDoc.fileDataUrl ? (
+                      /\.pdf(?:\?|$)|^data:application\/pdf/i.test(viewProofModalDoc.fileDataUrl) ? (
+                        <iframe src={viewProofModalDoc.fileDataUrl} title={`${viewProofModalDoc.docTypeName} proof`} className="h-[440px] w-full rounded-lg bg-white" />
+                      ) : (
+                        <img src={viewProofModalDoc.fileDataUrl} alt={`${viewProofModalDoc.docTypeName} proof`} className="max-h-[440px] max-w-full object-contain" />
+                      )
+                    ) : (
                     <div
                       style={{
                         transform: `scale(${kycZoom})`,
@@ -3147,6 +3166,7 @@ export default function DigitalDocumentationPage() {
                         </div>
                       )}
                     </div>
+                    )}
 
                     {/* Verified watermark badge */}
                     {viewProofModalDoc.status === "APPROVED" && (

@@ -349,13 +349,13 @@ function getBasicPunctuality(punctuality: { status: string; label: string; color
   }
   if (punctuality.status === "half-day") {
     return {
-      label: "Halfday",
+      label: punctuality.label.includes("Missed Out") ? "Half-Day · Missed Out" : punctuality.label.includes("Short Hours") ? "Half-Day · Short Hours" : "Halfday",
       color: "bg-amber-500/10 text-amber-600 border-amber-500/20",
     };
   }
   if (punctuality.status === "absent") {
     return {
-      label: "Absent",
+      label: punctuality.label.includes("Late + Missed Out") ? "Absent · Late + Missed Out" : punctuality.label.includes("Short Hours") ? "Absent · Short Hours" : "Absent",
       color: "bg-rose-500/10 text-rose-600 border-rose-500/20",
     };
   }
@@ -375,6 +375,12 @@ function getBasicPunctuality(punctuality: { status: string; label: string; color
     return {
       label: "Weekly Off",
       color: "bg-slate-500/10 text-slate-600 border-slate-500/20",
+    };
+  }
+  if (punctuality.status === "pending" && punctuality.label.includes("Work (Pending Approval)")) {
+    return {
+      label: "Punched · Pending Approval",
+      color: "bg-amber-500/10 text-amber-600 border-amber-500/20",
     };
   }
   return {
@@ -1124,6 +1130,18 @@ function AttendancePage() {
           label: isMissedOut ? "Absent (Late + Missed Out)" : "Absent",
           color: "bg-destructive/10 text-destructive border-destructive/20",
         };
+      }
+
+      // Completed shifts shorter than the configured full-day hours are not full attendance.
+      const realCheckOut = rec.checkOut || rec.clockOut;
+      if (realCheckOut && !isMissedOut && !rec.regularized) {
+        const requiredHours = Number(scheduled.shift.workingHours ?? company.workingHoursPerDay ?? 8) || 8;
+        const workedHours = computeWorkedHours(punchTime, realCheckOut, requiredHours, isOvernight).hoursWorked;
+        if (workedHours > 0 && workedHours < requiredHours) {
+          return workedHours >= requiredHours / 2
+            ? { status: "half-day", label: `Half-Day (Short Hours: ${workedHours}/${requiredHours}h)`, color: "bg-amber-500/10 text-amber-600 border-amber-500/20" }
+            : { status: "absent", label: `Absent (Short Hours: ${workedHours}/${requiredHours}h)`, color: "bg-destructive/10 text-destructive border-destructive/20" };
+        }
       }
 
       // If record is marked half-day or missed checkout
@@ -2470,6 +2488,9 @@ function AttendancePage() {
                   </div>
                 )}
 
+                <p className="mb-2 px-1 text-xs text-muted-foreground">
+                  Full-day attendance requires the configured shift hours. A completed shift below that is half-day when at least half the hours were worked, otherwise absent. Missed checkout: check-in within grace is half-day; check-in after grace is absent. Approved regularization can change the result.
+                </p>
                 {/* Daily Table */}
                 <div className="rounded-2xl border border-border bg-card overflow-hidden shadow-xs">
                   <div className="overflow-x-auto">
